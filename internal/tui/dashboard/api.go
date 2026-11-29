@@ -165,10 +165,20 @@ func killWindowCmd(api API, pod, term string) tea.Cmd {
 // watchShellCmd waits a moment for the terminal to change and returns what it
 // shows; nil lines mean nothing changed.
 func watchShellCmd(api API, r client.ScreenRequest) tea.Cmd {
-	pod, term := r.Sandbox, r.Address
 	r.Wait = shellRefreshEvery
+	return screenCmd(api, r, shellRefreshEvery+screenSlack, false)
+}
+
+// watchShellProbeCmd renders the asked scroll offset at once: nothing to wait
+// for, the long poll already watches for output.
+func watchShellProbeCmd(api API, r client.ScreenRequest) tea.Cmd {
+	return screenCmd(api, r, screenSlack, true)
+}
+
+func screenCmd(api API, r client.ScreenRequest, timeout time.Duration, probe bool) tea.Cmd {
+	pod, term := r.Sandbox, r.Address
 	return func() tea.Msg {
-		sc, err := call(shellRefreshEvery+screenSlack, func(ctx context.Context) (v1.Screen, error) {
+		sc, err := call(timeout, func(ctx context.Context) (v1.Screen, error) {
 			return api.Screen(ctx, r)
 		})
 		var lines []string
@@ -178,7 +188,7 @@ func watchShellCmd(api API, r client.ScreenRequest) tea.Cmd {
 				lines = []string{}
 			}
 		}
-		return shellMsg{pod: pod, term: term, lines: lines, back: sc.Back, scroll: r.Scroll, err: err}
+		return shellMsg{pod: pod, term: term, lines: lines, back: sc.Back, scroll: r.Scroll, probe: probe, err: err}
 	}
 }
 

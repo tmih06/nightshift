@@ -67,18 +67,17 @@ func (m model) Update(msg tea.Msg) (model, tea.Cmd) {
 	case shellTickMsg:
 		return m, tea.Batch(shellTickCmd(), m.watchShell())
 	case shellMsg:
-		m.watchingShell = false
-		if m.selected == msg.pod && (msg.term == "" || msg.term == m.activeTerm(msg.pod)) {
-			if msg.err != nil {
-				m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
-				m.shellW, m.shellH = 0, 0
-				return m, nil // retry on the next tick
-			}
-			if !m.hidden && msg.lines != nil && !m.noteScrollback(msg) {
-				m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
-			}
+		if msg.probe {
+			m.scrollProbing = false
+		} else {
+			m.watchingShell = false
 		}
-		cmd := m.watchShell()
+		if m.applyShellMsg(msg) {
+			return m, nil // the long poll retries on the next tick
+		}
+		// The long poll re-arms with the latest offset; while the screen does
+		// not show what the scroll state wants, a probe asks for it at once.
+		cmd := tea.Batch(m.watchShell(), m.watchScrollProbe())
 		return m, cmd
 	case loadedMsg:
 		prev := m.selectedIndex()
@@ -298,4 +297,31 @@ func (m model) Update(msg tea.Msg) (model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+// applyShellMsg folds one screen answer into the shell's state. Rows are
+// applied only when they are what the scroll state wants to show; the
+// scrollback count is tracked either way. It reports an error answer, which
+// leaves the retry to the next tick.
+func (m *model) applyShellMsg(msg shellMsg) bool {
+	if m.selected != msg.pod || (msg.term != "" && msg.term != m.activeTerm(msg.pod)) {
+		return false
+	}
+	if msg.err != nil {
+		if !msg.probe {
+			m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
+			m.shellW, m.shellH = 0, 0
+			m.shellShownPin = -1
+		}
+		return true
+	}
+	// Renders answer out of order; the scrollback count only grows.
+	m.shellBack = max(m.shellBack, msg.back)
+	if m.hidden || msg.lines == nil || !m.shellRenderFresh(msg.scroll, msg.back) {
+		return false
+	}
+	m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
+	m.shellShownPin = msg.back - msg.scroll
+	m.shellNeedRender = false
+	return false
 }

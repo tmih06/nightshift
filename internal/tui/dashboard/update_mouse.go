@@ -270,24 +270,32 @@ func (m model) wheelShell(button tea.MouseButton) (model, tea.Cmd) {
 	return m.scrollShell(delta)
 }
 
-// scrollShell moves the shell viewport delta lines through the scrollback
-// and clamps it to what the terminal said it has.
+// scrollShell moves the viewport delta lines through the scrollback: up into
+// history, down toward the live screen, which the bottom makes it follow
+// again. The pin is an absolute document row, so output arriving while
+// scrolled cannot move what is on screen.
 func (m model) scrollShell(delta int) (model, tea.Cmd) {
 	if !m.canFocusShell() {
 		return m, nil
 	}
-	scroll := m.shellScroll + delta
-	if scroll < 0 {
-		scroll = 0
+	top := m.shellPin
+	if top < 0 {
+		top = m.shellBack // following: the live screen's top document row
 	}
-	if scroll > m.shellBack {
-		scroll = m.shellBack
+	top -= delta
+	if top < 0 {
+		top = 0
 	}
-	if scroll == m.shellScroll {
+	pin := top
+	if top >= m.shellBack {
+		pin = -1 // back at the bottom: follow the live screen again
+	}
+	if pin == m.shellPin {
 		return m, nil
 	}
-	m.shellScroll = scroll
+	m.shellPin = pin
+	m.shellNeedRender = true
 	m.selection = nil
-	cmd := m.watchShell()
+	cmd := m.watchScrollProbe()
 	return m, cmd
 }

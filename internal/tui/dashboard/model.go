@@ -94,17 +94,26 @@ type model struct {
 	shellPod       string
 	shellTerm      string
 	shellW, shellH int
-	// shellScroll is how many lines back from the live screen's bottom the
-	// shell's viewport sits; shellBack is how much scrollback the terminal
-	// said it has, so wheel output that arrives while scrolled up keeps the
-	// same rows in view.
-	shellScroll int
-	shellBack   int
+	// shellPin is the document row the shell viewport's top is pinned to
+	// while scrolled back: rows are absolute, so output arriving below the
+	// viewport cannot move them. -1 follows the live screen. shellBack is
+	// how much scrollback the terminal said it has; shellShownPin is the
+	// document row the lines on screen start at, or -1 when there are none.
+	shellPin      int
+	shellBack     int
+	shellShownPin int
+	// shellNeedRender is whether the screen does not show what the scroll
+	// state wants — the pin moved, or the snap back to the bottom — so a
+	// probe asks for it at once instead of waiting out the long poll.
+	shellNeedRender bool
 	// selection is the mouse selection on the shell's screen, if any.
 	selection *shellSelection
 	// zoom gives the shell the whole window.
 	zoom          bool
 	watchingShell bool
+	// scrollProbing is whether an immediate render for the scroll offset is
+	// in flight beside the long poll, so scrolling need not wait for it.
+	scrollProbing bool
 	pending       []v1.Key
 	pendingTerm   string
 	sending       bool
@@ -266,12 +275,15 @@ type windowKilledMsg struct {
 }
 
 type shellMsg struct {
-	pod   string
-	term  string
-	lines []string
+	pod    string
+	term   string
+	lines  []string
 	back   int
 	scroll int
-	err    error
+	// probe is whether this answers an immediate scroll render rather than
+	// the long poll.
+	probe bool
+	err   error
 }
 
 type sentMsg struct {
@@ -356,7 +368,8 @@ func (m *model) selectWindow(pod, addr string) tea.Cmd {
 	if m.selected == pod {
 		m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
 		m.shellW, m.shellH = 0, 0
-		m.shellScroll, m.shellBack = 0, 0
+		m.shellPin, m.shellBack, m.shellShownPin = -1, 0, -1
+		m.shellNeedRender = false
 		m.pending, m.pendingTerm = nil, ""
 		return m.watchShell()
 	}
@@ -391,18 +404,45 @@ func (m *model) selectWindowIndex(idx int) tea.Cmd {
 	return m.selectWindow(b.Name, wins[idx].Address)
 }
 
-// noteScrollback tracks how much scrollback the terminal said it has, and
-// pins a scrolled viewport to its rows: output that arrives while scrolled
-// up grows the document below it, so the offset grows along. It reports
-// whether the render answered an offset the user has since left, making it
-// stale.
-func (m *model) noteScrollback(msg shellMsg) bool {
-	stale := msg.scroll != m.shellScroll
-	if m.shellScroll > 0 && msg.back > m.shellBack {
-		m.shellScroll += msg.back - m.shellBack
+// shellScrollFor derives the scroll offset to ask for: the pin is an
+// absolute document row, and the server counts back from the live screen's
+// bottom, so output that grows the document grows the offset by itself.
+func (m model) shellScrollFor() int {
+	if m.shellPin < 0 {
+		return 0
 	}
-	m.shellBack = msg.back
-	return stale
+	return max(0, m.shellBack-m.shellPin)
+}
+
+// shellRenderFresh is whether rows rendered at scroll under back are what the
+// viewport shows now: the live screen while following, the pin's rows while
+// pinned. Rows answering anything else are stale.
+func (m model) shellRenderFresh(scroll, back int) bool {
+	if m.shellPin < 0 {
+		return scroll == 0
+	}
+	return back-scroll == m.shellPin
+}
+
+// watchScrollProbe asks for the current scroll offset's rows at once, beside
+// the long poll: a changed scroll renders immediately server-side, so the
+// viewport moves in one round trip instead of after the poll's wait.
+func (m *model) watchScrollProbe() tea.Cmd {
+	b := m.selectedBox()
+	if m.scrollProbing || m.hidden || b == nil || !m.hasSession(b.Name) || b.Phase != fleet.PodPhaseRunning {
+		return nil
+	}
+	if !m.shellNeedRender {
+		return nil // the screen already shows what the scroll state wants
+	}
+	term := m.activeTerm(b.Name)
+	if m.shellW < 1 || m.shellH < 1 {
+		return nil // no size yet: the long poll's resize establish it first
+	}
+	m.scrollProbing = true
+	return watchShellProbeCmd(m.api, client.ScreenRequest{
+		Sandbox: b.Name, Address: term, Cols: m.shellW, Rows: m.shellH, Scroll: m.shellScrollFor(),
+	})
 }
 
 func (m *model) watchShell() tea.Cmd {
@@ -415,7 +455,7 @@ func (m *model) watchShell() tea.Cmd {
 	resize := w != m.shellW || h != m.shellH || m.shellPod != b.Name || m.shellTerm != term
 	m.shellW, m.shellH = w, h
 	m.watchingShell = true
-	return watchShellCmd(m.api, client.ScreenRequest{Sandbox: b.Name, Address: term, Cols: w, Rows: h, Resize: resize, Scroll: m.shellScroll})
+	return watchShellCmd(m.api, client.ScreenRequest{Sandbox: b.Name, Address: term, Cols: w, Rows: h, Resize: resize, Scroll: m.shellScrollFor()})
 }
 
 func (m *model) startDrain() tea.Cmd {
@@ -622,7 +662,8 @@ func (m *model) selectPod(name string) {
 		m.logFollow = true
 		m.shellW, m.shellH = 0, 0
 		m.shellTerm = ""
-		m.shellScroll, m.shellBack = 0, 0
+		m.shellPin, m.shellBack, m.shellShownPin = -1, 0, -1
+		m.shellNeedRender = false
 	}
 	if m.focus == focusShell && !m.canFocusShell() {
 		m.focus = focusNav
