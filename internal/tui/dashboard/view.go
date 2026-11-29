@@ -327,6 +327,9 @@ func (m model) claimedSessionLines(b *fleet.Sandbox, width int) []string {
 		if len(wins) > 1 {
 			session += dim(fmt.Sprintf(" · %d windows", len(wins)))
 		}
+		if m.shellScroll > 0 {
+			session += dim(fmt.Sprintf(" · %d lines back, wheel down or type to return", m.shellScroll))
+		}
 	}
 	bar, _ := m.windowTabBar(width-1, 0)
 	if bar != "" {

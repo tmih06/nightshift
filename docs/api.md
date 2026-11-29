@@ -200,10 +200,12 @@ A terminal belongs to its sandbox. It keeps running when a frontend goes away,
 and another frontend can pick it up. The API gives a frontend what it needs to
 draw one without knowing how it is hosted:
 
-- `GET .../screen?cols=&rows=&wait=&viewer=` returns the rendered screen, as lines
-  with ANSI styling, waiting up to `wait` ms for a change. Each `viewer` id has its
-  own view, so two frontends can watch one terminal, each at its own size,
-  without taking each other's changes.
+- `GET .../screen?cols=&rows=&wait=&viewer=&scroll=` returns the rendered screen,
+  as lines with ANSI styling, waiting up to `wait` ms for a change. `scroll` is how
+  many lines back from the live screen's bottom the viewport sits (0, the default),
+  and the answer's `back` counts the scrollback lines above the live screen, up to
+  1000. Each `viewer` id has its own view, so two frontends can watch one terminal,
+  each at its own size, without taking each other's changes.
 - `POST .../input?viewer=` presses keys, in order. A terminal takes the size of
   whoever typed last, so a frontend sends the `viewer` id it watches with.
   Without one, the terminal keeps the size it has.

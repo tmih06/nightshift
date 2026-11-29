@@ -57,6 +57,8 @@ type Screen struct {
 	Changed bool `json:"changed"`
 	Cols    int  `json:"cols"`
 	Rows    int  `json:"rows"`
-	// Lines are the screen's rows, top first, with ANSI SGR styling.
+	// Lines are the viewport's rows, top first, with ANSI SGR styling.
 	Lines []string `json:"lines,omitempty"`
+	// Back is how many scrollback lines lie above the live screen.
+	Back int `json:"back,omitempty"`
 }

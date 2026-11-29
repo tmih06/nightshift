@@ -40,6 +40,9 @@ type ScreenRequest struct {
 	Resize bool
 	// Wait is how long to wait for a change before answering with none.
 	Wait time.Duration
+	// Scroll is how many lines back from the live screen's bottom the
+	// viewport sits: 0 is the live screen.
+	Scroll int
 }
 
 // Screen waits up to r.Wait for a terminal to change, and returns what it
@@ -51,6 +54,7 @@ func (c *Client) Screen(ctx context.Context, r ScreenRequest) (v1.Screen, error)
 		"resize": {strconv.FormatBool(r.Resize)},
 		"wait":   {strconv.FormatInt(r.Wait.Milliseconds(), 10)},
 		"viewer": {c.viewer},
+		"scroll": {strconv.Itoa(r.Scroll)},
 	}
 	return fetch[v1.Screen](ctx, c, request{method: http.MethodGet, path: terminalsPath(r.Sandbox) + "/" + esc(r.Address) + "/screen", query: q})
 }

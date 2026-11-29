@@ -284,6 +284,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 - While the shell holds focus no keyboard input escapes: scrolling stays in the
   shell, clicks on the window tab bar and splitter drag still work, and `C-b q`
   (or `C-b d`) leaves focus. A click in the table always returns to navigation.
+  The wheel over the shell scrolls its scrollback (up to 1000 lines, including
+  output from before the attach); typing snaps back to the live screen.
 - `c` claims from the selected warm sandbox's pool (or `pi-pool` when no
   warm sandbox is selected) and pre-creates its bash, staying in navigation
   until `enter` attaches. `enter` or a click on a warm sandbox's sidebar

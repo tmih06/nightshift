@@ -402,6 +402,12 @@ paths:
           in: query
           description: Milliseconds to wait for a change, at most 30000.
           schema: {type: integer, minimum: 0, maximum: 30000, default: 0}
+        - name: scroll
+          in: query
+          description: |
+            How many lines back from the live screen's bottom the viewport sits.
+            0, the default, is the live screen. A changed scroll answers at once.
+          schema: {type: integer, minimum: 0, maximum: 1000, default: 0}
       responses:
         "200":
           description: The screen.
@@ -912,6 +918,9 @@ components:
         lines:
           type: array
           items: {type: string, description: One row, with ANSI SGR styling.}
+        back:
+          type: integer
+          description: How many scrollback lines lie above the live screen.
     Provider:
       type: object
       required: [id, name]

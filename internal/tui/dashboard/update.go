@@ -74,7 +74,7 @@ func (m model) Update(msg tea.Msg) (model, tea.Cmd) {
 				m.shellW, m.shellH = 0, 0
 				return m, nil // retry on the next tick
 			}
-			if !m.hidden && msg.lines != nil {
+			if !m.hidden && msg.lines != nil && !m.noteScrollback(msg) {
 				m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
 			}
 		}

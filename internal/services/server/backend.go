@@ -64,6 +64,9 @@ type ScreenQuery struct {
 	Rows   int
 	Resize bool
 	Wait   time.Duration
+	// Scroll is how many lines back from the live screen's bottom the
+	// viewport sits: 0 is the live screen.
+	Scroll int
 }
 
 // Terminals drives the terminals inside claimed sandboxes.

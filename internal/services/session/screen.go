@@ -5,51 +5,98 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/vt"
 )
+
+// View is what a terminal shows one viewer: the rows of its viewport, and how
+// many scrollback lines lie above the live screen. Nil Lines mean nothing
+// changed before the wait elapsed.
+type View struct {
+	Lines []string
+	Back  int
+}
 
 // WatchScreen waits for output on one terminal inside pod, then renders the
 // viewer's terminal screen. A nil screen means nothing changed before wait
 // elapsed.
 func WatchScreen(pod, term string, w, h int, resize bool, wait time.Duration) ([]string, error) {
-	return WatchScreenFor(Watch{Pod: pod, Term: term, W: w, H: h, Resize: resize, Wait: wait})
+	view, err := WatchScreenFor(Watch{Pod: pod, Term: term, W: w, H: h, Resize: resize, Wait: wait})
+	return view.Lines, err
 }
 
 // Watch is what one viewer asks of a terminal's screen. Each Viewer sees its
 // own changes, so frontends on different machines can watch the same terminal,
 // each at its own size; "" is the shared viewer that input goes through.
+// Scroll is how many lines back from the live screen's bottom the viewport
+// sits: 0 is the live screen, like a terminal's own scrollbar.
 type Watch struct {
 	Pod, Term, Viewer string
 	W, H              int
 	Resize            bool
 	Wait              time.Duration
+	Scroll            int
 }
 
 // WatchScreenFor is WatchScreen for one viewer among several.
-func WatchScreenFor(r Watch) ([]string, error) {
+func WatchScreenFor(r Watch) (View, error) {
 	pod, term, who, w, h, resize, wait := r.Pod, r.Term, r.Viewer, r.W, r.H, r.Resize, r.Wait
+	scroll := max(0, r.Scroll)
 	if w < 1 || h < 1 || w > 65535 || h > 65535 {
-		return nil, fmt.Errorf("invalid terminal size %dx%d", w, h)
+		return View{}, fmt.Errorf("invalid terminal size %dx%d", w, h)
 	}
 	v, err := getViewerAs(pod, term, who, w, h)
 	if err != nil {
-		return nil, err
+		return View{}, err
 	}
 	if resize {
 		if err := v.resize(w, h); err != nil {
-			return nil, err
+			return View{}, err
 		}
-	} else {
+	} else if !v.scrollChanged(scroll) {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
 		case <-v.dirty:
 		case <-v.done:
-			return nil, errors.New("hc viewer closed")
+			return View{}, errors.New("hc viewer closed")
 		case <-timer.C:
-			return nil, nil
+			return View{}, nil
 		}
 	}
 	v.screenMu.Lock()
 	defer v.screenMu.Unlock()
-	return strings.Split(v.screen.Render(), "\n"), nil
+	v.lastScroll = scroll
+	return viewport(v.screen, h, scroll), nil
+}
+
+// scrollChanged reports whether scroll differs from what the last render
+// answered. A changed scroll must render at once: the viewport moved even
+// when the terminal did not.
+func (v *viewer) scrollChanged(scroll int) bool {
+	v.screenMu.Lock()
+	defer v.screenMu.Unlock()
+	return v.lastScroll != scroll
+}
+
+// viewport renders the rows scroll lines back from the bottom of the
+// terminal's document — its scrollback, then its live rows — keeping the
+// styles of each. scroll 0 is exactly the live screen.
+func viewport(screen *vt.Emulator, h, scroll int) View {
+	back := screen.ScrollbackLen()
+	scroll = min(scroll, back)
+	rows := strings.Split(screen.Render(), "\n")
+	end := back + h - scroll // one past the viewport's last document row
+	start := end - h
+	lines := make([]string, 0, end-start)
+	for i := start; i < end; i++ {
+		if i < back {
+			lines = append(lines, screen.Scrollback().Line(i).Render())
+		} else if row := i - back; row < len(rows) {
+			lines = append(lines, rows[row])
+		} else {
+			lines = append(lines, "")
+		}
+	}
+	return View{Lines: lines, Back: back}
 }

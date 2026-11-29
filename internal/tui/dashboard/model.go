@@ -94,6 +94,12 @@ type model struct {
 	shellPod       string
 	shellTerm      string
 	shellW, shellH int
+	// shellScroll is how many lines back from the live screen's bottom the
+	// shell's viewport sits; shellBack is how much scrollback the terminal
+	// said it has, so wheel output that arrives while scrolled up keeps the
+	// same rows in view.
+	shellScroll int
+	shellBack   int
 	// selection is the mouse selection on the shell's screen, if any.
 	selection *shellSelection
 	// zoom gives the shell the whole window.
@@ -263,7 +269,9 @@ type shellMsg struct {
 	pod   string
 	term  string
 	lines []string
-	err   error
+	back   int
+	scroll int
+	err    error
 }
 
 type sentMsg struct {
@@ -348,6 +356,7 @@ func (m *model) selectWindow(pod, addr string) tea.Cmd {
 	if m.selected == pod {
 		m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
 		m.shellW, m.shellH = 0, 0
+		m.shellScroll, m.shellBack = 0, 0
 		m.pending, m.pendingTerm = nil, ""
 		return m.watchShell()
 	}
@@ -382,6 +391,20 @@ func (m *model) selectWindowIndex(idx int) tea.Cmd {
 	return m.selectWindow(b.Name, wins[idx].Address)
 }
 
+// noteScrollback tracks how much scrollback the terminal said it has, and
+// pins a scrolled viewport to its rows: output that arrives while scrolled
+// up grows the document below it, so the offset grows along. It reports
+// whether the render answered an offset the user has since left, making it
+// stale.
+func (m *model) noteScrollback(msg shellMsg) bool {
+	stale := msg.scroll != m.shellScroll
+	if m.shellScroll > 0 && msg.back > m.shellBack {
+		m.shellScroll += msg.back - m.shellBack
+	}
+	m.shellBack = msg.back
+	return stale
+}
+
 func (m *model) watchShell() tea.Cmd {
 	b := m.selectedBox()
 	if m.watchingShell || m.hidden || b == nil || !m.hasSession(b.Name) || b.Phase != fleet.PodPhaseRunning {
@@ -392,7 +415,7 @@ func (m *model) watchShell() tea.Cmd {
 	resize := w != m.shellW || h != m.shellH || m.shellPod != b.Name || m.shellTerm != term
 	m.shellW, m.shellH = w, h
 	m.watchingShell = true
-	return watchShellCmd(m.api, client.ScreenRequest{Sandbox: b.Name, Address: term, Cols: w, Rows: h, Resize: resize})
+	return watchShellCmd(m.api, client.ScreenRequest{Sandbox: b.Name, Address: term, Cols: w, Rows: h, Resize: resize, Scroll: m.shellScroll})
 }
 
 func (m *model) startDrain() tea.Cmd {
@@ -599,6 +622,7 @@ func (m *model) selectPod(name string) {
 		m.logFollow = true
 		m.shellW, m.shellH = 0, 0
 		m.shellTerm = ""
+		m.shellScroll, m.shellBack = 0, 0
 	}
 	if m.focus == focusShell && !m.canFocusShell() {
 		m.focus = focusNav

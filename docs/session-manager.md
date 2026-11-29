@@ -34,6 +34,12 @@ closes the `hc connect` tunnel, not the terminals inside the pod.
 - **Mouse:** click any window tab to switch to it and focus the shell, click `+`
   to open a new bash window in the active window's current working directory,
   click `×` to close the active window, or middle-click any tab to close it.
+  The wheel over the shell scrolls back through its scrollback: when attaching,
+  Herdr replays up to 1000 lines of the terminal's earlier output into the
+  viewer, so history from before the dashboard opened is there too. While
+  scrolled up, new output keeps the rows in view pinned, the `● herdr live`
+  line says how many lines back the viewport sits, and typing—or wheeling
+  back down to the bottom—returns to the live screen.
 - **Keyboard (`Ctrl-b` prefix while shell has focus):**
   - `C-b c` opens a new bash window in the active window's current working
     directory

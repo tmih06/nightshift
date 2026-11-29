@@ -111,7 +111,7 @@ func (f *fake) Screen(_ context.Context, _, _ string, q ScreenQuery) (v1.Screen,
 	f.mu.Lock()
 	f.screenQ = q
 	f.mu.Unlock()
-	return v1.Screen{Changed: true, Cols: q.Cols, Rows: q.Rows, Lines: []string{"$ "}}, f.err
+	return v1.Screen{Changed: true, Cols: q.Cols, Rows: q.Rows, Lines: []string{"$ "}, Back: q.Scroll + 7}, f.err
 }
 
 func (f *fake) Input(_ context.Context, _, _, viewer string, keys []v1.Key) error {
@@ -500,14 +500,17 @@ func TestScreensNeedASizeAndAWellFormedViewer(t *testing.T) {
 	f := &fake{}
 	ts := newTestServer(t, f)
 	base := "/v1/sandboxes/pi-1/terminals/t1/screen"
-	resp, raw := call(t, ts, "GET", base+"?cols=80&rows=24&wait=500&viewer=tui-1&resize=true", "")
+	resp, raw := call(t, ts, "GET", base+"?cols=80&rows=24&wait=500&viewer=tui-1&resize=true&scroll=12", "")
 	var sc v1.Screen
 	strict(t, raw, &sc)
 	q := f.screenQ
-	if resp.StatusCode != 200 || !sc.Changed || q.Cols != 80 || q.Rows != 24 || q.Wait != 500*time.Millisecond || q.Viewer != "tui-1" || !q.Resize {
+	if resp.StatusCode != 200 || !sc.Changed || q.Cols != 80 || q.Rows != 24 || q.Wait != 500*time.Millisecond || q.Viewer != "tui-1" || !q.Resize || q.Scroll != 12 {
 		t.Errorf("status %d query %+v", resp.StatusCode, q)
 	}
-	for _, bad := range []string{"", "?cols=80", "?cols=0&rows=1", "?cols=80&rows=24&wait=99999", "?cols=80&rows=24&viewer=a/b", "?cols=80&rows=24&resize=sure"} {
+	if sc.Back != 19 {
+		t.Errorf("back = %d, want the terminal's scrollback count relayed", sc.Back)
+	}
+	for _, bad := range []string{"", "?cols=80", "?cols=0&rows=1", "?cols=80&rows=24&wait=99999", "?cols=80&rows=24&viewer=a/b", "?cols=80&rows=24&resize=sure", "?cols=80&rows=24&scroll=-1", "?cols=80&rows=24&scroll=99999", "?cols=80&rows=24&scroll=sideways"} {
 		resp, raw := call(t, ts, "GET", base+bad, "")
 		problem(t, resp, raw, 400, v1.CodeInvalid)
 	}

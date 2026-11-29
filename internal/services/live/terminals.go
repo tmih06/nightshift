@@ -177,13 +177,13 @@ func (t *Terminals) Screen(ctx context.Context, pod, address string, q server.Sc
 	ref := viewerRef{pod, address, q.Viewer}
 	t.touch(ref)
 	defer t.touch(ref)
-	lines, err := call(ctx, func() ([]string, error) {
-		return session.WatchScreenFor(session.Watch{Pod: pod, Term: address, Viewer: q.Viewer, W: q.Cols, H: q.Rows, Resize: q.Resize, Wait: q.Wait})
+	view, err := call(ctx, func() (session.View, error) {
+		return session.WatchScreenFor(session.Watch{Pod: pod, Term: address, Viewer: q.Viewer, W: q.Cols, H: q.Rows, Resize: q.Resize, Wait: q.Wait, Scroll: q.Scroll})
 	})
 	if err != nil {
 		return v1.Screen{}, err
 	}
-	return v1.Screen{Changed: lines != nil, Cols: q.Cols, Rows: q.Rows, Lines: lines}, nil
+	return v1.Screen{Changed: view.Lines != nil, Cols: q.Cols, Rows: q.Rows, Lines: view.Lines, Back: view.Back}, nil
 }
 
 // Input presses keys in a terminal.

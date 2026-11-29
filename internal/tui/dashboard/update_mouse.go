@@ -28,6 +28,9 @@ func (m model) updateMouse(msg tea.MouseMsg) (model, tea.Cmd) {
 		}
 	}
 	if m.focus == focusShell && !m.dragging {
+		if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+			return m.wheelShell(wheel.Mouse().Button)
+		}
 		if click, ok := msg.(tea.MouseClickMsg); ok {
 			if next, cmd, handled := m.clickSubTabs(x, y, click.Button); handled {
 				return next, cmd
@@ -58,6 +61,9 @@ func (m model) updateMouse(msg tea.MouseMsg) (model, tea.Cmd) {
 			delta = 1
 		default:
 			return m, nil
+		}
+		if m.canFocusShell() && m.inSidebar(x, y) {
+			return m.wheelShell(mouse.Button)
 		}
 		if m.showingDocPane() && (m.inSidebar(x, y) || (m.focus == focusInspect && !m.inTable(x, y))) {
 			m.scrollInspect(3 * delta)
@@ -247,4 +253,41 @@ func (m model) clickTable(x, y int) model {
 		m.selectPod(m.boxes[i].Name)
 	}
 	return m
+}
+
+// wheelShell turns a wheel tick over the shell into a viewport scroll: up
+// moves back through the scrollback, down back toward the live screen.
+func (m model) wheelShell(button tea.MouseButton) (model, tea.Cmd) {
+	delta := 0
+	switch button {
+	case tea.MouseWheelUp:
+		delta = 3
+	case tea.MouseWheelDown:
+		delta = -3
+	default:
+		return m, nil
+	}
+	return m.scrollShell(delta)
+}
+
+// scrollShell moves the shell viewport delta lines through the scrollback
+// and clamps it to what the terminal said it has.
+func (m model) scrollShell(delta int) (model, tea.Cmd) {
+	if !m.canFocusShell() {
+		return m, nil
+	}
+	scroll := m.shellScroll + delta
+	if scroll < 0 {
+		scroll = 0
+	}
+	if scroll > m.shellBack {
+		scroll = m.shellBack
+	}
+	if scroll == m.shellScroll {
+		return m, nil
+	}
+	m.shellScroll = scroll
+	m.selection = nil
+	cmd := m.watchShell()
+	return m, cmd
 }

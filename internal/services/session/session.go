@@ -27,6 +27,9 @@ import (
 const (
 	podLabel   = "nightshift-pod"
 	rpcTimeout = 15 * time.Second
+	// scrollbackLines is how much history a viewer keeps and asks to be
+	// shown when it attaches, like a terminal's own scrollback.
+	scrollbackLines = 1000
 )
 
 // Terminal describes one live Herdr terminal inside a sandbox pod.
@@ -756,6 +759,7 @@ type viewer struct {
 	screenMu   sync.Mutex
 	screen     *vt.Emulator
 	screenDone chan struct{}
+	lastScroll int // the scrollback offset the last render answered, 0 for none yet
 }
 
 func resolveTerm(pod, term string) string {
@@ -851,8 +855,9 @@ func (c *podConn) getViewer(term, who string, w, h int) (*viewer, error) {
 			done:    make(chan struct{}),
 			screen:  vt.NewEmulator(w, h),
 		}
-		// Herdr owns scrollback; the embedded pane only renders the live screen.
-		v.screen.SetScrollbackSize(1)
+		// Herdr owns the terminal's whole scrollback and seeds the first
+		// paint with it; the viewer keeps what it has seen since attaching.
+		v.screen.SetScrollbackSize(scrollbackLines)
 		v.drainScreenReplies()
 		c.mu.Lock()
 		if !c.closed {
@@ -866,6 +871,7 @@ func (c *podConn) getViewer(term, who string, w, h int) (*viewer, error) {
 		"terminal": term,
 		"cols":     w,
 		"rows":     h,
+		"history":  scrollbackLines,
 	}, onResult)
 	if err != nil {
 		return nil, fmt.Errorf("hc attach %s: %w", term, err)

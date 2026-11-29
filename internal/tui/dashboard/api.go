@@ -178,7 +178,7 @@ func watchShellCmd(api API, r client.ScreenRequest) tea.Cmd {
 				lines = []string{}
 			}
 		}
-		return shellMsg{pod: pod, term: term, lines: lines, err: err}
+		return shellMsg{pod: pod, term: term, lines: lines, back: sc.Back, scroll: r.Scroll, err: err}
 	}
 }
 

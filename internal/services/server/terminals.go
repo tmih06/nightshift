@@ -96,6 +96,9 @@ func screenQuery(r *http.Request) (ScreenQuery, error) {
 			return q, invalid("resize must be true or false")
 		}
 	}
+	if q.Scroll, err = intParam(r, "scroll", 0, 0, maxScreenSize); err != nil {
+		return q, err
+	}
 	q.Viewer, err = viewerParam(r)
 	return q, err
 }

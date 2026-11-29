@@ -111,6 +111,9 @@ func (m model) pasteIntoShell(text string) (model, tea.Cmd) {
 }
 
 func (m model) queueShell(key v1.Key) (model, tea.Cmd) {
+	// Typing means the user is looking at the prompt again: snap the
+	// viewport back to the live screen.
+	m.shellScroll = 0
 	m.pending = append(m.pending, key)
 	if b := m.selectedBox(); b != nil && m.pendingTerm == "" {
 		m.pendingTerm = m.activeTerm(b.Name)
