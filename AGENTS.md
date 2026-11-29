@@ -103,6 +103,11 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     value 0 meant "pinned at the oldest row", so a fresh shell clamped every
     wheel-up back to the pin it already held and scrolling never moved.
   - **Enforced by**: `TestAFreshShellFollowsAndScrolls`.
+- **Rule**: Give every provider a quota and model fetcher when it joins the
+  shipped access tokens.
+  - **Why**: Devin signed in and carried traffic but its binding had no
+    fetcher, so its quota windows and model list stayed empty.
+  - **Enforced by**: `TestEveryShippedAccessTokenFetchesQuota`.
 - **Rule**: Scale usage graphs against the sandbox limit, not the window's peak.
   - **Why**: A 45% load drew as a full graph (`e14c24f`).
   - **Enforced by**: `TestBrailleGraph`.
@@ -147,7 +152,7 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
   one window per available model.
   - **Why**: `fetchAvailableModels` named retired routes, so the Accounts tab
     spread stale per-model bars instead of agy's Gemini and Claude & GPT pools.
-  - **Enforced by**: `TestActiveQuotaFetcherFetchesAllThreeProviders`,
+  - **Enforced by**: `TestActiveQuotaFetcherFetchesEveryProvider`,
     `TestAntigravityQuotaWindowsKeepAgyPools`.
 
 - **Rule**: Apply the workload manifest before restarting a workload whose

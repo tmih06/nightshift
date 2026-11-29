@@ -73,6 +73,8 @@ type QuotaEndpoints struct {
 	ClaudeModels      string
 	CodexModels       string
 	AntigravityModels string
+	Devin             string
+	DevinModels       string
 }
 
 func (q QuotaEndpoints) withDefaults() QuotaEndpoints {
@@ -91,6 +93,8 @@ func (q QuotaEndpoints) withDefaults() QuotaEndpoints {
 	q.ClaudeModels = cmp.Or(q.ClaudeModels, claudeModelsURL)
 	q.CodexModels = cmp.Or(q.CodexModels, codexModelsURL)
 	q.AntigravityModels = cmp.Or(q.AntigravityModels, antigravityModelsURL)
+	q.Devin = cmp.Or(q.Devin, devinUserStatusURL)
+	q.DevinModels = cmp.Or(q.DevinModels, devinCliModelsURL)
 	return q
 }
 
@@ -254,11 +258,12 @@ const (
 	bindingClaude = "CLAUDE_ACCESS_TOKEN"
 	bindingCodex  = "CODEX_ACCESS_TOKEN"
 	bindingAgy    = "AGY_ACCESS_TOKEN"
+	bindingDevin  = "DEVIN_ACCESS_TOKEN"
 )
 
 func supportsQuotaFetch(binding string) bool {
 	switch binding {
-	case bindingClaude, bindingCodex, bindingAgy:
+	case bindingClaude, bindingCodex, bindingAgy, bindingDevin:
 		return true
 	default:
 		return false
@@ -280,6 +285,8 @@ func (qs *quotaStore) fetchOne(ctx context.Context, binding string, acct resolve
 		err = qs.fetchCodex(ctx, acct, &base)
 	case bindingAgy:
 		err = qs.fetchAntigravity(ctx, acct, &base)
+	case bindingDevin:
+		err = qs.fetchDevin(ctx, acct, &base)
 	default:
 		return base
 	}

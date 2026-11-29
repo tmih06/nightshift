@@ -93,7 +93,7 @@ func TestExtractHeaderQuotaParsesAnthropicAndCodexHeaders(t *testing.T) {
 	}
 }
 
-func TestActiveQuotaFetcherFetchesAllThreeProviders(t *testing.T) {
+func TestActiveQuotaFetcherFetchesEveryProvider(t *testing.T) {
 	now := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
 	var gotCodexAcctID, gotAgyUA, gotAgyProject string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +131,15 @@ func TestActiveQuotaFetcherFetchesAllThreeProviders(t *testing.T) {
 			if err != nil {
 				t.Errorf("write agy: %v", err)
 			}
+		case "/devin-status":
+			const reset = 1796025600 // 2026-11-30 08:00:00 UTC
+			if _, err := w.Write(devinStatusFixture("Max", 80, 100, reset, reset)); err != nil {
+				t.Errorf("write devin: %v", err)
+			}
+		case "/devin-models":
+			if _, err := w.Write(devinModelsFixture([2]string{"SWE-2.1 Medium", "swe-2-1-medium"})); err != nil {
+				t.Errorf("write devin models: %v", err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -144,6 +153,8 @@ func TestActiveQuotaFetcherFetchesAllThreeProviders(t *testing.T) {
 	writePool(t, claudePool, []poolEntry{{Name: "claude-a.json", Label: "c@example.com", Token: "tok-claude"}})
 	writePool(t, codexPool, []poolEntry{{Name: "codex-a.json", Label: "x@example.com", Token: "tok-codex", Companion: map[string]string{"CODEX_ACCOUNT_ID": "acct-99"}}})
 	writePool(t, agyPool, []poolEntry{{Name: "agy-a.json", Label: "g@example.com", Token: "tok-agy"}})
+	devinPool := filepath.Join(dir, "POOL_DEVIN")
+	writePool(t, devinPool, []poolEntry{{Name: "devin-a.json", Label: "d@example.com", Token: "devin-session-token$tok"}})
 
 	cfg := Config{
 		BlockPrivateIPs: boolPtr(false),
@@ -151,6 +162,7 @@ func TestActiveQuotaFetcherFetchesAllThreeProviders(t *testing.T) {
 			"CLAUDE_ACCESS_TOKEN": {PoolFile: claudePool},
 			"CODEX_ACCESS_TOKEN":  {PoolFile: codexPool},
 			"AGY_ACCESS_TOKEN":    {PoolFile: agyPool},
+			"DEVIN_ACCESS_TOKEN":  {PoolFile: devinPool},
 		},
 	}
 	p, err := NewProxy(cfg, Options{
@@ -165,6 +177,8 @@ func TestActiveQuotaFetcherFetchesAllThreeProviders(t *testing.T) {
 			ClaudeModels:      srv.URL + "/claude-models",
 			CodexModels:       srv.URL + "/codex-models",
 			AntigravityModels: srv.URL + "/agy-models",
+			Devin:             srv.URL + "/devin-status",
+			DevinModels:       srv.URL + "/devin-models",
 		},
 	})
 	if err != nil {
@@ -180,8 +194,8 @@ func TestActiveQuotaFetcherFetchesAllThreeProviders(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &quotas); err != nil {
 		t.Fatal(err)
 	}
-	if len(quotas) != 3 {
-		t.Fatalf("got %d quotas, want 3: %+v", len(quotas), quotas)
+	if len(quotas) != 4 {
+		t.Fatalf("got %d quotas, want 4: %+v", len(quotas), quotas)
 	}
 	if gotCodexAcctID != "acct-99" {
 		t.Errorf("ChatGPT-Account-Id = %q, want acct-99", gotCodexAcctID)

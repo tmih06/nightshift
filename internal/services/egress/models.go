@@ -32,6 +32,8 @@ func (qs *quotaStore) fetchModels(ctx context.Context, binding string, acct reso
 		return qs.fetchCodexModels(ctx, acct)
 	case bindingAgy:
 		return qs.fetchAntigravityModels(ctx, acct)
+	case bindingDevin:
+		return qs.fetchDevinModels(ctx, acct)
 	default:
 		return nil, nil
 	}
