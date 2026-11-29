@@ -9,7 +9,7 @@
       "vendored": 0
     },
     "golangci/cyclop": {
-      "first": 56,
+      "first": 55,
       "vendored": 78
     },
     "golangci/dupl": {
@@ -33,7 +33,7 @@
       "vendored": 19
     },
     "golangci/funlen": {
-      "first": 54,
+      "first": 53,
       "vendored": 71
     },
     "golangci/gochecknoglobals": {
