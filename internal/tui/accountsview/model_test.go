@@ -401,6 +401,156 @@ func methodSnapshot() v1.Accounts {
 	return s
 }
 
+func openMethodPicker(t *testing.T) Model {
+	t.Helper()
+	m := shown(t, &fakeService{snap: methodSnapshot()})
+	m = press(t, m, "a")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil {
+		t.Fatal("opening the method submenu started a sign-in")
+	}
+	return next
+}
+
+func TestSignInMethodsForkIntoASubmenu(t *testing.T) {
+	m := openMethodPicker(t)
+	if m.modal.kind != modalMethod || m.modal.provider.ID != "claude" {
+		t.Fatalf("modal = %+v, want Claude's method submenu", m.modal)
+	}
+
+	layout := m.loginLayout()
+	if !layout.HasSub {
+		t.Fatal("the method submenu is not placed")
+	}
+	if layout.Sub.X < layout.Parent.X+layout.Parent.W {
+		t.Errorf("submenu X=%d overlaps the parent's right edge %d", layout.Sub.X, layout.Parent.X+layout.Parent.W)
+	}
+	if layout.Sub.X+layout.Sub.W > m.width {
+		t.Errorf("submenu right edge %d exceeds width %d", layout.Sub.X+layout.Sub.W, m.width)
+	}
+
+	view := plain(m)
+	for _, want := range []string{
+		"Sign in an account", "Agent", "Claude Code", "Codex",
+		"Sign in to Claude Code", "Method", "Claude account, in the browser",
+		"Token from claude setup-token", "Approve, then paste the code.", "├─┤",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the cascading sign-in picker lacks %q:\n%s", want, view)
+		}
+	}
+	rows := strings.Split(view, "\n")
+	if len(rows) != m.height {
+		t.Errorf("view is %d rows, want %d", len(rows), m.height)
+	}
+	for i, row := range rows {
+		if w := ansi.StringWidth(row); w > m.width {
+			t.Errorf("row %d is %d wide, want at most %d", i, w, m.width)
+		}
+	}
+}
+
+func TestSignInSubmenuNavigationMatchesCheckout(t *testing.T) {
+	m := openMethodPicker(t)
+	m = press(t, m, "j")
+	if m.modal.methodChoice != 1 {
+		t.Fatalf("methodChoice after j = %d, want 1", m.modal.methodChoice)
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m = next
+	if m.modal.methodChoice != 0 {
+		t.Fatalf("methodChoice after up = %d, want 0", m.modal.methodChoice)
+	}
+
+	m = press(t, m, "h")
+	if m.modal.kind != modalProvider || m.modal.providerChoice != 0 {
+		t.Fatalf("h should fold back to the agent list: %+v", m.modal)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = next
+	if m.modal.kind != modalMethod {
+		t.Fatalf("right did not reopen the submenu: %+v", m.modal)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m = next
+	if m.modal.kind != modalProvider {
+		t.Fatalf("esc should close only the submenu first: %+v", m.modal)
+	}
+	m = press(t, m, "enter") // reopen
+	m = press(t, m, "q")
+	if m.modal.kind != modalNone {
+		t.Fatalf("q should close the whole sign-in picker: %+v", m.modal)
+	}
+}
+
+func TestDigitsPickAnAgentThenAMethod(t *testing.T) {
+	svc := &fakeService{snap: methodSnapshot()}
+	m := shown(t, svc)
+	m = press(t, m, "a")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	m = next
+	if cmd != nil || m.modal.kind != modalMethod || m.modal.provider.ID != "codex" {
+		t.Fatalf("2 did not open Codex's submenu: cmd=%v modal=%+v", cmd != nil, m.modal)
+	}
+	next, cmd = m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	m = drain(t, next, cmd)
+	if !strings.Contains(svc.log(), "start codex device") {
+		t.Errorf("the second digit did not start the device sign-in: %s", svc.log())
+	}
+	if m.modal.kind != modalLink || !strings.Contains(plain(m), "ABCD-1234") {
+		t.Errorf("the device sign-in did not open:\n%s", plain(m))
+	}
+}
+
+func TestSignInPickerTakesClicks(t *testing.T) {
+	m := shown(t, &fakeService{snap: methodSnapshot()})
+	m = press(t, m, "a")
+	base := m
+	layout := m.loginLayout()
+	next, cmd := m.Update(tea.MouseClickMsg{X: layout.Parent.X + 4, Y: layout.Parent.OptionY(0), Button: tea.MouseLeft})
+	m = next
+	if cmd != nil || m.modal.kind != modalMethod || m.modal.provider.ID != "claude" {
+		t.Fatalf("a click on Claude did not fork its methods: cmd=%v modal=%+v", cmd != nil, m.modal)
+	}
+
+	layout = m.loginLayout()
+	next, cmd = m.Update(tea.MouseClickMsg{X: layout.Sub.X + 4, Y: layout.Sub.OptionY(1), Button: tea.MouseLeft})
+	m = drain(t, next, cmd)
+	if m.modal.kind != modalLink || m.modal.login.Method.ID != "token" {
+		t.Fatalf("a click on the token method did not start it: %+v", m.modal)
+	}
+
+	next, _ = base.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	if next.modal.kind != modalNone {
+		t.Error("a click outside left the sign-in picker open")
+	}
+}
+
+func TestSignInSubmenuFitsOnANarrowTerminal(t *testing.T) {
+	m := shown(t, &fakeService{snap: methodSnapshot()})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 68, Height: 24})
+	m = press(t, next, "a", "l")
+	if m.modal.kind != modalMethod {
+		t.Fatal("the method submenu did not open on a narrow terminal")
+	}
+	layout := m.loginLayout()
+	if layout.Parent.X < 0 || layout.Parent.X+layout.Parent.W > 68 || layout.Sub.X < 0 || layout.Sub.X+layout.Sub.W > 68 {
+		t.Errorf("layout escapes 68 columns: parent %+v sub %+v", layout.Parent, layout.Sub)
+	}
+	rows := strings.Split(m.View(), "\n")
+	if len(rows) != 24 {
+		t.Errorf("view is %d rows, want 24", len(rows))
+	}
+	for i, row := range rows {
+		if w := ansi.StringWidth(row); w > 68 {
+			t.Errorf("narrow row %d is %d wide", i, w)
+		}
+	}
+	if view := plain(m); !strings.Contains(view, "Claude account, in the browser") {
+		t.Errorf("the narrow submenu lacks its first method:\n%s", view)
+	}
+}
+
 func TestSigningInWithAPastedTokenHidesIt(t *testing.T) {
 	svc := &fakeService{snap: methodSnapshot()}
 	m := shown(t, svc)
@@ -625,5 +775,64 @@ func TestTheTabNeverSaysASandboxUsesAnAccount(t *testing.T) {
 			t.Errorf("the tab ties an account to a sandbox:\n%s", view)
 		}
 		m = press(t, m, "j")
+	}
+}
+
+func TestTheProviderPickerSaysWhileItAsks(t *testing.T) {
+	m := shown(t, &fakeService{snap: methodSnapshot()})
+	m = press(t, m, "a")
+	// Antigravity names no methods, so picking it starts its sign-in at once;
+	// the picker stays open and busy until the link arrives.
+	next, cmd := m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	m = next
+	if cmd == nil {
+		t.Fatal("picking a single-way agent did not start its sign-in")
+	}
+	if !m.modal.busy {
+		t.Fatal("the picker is not busy while the link is fetched")
+	}
+	if view := plain(m); !strings.Contains(view, "asking nightshift-auth for a sign-in link…") {
+		t.Errorf("the busy picker does not say so:\n%s", view)
+	}
+}
+
+func TestTheMethodPickerSaysWhileItStarts(t *testing.T) {
+	m := openMethodPicker(t)
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next
+	if cmd == nil {
+		t.Fatal("picking a method did not start the sign-in")
+	}
+	if !m.modal.busy || m.modal.kind != modalMethod {
+		t.Fatalf("the submenu is not busy while the sign-in starts: %+v", m.modal)
+	}
+	if view := plain(m); !strings.Contains(view, "asking nightshift-auth to start…") {
+		t.Errorf("the busy submenu does not say so:\n%s", view)
+	}
+}
+
+func TestTheCenteredBoxIsEmptyForThePickerKinds(t *testing.T) {
+	m := shown(t, &fakeService{snap: methodSnapshot()})
+	for _, kind := range []modalKind{modalNone, modalProvider, modalMethod} {
+		m.modal.kind = kind
+		if box := m.modalBox(); box != "" {
+			t.Errorf("modalBox for kind %d = %q, want empty: the picker cascades instead", kind, box)
+		}
+	}
+}
+
+func TestTheBusyPickerIgnoresTheWheel(t *testing.T) {
+	m := openMethodPicker(t)
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // start, stay busy
+	m = next
+	if cmd == nil || !m.modal.busy {
+		t.Fatal("the sign-in did not start")
+	}
+	before := m.modal.methodChoice
+	layout := m.loginLayout()
+	next, _ = m.Update(tea.MouseWheelMsg{X: layout.Sub.X + 2, Y: layout.Sub.Y + 2, Button: tea.MouseWheelDown})
+	m = next
+	if m.modal.methodChoice != before {
+		t.Error("the wheel moved the method cursor while the sign-in was starting")
 	}
 }

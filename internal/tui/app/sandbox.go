@@ -359,7 +359,7 @@ func (m Model) pickerMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		if delta == 0 {
 			return m, nil
 		}
-		if layout.hasSub && (layout.sub.Inside(mouse.X, y) || !layout.parent.Inside(mouse.X, y)) {
+		if layout.HasSub && (layout.Sub.Inside(mouse.X, y) || !layout.Parent.Inside(mouse.X, y)) {
 			p.modelCursor = clampIndex(p.modelCursor+delta, len(p.harness.Models))
 		} else {
 			p.cursor = clampIndex(p.cursor+delta, len(p.pools))
@@ -373,17 +373,17 @@ func (m Model) pickerMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		if msg.Button != tea.MouseLeft {
 			return m, nil
 		}
-		if layout.hasSub && layout.sub.Inside(mouse.X, y) {
-			if i, ok := layout.sub.OptionAt(mouse.X, y); ok {
+		if layout.HasSub && layout.Sub.Inside(mouse.X, y) {
+			if i, ok := layout.Sub.OptionAt(mouse.X, y); ok {
 				return m.startCheckout(m.picker.cursor, i)
 			}
 			return m, nil
 		}
-		if !layout.parent.Inside(mouse.X, y) {
+		if !layout.Parent.Inside(mouse.X, y) {
 			m.picker = nil
 			return m, nil
 		}
-		if m.picker.hasBranchInput() && layout.parent.OnField(mouse.X, y) {
+		if m.picker.hasBranchInput() && layout.Parent.OnField(mouse.X, y) {
 			p := *m.picker
 			p.modelOpen = false
 			p.focusBranch = true
@@ -391,7 +391,7 @@ func (m Model) pickerMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 			m.picker = &p
 			return m, nil
 		}
-		if i, ok := layout.parent.OptionAt(mouse.X, y); ok {
+		if i, ok := layout.Parent.OptionAt(mouse.X, y); ok {
 			return m.openModelSubmenu(i)
 		}
 		if m.picker.modelOpen {
@@ -527,96 +527,28 @@ func (m Model) modelSubmenu() dialog.Menu {
 	}
 }
 
-type pickerBounds struct {
-	parent dialog.Placed
-	sub    dialog.Placed
-	hasSub bool
-	bridge string
-	bx, by int
-}
-
-func (m Model) pickerLayout() pickerBounds {
+func (m Model) pickerLayout() dialog.Cascade {
 	bodyW := m.width
 	bodyH := max(0, m.height-barHeight)
-	parentRaw := m.pickerMenu().Render(m.theme, bodyW)
-	parentX := max(0, (bodyW-parentRaw.W)/2)
-	parentY := max(0, (bodyH-parentRaw.H)/2)
-
-	if !m.picker.modelOpen {
-		return pickerBounds{parent: parentRaw.At(parentX, parentY)}
+	parent := m.pickerMenu().Render(m.theme, bodyW)
+	var sub *dialog.Placed
+	if m.picker.modelOpen {
+		rendered := m.modelSubmenu().Render(m.theme, bodyW)
+		sub = &rendered
 	}
-
-	subRaw := m.modelSubmenu().Render(m.theme, bodyW)
-	const gap = 1
-	var subX int
-	switch {
-	case parentRaw.W+gap+subRaw.W <= bodyW:
-		if parentX+parentRaw.W+gap+subRaw.W > bodyW {
-			parentX = max(0, bodyW-parentRaw.W-gap-subRaw.W)
-		}
-		subX = parentX + parentRaw.W + gap
-	case parentRaw.W+subRaw.W <= bodyW:
-		parentX = max(0, (bodyW-parentRaw.W-subRaw.W)/2)
-		subX = parentX + parentRaw.W
-	default:
-		// Narrow terminal: cascade the submenu over the right side of the parent
-		// while keeping both inside the viewport.
-		parentX = 0
-		subX = max(0, bodyW-subRaw.W)
-	}
-
-	parent := parentRaw.At(parentX, parentY)
-	anchorY := parent.OptionY(m.picker.cursor)
-	subY := anchorY - 1
-	subY = min(subY, max(0, bodyH-subRaw.H))
-	subY = max(0, subY)
-	sub := subRaw.At(subX, subY)
-
-	res := pickerBounds{
-		parent: parent,
-		sub:    sub,
-		hasSub: true,
-	}
-	// Draw a crisp fork connector between the selected pool row and the submenu
-	// when they sit side-by-side with a 1-column gap.
-	if sub.X == parent.X+parent.W+gap && anchorY > parent.Y && anchorY < parent.Y+parent.H-1 {
-		leftTee := lipgloss.NewStyle().Foreground(m.theme.PrimaryBorder).Render("├")
-		dash := lipgloss.NewStyle().Foreground(m.theme.SecondaryBorder).Render("─")
-		if anchorY > sub.Y && anchorY < sub.Y+sub.H-1 {
-			rightTee := lipgloss.NewStyle().Foreground(m.theme.SecondaryBorder).Render("┤")
-			res.bridge = leftTee + dash + rightTee
-		} else if anchorY == sub.Y || anchorY == sub.Y+sub.H-1 {
-			res.bridge = leftTee + dash
-		}
-		if res.bridge != "" {
-			res.bx = parent.X + parent.W - 1
-			res.by = anchorY
-		}
-	}
-	return res
+	return parent.Fork(m.theme, sub, m.picker.cursor, bodyW, bodyH)
 }
 
 func (m Model) pickerPlaced() dialog.Placed {
-	return m.pickerLayout().parent
+	return m.pickerLayout().Parent
 }
 
 func (m Model) pickerSubPlaced() (dialog.Placed, bool) {
 	l := m.pickerLayout()
-	return l.sub, l.hasSub
+	return l.Sub, l.HasSub
 }
 
 // overPicker draws the picker (and its model submenu when open) over the body.
 func (m Model) overPicker(body string) string {
-	l := m.pickerLayout()
-	bodyH := max(0, m.height-barHeight)
-	layers := []*lipgloss.Layer{
-		lipgloss.NewLayer(l.parent.Box).X(l.parent.X).Y(l.parent.Y).Z(1),
-	}
-	if l.hasSub {
-		layers = append(layers, lipgloss.NewLayer(l.sub.Box).X(l.sub.X).Y(l.sub.Y).Z(2))
-		if l.bridge != "" {
-			layers = append(layers, lipgloss.NewLayer(l.bridge).X(l.bx).Y(l.by).Z(3))
-		}
-	}
-	return dialog.OverlayLayers(body, bodyH, layers...)
+	return m.pickerLayout().Overlay(body, max(0, m.height-barHeight))
 }

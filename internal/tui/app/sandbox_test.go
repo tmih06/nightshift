@@ -660,3 +660,30 @@ func TestRepoPickerEditsValidatesMouseAndStartsCheckout(t *testing.T) {
 		t.Errorf("sandbox tab did not start repo checkout:\n%s", body)
 	}
 }
+
+func TestTheWheelScrollsTheOpenModelSubmenu(t *testing.T) {
+	m, _ := openPicker(t)
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // open codex's model submenu
+	m = asModel(t, next)
+	sub, ok := m.pickerSubPlaced()
+	if !ok {
+		t.Fatal("the model submenu is not placed")
+	}
+
+	next, _ = m.Update(tea.MouseWheelMsg{X: sub.X + 2, Y: barHeight + sub.Y + 2, Button: tea.MouseWheelDown})
+	m = asModel(t, next)
+	if m.picker.modelCursor != 1 {
+		t.Errorf("modelCursor after a wheel down over the submenu = %d, want 1", m.picker.modelCursor)
+	}
+
+	// A wheel over the parent moves the pool cursor and re-forks the submenu.
+	p := m.pickerPlaced()
+	next, _ = m.Update(tea.MouseWheelMsg{X: p.X + 2, Y: barHeight + p.Y + 2, Button: tea.MouseWheelDown})
+	m = asModel(t, next)
+	if m.picker.cursor != 1 || m.picker.harness.Command != "pi" {
+		t.Errorf("a wheel over the pools did not re-fork the submenu: cursor=%d harness=%q", m.picker.cursor, m.picker.harness.Command)
+	}
+	if m.picker.modelCursor != 0 {
+		t.Errorf("modelCursor = %d, want reset to 0 for the new pool", m.picker.modelCursor)
+	}
+}

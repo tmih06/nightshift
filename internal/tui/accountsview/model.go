@@ -52,9 +52,11 @@ const pasteLimit = 64 << 10
 type modal struct {
 	kind modalKind
 
-	// provider and method pickers
-	choice   int
-	provider v1.Provider
+	// provider and method pickers: the agent list on the left, and the way in
+	// cascading out of the chosen agent on the right.
+	providerChoice int
+	methodChoice   int
+	provider       v1.Provider
 
 	// sign-in link
 	login v1.Login
@@ -401,49 +403,126 @@ func (m Model) openProviderPicker() Model {
 			}
 		}
 	}
-	m.modal = modal{kind: modalProvider, choice: choice}
+	m.modal = modal{kind: modalProvider, providerChoice: choice}
 	return m
+}
+
+func stepLoginCursor(cursor, delta, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return ((cursor+delta)%n + n) % n
+}
+
+func digitIndex(s string, n int) (int, bool) {
+	if len(s) != 1 || s[0] < '1' {
+		return 0, false
+	}
+	i := int(s[0] - '1')
+	return i, i < n
+}
+
+// chooseProvider forks the chosen agent's ways to sign in out into the
+// right-side submenu. A provider that names no methods keeps the API's
+// default first method, so older services still sign in at once.
+func (m Model) chooseProvider(i int) (Model, tea.Cmd) {
+	if i < 0 || i >= len(m.snap.Providers) || m.modal.busy {
+		return m, nil
+	}
+	p := m.snap.Providers[i]
+	if len(p.Methods) > 1 {
+		m.modal = modal{kind: modalMethod, providerChoice: i, provider: p}
+		return m, nil
+	}
+	m.modal.busy, m.modal.provider, m.modal.providerChoice = true, p, i
+	method := ""
+	if len(p.Methods) == 1 {
+		method = p.Methods[0].ID
+	}
+	cmd := m.startLogin(p.ID, method)
+	return m, cmd
 }
 
 func (m Model) keyProvider(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	n := len(m.snap.Providers)
-	switch msg.String() {
+	if n == 0 {
+		m.modal = modal{}
+		return m, nil
+	}
+	if m.modal.busy {
+		switch msg.String() {
+		case keyEsc, "q", keyCtrlC:
+			m.modal = modal{}
+		}
+		return m, nil
+	}
+	m.modal.providerChoice = stepLoginCursor(m.modal.providerChoice, 0, n)
+	switch s := msg.String(); s {
 	case keyEsc, "q", keyCtrlC:
 		m.modal = modal{}
 	case "j", "down", "tab":
-		m.modal.choice = (m.modal.choice + 1) % n
+		m.modal.providerChoice = stepLoginCursor(m.modal.providerChoice, 1, n)
 	case "k", "up", "shift+tab":
-		m.modal.choice = (m.modal.choice + n - 1) % n
-	case keyEnter:
-		p := m.snap.Providers[m.modal.choice]
-		if len(p.Methods) > 1 {
-			m.modal = modal{kind: modalMethod, provider: p}
-			return m, nil
+		m.modal.providerChoice = stepLoginCursor(m.modal.providerChoice, -1, n)
+	case "right", "l", keyEnter:
+		return m.chooseProvider(m.modal.providerChoice)
+	default:
+		if i, ok := digitIndex(s, n); ok {
+			return m.chooseProvider(i)
 		}
-		m.modal.busy, m.modal.provider = true, p
-		return m, m.startLogin(p.ID, "")
 	}
 	return m, nil
+}
+
+// closeMethodPicker folds the method submenu back into its agent row, keeping
+// that agent selected as the checkout picker keeps its selected pool.
+func (m Model) closeMethodPicker() Model {
+	choice := m.modal.providerChoice
+	m.modal = modal{kind: modalProvider, providerChoice: choice}
+	return m
+}
+
+// chooseMethod starts signing in by the picked way. The picker stays open and
+// busy only until the link, device code, or paste box is ready.
+func (m Model) chooseMethod(i int) (Model, tea.Cmd) {
+	p := m.modal.provider
+	if i < 0 || i >= len(p.Methods) || m.modal.busy {
+		return m, nil
+	}
+	m.modal.methodChoice, m.modal.busy = i, true
+	cmd := m.startLogin(p.ID, p.Methods[i].ID)
+	return m, cmd
 }
 
 // keyMethod answers the list of ways to sign in to the chosen agent.
 func (m Model) keyMethod(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.modal.busy {
+		switch msg.String() {
+		case keyEsc, "q", keyCtrlC:
+			m.modal = modal{}
+		}
 		return m, nil
 	}
 	n := len(m.modal.provider.Methods)
-	switch msg.String() {
-	case keyEsc, "q", "backspace":
-		return m.openProviderPicker(), nil
-	case keyCtrlC:
+	if n == 0 {
+		return m.closeMethodPicker(), nil
+	}
+	m.modal.methodChoice = stepLoginCursor(m.modal.methodChoice, 0, n)
+	switch s := msg.String(); s {
+	case "q", keyCtrlC:
 		m.modal = modal{}
+	case keyEsc, "left", "h", "backspace":
+		return m.closeMethodPicker(), nil
 	case "j", "down", "tab":
-		m.modal.choice = (m.modal.choice + 1) % n
+		m.modal.methodChoice = stepLoginCursor(m.modal.methodChoice, 1, n)
 	case "k", "up", "shift+tab":
-		m.modal.choice = (m.modal.choice + n - 1) % n
+		m.modal.methodChoice = stepLoginCursor(m.modal.methodChoice, -1, n)
 	case keyEnter:
-		m.modal.busy = true
-		return m, m.startLogin(m.modal.provider.ID, m.modal.provider.Methods[m.modal.choice].ID)
+		return m.chooseMethod(m.modal.methodChoice)
+	default:
+		if i, ok := digitIndex(s, n); ok {
+			return m.chooseMethod(i)
+		}
 	}
 	return m, nil
 }

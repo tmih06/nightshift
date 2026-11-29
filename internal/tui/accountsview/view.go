@@ -114,7 +114,11 @@ func (m *Model) keepCursorInView() {
 }
 
 func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd) {
-	if m.modal.kind != modalNone {
+	switch m.modal.kind {
+	case modalProvider, modalMethod:
+		return m.loginMouse(msg)
+	case modalNone:
+	default:
 		return m, nil
 	}
 	switch ev := msg.(type) {
@@ -124,6 +128,82 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		m.click(ev)
 	}
 	return m, nil
+}
+
+// loginMouse drives the sign-in picker like the checkout picker: the wheel
+// moves in the menu under the pointer, a click on an agent forks out its
+// methods, and a click on a method starts that sign-in.
+func (m Model) loginMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
+	layout := m.loginLayout()
+	switch ev := msg.(type) {
+	case tea.MouseWheelMsg:
+		return m.loginWheel(ev, layout)
+	case tea.MouseClickMsg:
+		return m.loginClick(ev, layout)
+	}
+	return m, nil
+}
+
+// loginWheel scrolls the menu under the pointer: the submenu when it is open
+// and the pointer is on it or off the parent, the agent list otherwise.
+// Scrolling the agent list re-forks an open submenu at the new agent.
+func (m Model) loginWheel(ev tea.MouseWheelMsg, layout dialog.Cascade) (Model, tea.Cmd) {
+	if m.modal.busy {
+		return m, nil
+	}
+	delta := 0
+	switch ev.Button {
+	case tea.MouseWheelUp:
+		delta = -1
+	case tea.MouseWheelDown:
+		delta = 1
+	default:
+		return m, nil
+	}
+	if layout.HasSub && (layout.Sub.Inside(ev.X, ev.Y) || !layout.Parent.Inside(ev.X, ev.Y)) {
+		m.modal.methodChoice = clampLoginIndex(m.modal.methodChoice+delta, len(m.modal.provider.Methods))
+		return m, nil
+	}
+	was := m.modal.providerChoice
+	m.modal.providerChoice = clampLoginIndex(m.modal.providerChoice+delta, len(m.snap.Providers))
+	if m.modal.kind == modalMethod && m.modal.providerChoice != was {
+		m.modal.provider = m.snap.Providers[m.modal.providerChoice]
+		m.modal.methodChoice = 0
+	}
+	return m, nil
+}
+
+// loginClick forks an agent's methods out on a click, starts the sign-in on a
+// click in the submenu, folds the submenu back on a click in the parent off
+// the rows, and cancels the picker on a click outside it.
+func (m Model) loginClick(ev tea.MouseClickMsg, layout dialog.Cascade) (Model, tea.Cmd) {
+	if ev.Button != tea.MouseLeft || m.modal.busy {
+		return m, nil
+	}
+	if layout.HasSub && layout.Sub.Inside(ev.X, ev.Y) {
+		if i, ok := layout.Sub.OptionAt(ev.X, ev.Y); ok {
+			return m.chooseMethod(i)
+		}
+		return m, nil
+	}
+	if !layout.Parent.Inside(ev.X, ev.Y) {
+		m.modal = modal{}
+		return m, nil
+	}
+	if i, ok := layout.Parent.OptionAt(ev.X, ev.Y); ok {
+		return m.chooseProvider(i)
+	}
+	if m.modal.kind == modalMethod {
+		return m.closeMethodPicker(), nil
+	}
+	return m, nil
+}
+
+func clampLoginIndex(i, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return max(0, min(n-1, i))
 }
 
 // wheel scrolls the detail pane under the pointer, and moves through the list
@@ -175,6 +255,8 @@ func (m Model) View() string {
 	rows = append(rows, m.helpLine())
 	out := strings.Join(rows, "\n")
 	switch {
+	case m.modal.kind == modalProvider || m.modal.kind == modalMethod:
+		out = m.overLoginPicker(out)
 	case m.modal.kind != modalNone:
 		box := m.modalBox()
 		x := max(0, (m.width-lipgloss.Width(box))/2)
@@ -434,66 +516,107 @@ func (m Model) listQuota(a v1.Account, width int, on func(lipgloss.Style) lipglo
 
 func (m Model) modalBox() string {
 	switch m.modal.kind {
-	case modalProvider:
-		return m.providerBox()
-	case modalMethod:
-		return m.methodBox()
 	case modalLink:
 		return m.linkBox()
 	case modalConfirm:
 		return m.confirmBox()
-	case modalNone:
+	case modalNone, modalProvider, modalMethod:
 	}
 	return ""
 }
 
 func (m Model) modalInner() int { return min(76, max(40, m.width-6)) - 4 }
 
-func (m Model) providerBox() string {
-	s := m.st
-	inner := m.modalInner()
-	lines := []string{s.title.Render("Sign in an account"), ""}
-	for i, p := range m.snap.Providers {
-		row := "  " + p.Name
-		if i == m.modal.choice {
-			row = s.selected.Render(dialog.Line(s.text.Bold(true), "▸ "+p.Name, inner))
-		}
-		lines = append(lines, row)
+const (
+	loginProviderHint = "↑/↓/jk agent · →/l/⏎ methods · esc cancel"
+	loginMethodHint   = "↑/↓/jk method · ←/h back · ⏎ sign in"
+)
+
+func providerColumnWidths(providers []v1.Provider) int {
+	width := 0
+	for _, p := range providers {
+		width = max(width, lipgloss.Width(p.Name))
 	}
-	if m.modal.busy {
-		lines = append(lines, "", s.faint.Render("asking nightshift-auth for a sign-in link…"))
-	} else {
-		lines = append(lines, "", s.faint.Render("⏎ continue • esc cancel"))
-	}
-	return dialog.Box(m.theme, lines)
+	return width
 }
 
-// methodBox lists the ways to sign in to the chosen agent, with what the
-// selected one asks of you.
-func (m Model) methodBox() string {
-	s := m.st
-	inner := m.modalInner()
-	p := m.modal.provider
-	lines := []string{s.title.Render("Sign in to " + p.Name), ""}
-	for i, meth := range p.Methods {
-		row := "  " + meth.Label
-		if i == m.modal.choice {
-			row = s.selected.Render(dialog.Line(s.text.Bold(true), "▸ "+meth.Label, inner))
-		}
-		lines = append(lines, row)
+func methodColumnWidths(methods []v1.LoginMethod) int {
+	width := 0
+	for _, meth := range methods {
+		width = max(width, lipgloss.Width(meth.Label))
 	}
-	if m.modal.choice < len(p.Methods) {
-		lines = append(lines, "")
-		for _, l := range wrap(p.Methods[m.modal.choice].Hint, inner) {
-			lines = append(lines, s.faint.Render(l))
-		}
+	return width
+}
+
+// providerMenu is the sign-in picker's parent menu: one row per agent, each
+// with the fork marker the checkout pool rows carry.
+func (m Model) providerMenu() dialog.Menu {
+	nameW := providerColumnWidths(m.snap.Providers)
+	opts := make([]dialog.Option, len(m.snap.Providers))
+	for i, p := range m.snap.Providers {
+		opts[i] = dialog.Option{Text: fmt.Sprintf(" %d  %-*s  › ", i+1, nameW, p.Name)}
 	}
+	var details []string
 	if m.modal.busy {
-		lines = append(lines, "", s.faint.Render("asking nightshift-auth to start…"))
-	} else {
-		lines = append(lines, "", s.faint.Render("⏎ continue • esc back"))
+		details = []string{"asking nightshift-auth for a sign-in link…"}
 	}
-	return dialog.Box(m.theme, lines)
+	return dialog.Menu{
+		Title:        "Sign in an account",
+		OptionsLabel: "Agent",
+		Options:      opts,
+		Details:      details,
+		Cursor:       clampLoginIndex(m.modal.providerChoice, len(m.snap.Providers)),
+		Hint:         loginProviderHint,
+		Dimmed:       m.modal.kind == modalMethod,
+	}
+}
+
+// methodMenu is the cascading submenu of ways to sign in to the agent whose
+// row it forked out of. The selected way keeps the explanation the old
+// single dialog showed.
+func (m Model) methodMenu() dialog.Menu {
+	p := m.modal.provider
+	labelW := methodColumnWidths(p.Methods)
+	opts := make([]dialog.Option, len(p.Methods))
+	for i, meth := range p.Methods {
+		opts[i] = dialog.Option{Text: fmt.Sprintf(" %d  %-*s ", i+1, labelW, meth.Label)}
+	}
+	var details []string
+	switch {
+	case m.modal.busy:
+		details = []string{"asking nightshift-auth to start…"}
+	case m.modal.methodChoice >= 0 && m.modal.methodChoice < len(p.Methods):
+		if hint := p.Methods[m.modal.methodChoice].Hint; hint != "" {
+			details = wrap(hint, max(24, min(56, m.width-12)))
+		}
+	}
+	return dialog.Menu{
+		Title:        "Sign in to " + p.Name,
+		OptionsLabel: "Method",
+		Options:      opts,
+		Details:      details,
+		Cursor:       clampLoginIndex(m.modal.methodChoice, len(p.Methods)),
+		Hint:         loginMethodHint,
+	}
+}
+
+// loginLayout places the method submenu beside the agent row it forked from,
+// using the same cascade geometry as the checkout pool and model picker.
+func (m Model) loginLayout() dialog.Cascade {
+	parent := m.providerMenu().Render(m.theme, m.width)
+	var sub *dialog.Placed
+	if m.modal.kind == modalMethod {
+		rendered := m.methodMenu().Render(m.theme, m.width)
+		sub = &rendered
+	}
+	selected := clampLoginIndex(m.modal.providerChoice, len(m.snap.Providers))
+	return parent.Fork(m.theme, sub, selected, m.width, m.height)
+}
+
+// overLoginPicker draws the sign-in picker and, while it is open, its method
+// submenu over the accounts.
+func (m Model) overLoginPicker(body string) string {
+	return m.loginLayout().Overlay(body, m.height)
 }
 
 func (m Model) linkBox() string {

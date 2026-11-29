@@ -243,8 +243,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   removing the active account) warns of the prompt cache miss and waits for
   `y`. Every change publishes itself and reaches the proxy within about two
   minutes; until then the new first account reads `pending`. The selected
-  account's details list the models its agent's CLI offers. `a` signs one in,
-  `d` disables or enables, `x` removes, `r` rereads everything including live
+  account's details list the models its agent's CLI offers. `a` opens the
+  sign-in picker: agents stay in the parent dialog while their ways in fork
+  into a right-side submenu, as checkout pools fork into model choices. `d`
+  disables or enables, `x` removes, `r` rereads everything including live
   quotas, and `t` renews a token.
 - Usage refreshes every 2 seconds. A claimed sandbox's numbers come from its
   own cgroup counters, which the services read with one `kubectl exec` per

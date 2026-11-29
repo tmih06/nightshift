@@ -282,7 +282,8 @@ The services reach nightshift-auth's API through a `kubectl port-forward`
 that they own and restart, and the egress proxy's admin port through another;
 in the cluster they use the Services' addresses instead, so on a laptop nothing
 is needed but the kubeconfig Nightshift already uses. It lists every signed-in account per agent, runs the
-sign-in (the agent, then the way in, then the link, code, or paste), disables, removes, and
+sign-in (the agent in the parent dialog, the way in from its right-side
+submenu, then the link, code, or paste), disables, removes, and
 renews accounts, and publishes after each change. A change that would move an
 agent's traffic to another account asks first, because prompt caches belong to
 one account. The account marked active is the one the proxy's `/pools` reports,
