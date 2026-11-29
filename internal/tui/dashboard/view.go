@@ -327,7 +327,7 @@ func (m model) claimedSessionLines(b *fleet.Sandbox, width int) []string {
 		if len(wins) > 1 {
 			session += dim(fmt.Sprintf(" · %d windows", len(wins)))
 		}
-		if m.shellPin >= 0 {
+		if m.shellPinned {
 			session += dim(fmt.Sprintf(" · %d lines back, wheel down or type to return", max(1, m.shellBack-m.shellPin)))
 		}
 	}

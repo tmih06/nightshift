@@ -114,8 +114,8 @@ func (m model) queueShell(key v1.Key) (model, tea.Cmd) {
 	// Typing means the user is looking at the prompt again: snap the
 	// viewport back to the live screen, and fetch it at once when it is
 	// not already there.
-	if m.shellPin >= 0 {
-		m.shellPin = -1
+	if m.shellPinned {
+		m.shellPinned, m.shellPin = false, 0
 		m.shellNeedRender = true
 	}
 	m.pending = append(m.pending, key)

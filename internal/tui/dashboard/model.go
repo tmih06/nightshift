@@ -94,11 +94,13 @@ type model struct {
 	shellPod       string
 	shellTerm      string
 	shellW, shellH int
-	// shellPin is the document row the shell viewport's top is pinned to
-	// while scrolled back: rows are absolute, so output arriving below the
-	// viewport cannot move them. -1 follows the live screen. shellBack is
-	// how much scrollback the terminal said it has; shellShownPin is the
-	// document row the lines on screen start at, or -1 when there are none.
+	// shellPinned is whether the shell viewport is scrolled back, and
+	// shellPin the document row its top is pinned to: rows are absolute, so
+	// output arriving below the viewport cannot move them. The zero value
+	// follows the live screen. shellBack is how much scrollback the terminal
+	// said it has; shellShownPin is the document row the lines on screen
+	// start at, or -1 when there are none.
+	shellPinned   bool
 	shellPin      int
 	shellBack     int
 	shellShownPin int
@@ -368,7 +370,8 @@ func (m *model) selectWindow(pod, addr string) tea.Cmd {
 	if m.selected == pod {
 		m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
 		m.shellW, m.shellH = 0, 0
-		m.shellPin, m.shellBack, m.shellShownPin = -1, 0, -1
+		m.shellPinned, m.shellPin = false, 0
+		m.shellBack, m.shellShownPin = 0, -1
 		m.shellNeedRender = false
 		m.pending, m.pendingTerm = nil, ""
 		return m.watchShell()
@@ -408,7 +411,7 @@ func (m *model) selectWindowIndex(idx int) tea.Cmd {
 // absolute document row, and the server counts back from the live screen's
 // bottom, so output that grows the document grows the offset by itself.
 func (m model) shellScrollFor() int {
-	if m.shellPin < 0 {
+	if !m.shellPinned {
 		return 0
 	}
 	return max(0, m.shellBack-m.shellPin)
@@ -418,7 +421,7 @@ func (m model) shellScrollFor() int {
 // viewport shows now: the live screen while following, the pin's rows while
 // pinned. Rows answering anything else are stale.
 func (m model) shellRenderFresh(scroll, back int) bool {
-	if m.shellPin < 0 {
+	if !m.shellPinned {
 		return scroll == 0
 	}
 	return back-scroll == m.shellPin
@@ -662,7 +665,8 @@ func (m *model) selectPod(name string) {
 		m.logFollow = true
 		m.shellW, m.shellH = 0, 0
 		m.shellTerm = ""
-		m.shellPin, m.shellBack, m.shellShownPin = -1, 0, -1
+		m.shellPinned, m.shellPin = false, 0
+		m.shellBack, m.shellShownPin = 0, -1
 		m.shellNeedRender = false
 	}
 	if m.focus == focusShell && !m.canFocusShell() {

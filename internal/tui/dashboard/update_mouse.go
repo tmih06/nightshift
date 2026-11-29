@@ -278,22 +278,19 @@ func (m model) scrollShell(delta int) (model, tea.Cmd) {
 	if !m.canFocusShell() {
 		return m, nil
 	}
-	top := m.shellPin
-	if top < 0 {
-		top = m.shellBack // following: the live screen's top document row
+	top := m.shellBack // following: the live screen's top document row
+	if m.shellPinned {
+		top = m.shellPin
 	}
 	top -= delta
 	if top < 0 {
 		top = 0
 	}
-	pin := top
-	if top >= m.shellBack {
-		pin = -1 // back at the bottom: follow the live screen again
-	}
-	if pin == m.shellPin {
+	pinned := top < m.shellBack // reaching the bottom follows the live screen
+	if pinned == m.shellPinned && (!pinned || top == m.shellPin) {
 		return m, nil
 	}
-	m.shellPin = pin
+	m.shellPinned, m.shellPin = pinned, top
 	m.shellNeedRender = true
 	m.selection = nil
 	cmd := m.watchScrollProbe()

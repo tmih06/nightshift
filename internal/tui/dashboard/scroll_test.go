@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	ghtheme "github.com/tmih06/nightshift/internal/ghdash/tui/theme"
 )
 
 func scrolledShellModel() model {
 	m := shellModel(140)
 	m.focus = focusShell
-	m.shellPin = -1
 	m.shellBack = 20
 	m.shellW, m.shellH = 80, 20
 	m.watchingShell = true // the continuous poll is in flight
@@ -28,8 +28,8 @@ func TestTheWheelPinsTheViewportToRows(t *testing.T) {
 
 	up := tea.MouseWheelMsg{X: 120, Y: 10, Button: tea.MouseWheelUp}
 	newM, cmd := m.Update(up)
-	if newM.shellPin != 17 {
-		t.Errorf("one wheel up: pin = %d, want 20-3 = 17", newM.shellPin)
+	if !newM.shellPinned || newM.shellPin != 17 {
+		t.Errorf("one wheel up: pinned %v pin %d, want pinned at 20-3 = 17", newM.shellPinned, newM.shellPin)
 	}
 	if cmd == nil {
 		t.Error("the wheel fired no scroll probe: scrolling would wait for the long poll")
@@ -40,16 +40,16 @@ func TestTheWheelPinsTheViewportToRows(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		newM, _ = newM.Update(up)
 	}
-	if newM.shellPin != 0 {
-		t.Errorf("wheeling past the top: pin = %d, want clamped to row 0", newM.shellPin)
+	if !newM.shellPinned || newM.shellPin != 0 {
+		t.Errorf("wheeling past the top: pinned %v pin %d, want clamped to row 0", newM.shellPinned, newM.shellPin)
 	}
 
 	down := tea.MouseWheelMsg{X: 120, Y: 10, Button: tea.MouseWheelDown}
 	for i := 0; i < 20; i++ {
 		newM, _ = newM.Update(down)
 	}
-	if newM.shellPin != -1 {
-		t.Errorf("wheeling to the bottom: pin = %d, want -1 to follow the live screen", newM.shellPin)
+	if newM.shellPinned {
+		t.Errorf("wheeling to the bottom: pin = %d, want following the live screen", newM.shellPin)
 	}
 }
 
@@ -58,7 +58,7 @@ func TestTheWheelPinsTheViewportToRows(t *testing.T) {
 // the render that answer carries other rows is dropped instead of flickering.
 func TestOutputBelowThePinMovesNothing(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 5
+	m.shellPinned, m.shellPin = true, 5
 	m.shellShownPin = 5
 	m.shellBack = 10
 	before := m.shellLines
@@ -87,7 +87,7 @@ func TestTheBottomFollowsTheLiveScreen(t *testing.T) {
 	m.shellBack = 10
 
 	newM, _ := m.Update(shellScreenMsg(m, 0, 15, "live"))
-	if newM.shellPin != -1 {
+	if newM.shellPinned {
 		t.Errorf("pin = %d at the bottom, want following", newM.shellPin)
 	}
 	if len(newM.shellLines) != 1 || newM.shellLines[0] != "live" {
@@ -101,7 +101,7 @@ func TestTheBottomFollowsTheLiveScreen(t *testing.T) {
 // A render answering exactly the pin's rows applies.
 func TestARenderAtThePinApplies(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 5
+	m.shellPinned, m.shellPin = true, 5
 	m.shellBack = 12
 
 	// Rows [7, ...) under back 12 are scroll 7: exactly the pin.
@@ -117,10 +117,10 @@ func TestARenderAtThePinApplies(t *testing.T) {
 // Typing snaps the viewport back to following the live screen.
 func TestTypingSnapsTheShellToTheBottom(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 8
+	m.shellPinned, m.shellPin = true, 8
 
 	newM, _ := m.updateShellKeys(tea.KeyPressMsg{Code: 'a', Text: "a"})
-	if newM.shellPin != -1 {
+	if newM.shellPinned {
 		t.Errorf("pin = %d after typing, want following", newM.shellPin)
 	}
 	if len(newM.pending) != 0 || !newM.sending {
@@ -131,11 +131,11 @@ func TestTypingSnapsTheShellToTheBottom(t *testing.T) {
 // The scrolled-back indicator names how far the viewport is from the bottom.
 func TestTheScrolledIndicatorIsOnScreen(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 13 // back 20, so 7 lines back
+	m.shellPinned, m.shellPin = true, 13 // back 20, so 7 lines back
 	if view := m.View(); !strings.Contains(view, "7 lines back") {
 		t.Errorf("no scroll indicator in:\n%s", view)
 	}
-	m.shellPin = -1
+	m.shellPinned = false
 	if view := m.View(); strings.Contains(view, "lines back") {
 		t.Errorf("indicator still on screen at the bottom:\n%s", view)
 	}
@@ -145,7 +145,7 @@ func TestTheScrolledIndicatorIsOnScreen(t *testing.T) {
 // wants, and stops once a fresh render lands.
 func TestTheProbeConvergesOnThePin(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 5
+	m.shellPinned, m.shellPin = true, 5
 	m.shellNeedRender = true
 	m.scrollProbing = false
 
@@ -168,7 +168,7 @@ func TestTheProbeConvergesOnThePin(t *testing.T) {
 // instead of waiting out the long poll.
 func TestTheSnapToTheBottomProbesAtOnce(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 8
+	m.shellPinned, m.shellPin = true, 8
 	m.shellNeedRender = false
 
 	newM, _ := m.updateShellKeys(tea.KeyPressMsg{Code: 'a', Text: "a"})
@@ -186,7 +186,7 @@ func TestTheSnapToTheBottomProbesAtOnce(t *testing.T) {
 // A fresh render clears the need flag; a stale one keeps it.
 func TestAFreshRenderClearsTheNeedFlag(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 5
+	m.shellPinned, m.shellPin = true, 5
 	m.shellBack = 12
 	m.shellNeedRender = true
 
@@ -206,7 +206,7 @@ func TestAFreshRenderClearsTheNeedFlag(t *testing.T) {
 func TestTheNextPollCarriesTheScrollOffset(t *testing.T) {
 	m := scrolledShellModel()
 	m.watchingShell = false
-	m.shellPin = 14 // back 20, so scroll 6
+	m.shellPinned, m.shellPin = true, 14 // back 20, so scroll 6
 
 	cmd := m.watchShell()
 	if cmd == nil {
@@ -226,7 +226,7 @@ func TestTheNextPollCarriesTheScrollOffset(t *testing.T) {
 // pinned rows are static, so nothing needs re-rendering.
 func TestNoProbeStormWhilePinned(t *testing.T) {
 	m := scrolledShellModel()
-	m.shellPin = 5
+	m.shellPinned, m.shellPin = true, 5
 	m.shellShownPin = 5
 	m.shellNeedRender = false
 	m.shellBack = 10
@@ -261,5 +261,30 @@ func TestProbesCoalesceWheelBursts(t *testing.T) {
 	}
 	if !newM.scrollProbing {
 		t.Error("the probe did not survive the burst")
+	}
+}
+
+// A fresh model follows the live screen, so the first wheel up pins rows:
+// the zero value must be the follow state, or wheel-up clamps to the pin it
+// already holds and scrolling never moves (the sentinel -1 bug).
+func TestAFreshShellFollowsAndScrolls(t *testing.T) {
+	m := New(*ghtheme.DefaultTheme, &fakeAPI{})
+	m.width, m.height = 140, 30
+	m.loaded = true
+	m.selected = "agent-pool-bkl2p"
+	m.boxes = testBoxes()
+	m.sessions["agent-pool-bkl2p"] = true
+	m.focus = focusShell
+	if m.shellPinned {
+		t.Fatal("a fresh shell is pinned, want following the live screen")
+	}
+	m.shellBack = 20
+	m.shellW, m.shellH = 80, 20 // set once the first screen read sizes the terminal
+	newM, cmd := m.Update(tea.MouseWheelMsg{X: 120, Y: 10, Button: tea.MouseWheelUp})
+	if !newM.shellPinned || newM.shellPin != 17 {
+		t.Errorf("first wheel up on a fresh shell: pinned %v pin %d, want pinned at 17", newM.shellPinned, newM.shellPin)
+	}
+	if cmd == nil {
+		t.Error("first wheel up fired no probe")
 	}
 }

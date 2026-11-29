@@ -97,6 +97,12 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
 - **Rule**: Drain shell input as one ordered batch at a time.
   - **Why**: Concurrent sends reordered fast typing (`b18d72a`).
   - **Enforced by**: `TestShellInputQueue`.
+- **Rule**: Make the zero value of model state the correct default, never a
+  sentinel constant the constructor must initialize.
+  - **Why**: `shellPin` used -1 for "follow the live screen", but the zero
+    value 0 meant "pinned at the oldest row", so a fresh shell clamped every
+    wheel-up back to the pin it already held and scrolling never moved.
+  - **Enforced by**: `TestAFreshShellFollowsAndScrolls`.
 - **Rule**: Scale usage graphs against the sandbox limit, not the window's peak.
   - **Why**: A 45% load drew as a full graph (`e14c24f`).
   - **Enforced by**: `TestBrailleGraph`.
