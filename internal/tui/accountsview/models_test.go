@@ -33,3 +33,28 @@ func TestTheSelectedAccountListsItsModels(t *testing.T) {
 		}
 	}
 }
+
+// Models sit lowest in the details: a provider can offer fifty families, and
+// a list that long must not push activity and usage off the pane.
+func TestModelsAreTheLowestSection(t *testing.T) {
+	snap := chainSnapshot()
+	snap.Accounts[0].Quota = &v1.AccountQuota{
+		Plan:    "Max",
+		Windows: []v1.QuotaWindow{{Label: "daily", UsedPercent: 5}},
+		Models:  []v1.AccountModel{{ID: "swe-2-1", Name: "SWE-2.1"}},
+	}
+	m := shown(t, &fakeService{snap: snap})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 140, Height: 90})
+	view := plain(m)
+	quota := strings.Index(view, "Quota")
+	models := strings.Index(view, "Models")
+	if quota < 0 || models < 0 || models < quota {
+		t.Errorf("Models must sit below Quota: quota at %d, models at %d", quota, models)
+	}
+	for _, section := range []string{"Activity", "Usage"} {
+		at := strings.Index(view, section)
+		if at < 0 || at > models {
+			t.Errorf("%s must sit above Models: at %d, models at %d", section, at, models)
+		}
+	}
+}
