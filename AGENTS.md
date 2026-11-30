@@ -229,6 +229,15 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     entries where `agy models` offers ten.
   - **Enforced by**: `TestModelsAreWhatTheCLIOffers`.
 
+- **Rule**: Read rotating credentials in the egress proxy from the secret
+  object on the API server, never from the volume mirror alone.
+  - **Why**: Kubelet secret propagation varies between seconds and two
+    minutes, so a Devin sign-in took 89 seconds to reach the proxy while the
+    CLI failed with "invalid api key".
+  - **Enforced by**: `TestTheAPIsSecretsReachRequestsBeforeTheVolumeCatchesUp`,
+    `TestReloadKeepsTheSecretsWhenTheAPIReadFails`,
+    `TestAMissingAPISecretKeyConvergesToEmpty`.
+
 ## Commit messages
 
 Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/). The format is `type(scope): subject`.

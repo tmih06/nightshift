@@ -288,7 +288,7 @@ func TestReloadClearsUnauthorizedCooldownWhenTokenRefreshes(t *testing.T) {
 		{Name: "codex-a.json", Label: "a@example.com", Token: "fresh-1"},
 		{Name: "codex-b.json", Label: "b@example.com", Token: "tok-2"},
 	})
-	if changed, err := proxy.ReloadSecrets(); err != nil || !changed {
+	if changed, err := proxy.ReloadSecrets(t.Context()); err != nil || !changed {
 		t.Fatalf("ReloadSecrets = (%v, %v), want (true, nil)", changed, err)
 	}
 	if got := send(); got != http.StatusOK {

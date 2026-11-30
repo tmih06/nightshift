@@ -189,6 +189,40 @@ spec:
     requests:
       storage: 64Mi
 ---
+# The proxy reads the egress-secrets object straight from the API server: a
+# write reaches it on the next reload tick, where the volume mirror lags by
+# minutes. Read access is scoped to that one Secret.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: egress-proxy
+  namespace: nightshift-egress
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: egress-proxy
+  namespace: nightshift-egress
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["egress-secrets"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: egress-proxy
+  namespace: nightshift-egress
+subjects:
+- kind: ServiceAccount
+  name: egress-proxy
+  namespace: nightshift-egress
+roleRef:
+  kind: Role
+  name: egress-proxy
+  apiGroup: rbac.authorization.k8s.io
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -210,7 +244,7 @@ spec:
       labels:
         app: egress-proxy
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: egress-proxy
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

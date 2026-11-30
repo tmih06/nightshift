@@ -38,14 +38,14 @@ func TestReloadSecretsSwapsRotatedFileValue(t *testing.T) {
 	if got, want := injected(t, p, placeholder), "Bearer first-real-token"; got != want {
 		t.Fatalf("before rotation: Authorization = %q, want %q", got, want)
 	}
-	if changed, err := p.ReloadSecrets(); err != nil || changed {
+	if changed, err := p.ReloadSecrets(t.Context()); err != nil || changed {
 		t.Fatalf("reload with no change = (%v, %v), want (false, nil)", changed, err)
 	}
 
 	if err := os.WriteFile(file, []byte("second-real-token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := p.ReloadSecrets()
+	changed, err := p.ReloadSecrets(t.Context())
 	if err != nil || !changed {
 		t.Fatalf("reload after rotation = (%v, %v), want (true, nil)", changed, err)
 	}

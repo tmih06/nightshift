@@ -44,10 +44,16 @@ func main() {
 		cfg.CA.KeyFile = *caKeyPath
 	}
 
+	source, serr := egress.NewInClusterSecretSource()
+	if serr != nil {
+		log.Printf("egress-proxy: no Kubernetes secret source (%v); reading the volume files", serr)
+	}
+
 	proxy, err := egress.NewProxy(cfg, egress.Options{
 		AuditWriter:            os.Stdout,
 		UsageDBPath:            *usageDBPath,
 		LegacyUsageHistoryPath: *legacyPath,
+		SecretSource:           source,
 	})
 	if err != nil {
 		log.Fatalf("egress-proxy: %v", err)
@@ -88,8 +94,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// File-backed secrets (rotating OAuth access tokens) are re-read while
-	// the proxy runs, so a refresh never needs a restart.
+	// Secrets are re-read while the proxy runs: the API object carries a
+	// write within one interval, where the volume mirror lags it by minutes.
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
