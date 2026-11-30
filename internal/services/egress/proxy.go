@@ -66,7 +66,7 @@ type Proxy struct {
 	cfg               Config
 	ca                *CA
 	dialer            *SafeDialer
-	secrets           atomic.Pointer[SecretEngine]
+	policy            atomic.Pointer[policySnapshot]
 	getenv            func(string) string
 	secretSource      SecretObjectSource
 	usage             *usageStore
@@ -82,8 +82,9 @@ type Proxy struct {
 }
 
 // proxyCA is the CA the proxy signs with: the one given, else the one the
-// config names, else a new one when a rule intercepts TLS. It is nil when none
-// is needed or opts says not to make one.
+// config names, else a new one. Custom mappings can arrive at runtime and
+// always intercept TLS, so a running proxy holds a CA even when the shipped
+// rules tunnel everything. It is nil only when opts says not to make one.
 func proxyCA(cfg Config, opts Options) (*CA, error) {
 	ca := opts.CA
 	if ca != nil || opts.SkipAutoCA {
@@ -91,9 +92,6 @@ func proxyCA(cfg Config, opts Options) (*CA, error) {
 	}
 	if cfg.CA.CertFile != "" && cfg.CA.KeyFile != "" {
 		return LoadCA(cfg.CA.CertFile, cfg.CA.KeyFile)
-	}
-	if !needsMITM(cfg) {
-		return ca, nil
 	}
 	ca, _, _, err := GenerateCA("Nightshift Egress Proxy CA")
 	return ca, err
@@ -104,7 +102,7 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	secrets, err := loadInitialSecrets(cfg, opts)
+	policy, err := loadInitialSecrets(cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -162,20 +160,11 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 		auditW:            opts.AuditWriter,
 		ringMax:           ringMax,
 	}
-	p.secrets.Store(secrets)
+	p.policy.Store(policy)
 	return p, nil
 }
 
-func needsMITM(cfg Config) bool {
-	for _, r := range cfg.Rules {
-		if r.Mode == ModeMITM {
-			return true
-		}
-	}
-	return false
-}
-
-// CA returns the proxy's MITM CA (nil when no MITM rules exist and none was set).
+// CA returns the proxy's MITM CA.
 func (p *Proxy) CA() *CA { return p.ca }
 
 // Close releases resources owned by the proxy.
@@ -183,7 +172,7 @@ func (p *Proxy) Close() error { return p.usage.close() }
 
 // Pools returns the live fallback-chain and cooldown state of every loaded
 // secret's accounts.
-func (p *Proxy) Pools() []PoolAccountStatus { return p.pool.snapshot(p.secrets.Load()) }
+func (p *Proxy) Pools() []PoolAccountStatus { return p.pool.snapshot(p.policy.Load().engine) }
 
 // Events returns a snapshot of the most recent audit events.
 func (p *Proxy) Events() []AuditEvent {
@@ -215,7 +204,7 @@ func (p *Proxy) recordUsage(ctx context.Context, ev AuditEvent, bindings []injec
 		}
 		return
 	}
-	engine := p.secrets.Load()
+	engine := p.policy.Load().engine
 	for _, name := range ev.SecretsInjected {
 		label := engine.Label(name)
 		if ev.Account != "" && len(ev.SecretsInjected) == 1 {
@@ -337,7 +326,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad proxy target", http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.cfg.MatchHostPort(host, port)
+	rule, ok := p.policy.Load().cfg.MatchHostPort(host, port)
 	if !ok {
 		p.record(r.Context(), AuditEvent{
 			Action: "DENY", Mode: "http", Client: r.RemoteAddr,
@@ -411,7 +400,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.cfg.MatchHostPort(host, port)
+	rule, ok := p.policy.Load().cfg.MatchHostPort(host, port)
 	if !ok {
 		p.record(r.Context(), AuditEvent{
 			Action: "DENY", Mode: "tunnel", Client: r.RemoteAddr,
@@ -650,7 +639,7 @@ func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding,
 	if !wantScrub && !wantTokens && (proto == nil || proto.email == "") {
 		return TokenMetrics{}, false, nil
 	}
-	body, scrubbed, err := p.secrets.Load().captureResponse(resp, wantScrub, proto)
+	body, scrubbed, err := p.policy.Load().engine.captureResponse(resp, wantScrub, proto)
 	if err != nil {
 		return TokenMetrics{}, scrubbed, err
 	}
@@ -688,7 +677,7 @@ func (p *Proxy) protoLimit(rule *Rule) int64 {
 }
 
 func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injectedBinding, error) {
-	engine := p.secrets.Load()
+	engine := p.policy.Load().engine
 	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.rule.Secrets)
 	if !isPooled {
 		return p.roundTripSingle(fr, engine)

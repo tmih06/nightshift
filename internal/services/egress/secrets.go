@@ -95,34 +95,40 @@ type SecretEngine struct {
 	all    []resolvedSecret
 }
 
-// NewSecretEngine loads secret values according to bindings using getenv (or
-// os.Getenv when nil). Missing/empty secrets are skipped cleanly so unused
-// providers do not prevent proxy startup.
+// NewSecretEngine loads secret values according to bindings from the
+// filesystem and the environment (os.Getenv when getenv is nil). Missing or
+// empty secrets are skipped cleanly so unused providers do not prevent proxy
+// startup.
 func NewSecretEngine(bindings map[string]SecretBinding, getenv func(string) string) (*SecretEngine, error) {
-	return newSecretEngine(bindings, nil, getenv)
+	return newSecretEngine(bindings, fileSecretsReader(), getenv)
 }
 
-// newSecretEngine resolves the bindings. With data nil the values come from
-// the filesystem and the environment; with data non-nil (even empty) they
-// come from the secret object by each file's basename, and the environment
-// is never read: the object is the freshest truth, so a key it no longer
-// carries must stay gone rather than be resurrected from a stale env var.
-func newSecretEngine(bindings map[string]SecretBinding, data map[string][]byte, getenv func(string) string) (*SecretEngine, error) {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	read := func(path string) ([]byte, error) {
+// fileSecretsReader resolves secret files from the filesystem.
+func fileSecretsReader() func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
 		return os.ReadFile(filepath.Clean(path))
 	}
-	if data != nil {
-		read = func(path string) ([]byte, error) {
-			v, ok := data[filepath.Base(path)]
-			if !ok {
-				return nil, os.ErrNotExist
-			}
-			return v, nil
+}
+
+// objectSecretsReader resolves secret files by basename from data, the secret
+// object as the API server has it. The environment is never read in object
+// mode: the object is the freshest truth, so a key it no longer carries must
+// stay gone rather than be resurrected from a stale env var.
+func objectSecretsReader(data map[string][]byte) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		v, ok := data[filepath.Base(path)]
+		if !ok {
+			return nil, os.ErrNotExist
 		}
-		getenv = func(string) string { return "" }
+		return v, nil
+	}
+}
+
+// newSecretEngine resolves the bindings through read, falling back to the
+// environment only for bindings that name no file.
+func newSecretEngine(bindings map[string]SecretBinding, read func(string) ([]byte, error), getenv func(string) string) (*SecretEngine, error) {
+	if getenv == nil {
+		getenv = os.Getenv
 	}
 	eng := &SecretEngine{
 		byName: make(map[string]resolvedSecret, len(bindings)),

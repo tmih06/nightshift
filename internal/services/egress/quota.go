@@ -692,9 +692,9 @@ func (p *Proxy) WatchQuota(ctx context.Context, interval time.Duration) {
 }
 
 // Quota returns the latest cached quota records for all observed accounts.
-func (p *Proxy) Quota() []AccountQuota { return p.quota.snapshot(p.secrets.Load()) }
+func (p *Proxy) Quota() []AccountQuota { return p.quota.snapshot(p.policy.Load().engine) }
 
 // RefreshQuota actively fetches live quota for every supported loaded account.
 func (p *Proxy) RefreshQuota(ctx context.Context) []AccountQuota {
-	return p.quota.refreshAll(ctx, p.secrets.Load())
+	return p.quota.refreshAll(ctx, p.policy.Load().engine)
 }

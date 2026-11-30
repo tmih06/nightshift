@@ -14,7 +14,7 @@ func injected(t *testing.T, p *Proxy, placeholder string) string {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+placeholder)
-	p.secrets.Load().InjectRequest(req, []string{"TOKEN"})
+	p.policy.Load().engine.InjectRequest(req, []string{"TOKEN"})
 	return req.Header.Get("Authorization")
 }
 
