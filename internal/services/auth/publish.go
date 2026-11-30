@@ -101,6 +101,19 @@ func buildPlan(st *State, list []providers.Provider, now time.Time) (plan, error
 		return plan{}, err
 	}
 	p.creds = tarball
+	// The custom mappings travel in the same object as one JSON array, sorted
+	// for a stable write. An empty list deletes the key, so the proxy drops
+	// the last mapping's rules instead of keeping a stale credential.
+	p.egress["CUSTOM_MAPPINGS"] = nil
+	if len(st.Mappings) > 0 {
+		mappings := append([]Mapping(nil), st.Mappings...)
+		sort.Slice(mappings, func(i, j int) bool { return mappings[i].Name < mappings[j].Name })
+		blob, err := json.Marshal(mappings)
+		if err != nil {
+			return plan{}, fmt.Errorf("encode the custom mappings: %w", err)
+		}
+		p.egress["CUSTOM_MAPPINGS"] = blob
+	}
 	return p, nil
 }
 

@@ -52,10 +52,25 @@ type PublishedAccount struct {
 	Chain   []string  `json:"chain,omitempty"`
 }
 
+// Mapping is one user-defined credential: outbound requests to its hosts
+// that carry the placeholder nightshift:secret:<name> have it swapped for
+// Value, and Value is scrubbed from every reply. The egress proxy renders
+// the hosts into egress allows of their own, so a mapping is the way a
+// sandbox reaches a host the shipped policy does not name.
+type Mapping struct {
+	Name  string   `json:"name"`
+	Hosts []string `json:"hosts"`
+	Value string   `json:"value"`
+	// Ports are the outbound ports the hosts answer on; empty lets the proxy
+	// default them to 80 and 443.
+	Ports []int `json:"ports,omitempty"`
+}
+
 // State is everything the vault keeps.
 type State struct {
 	Accounts  []Account           `json:"accounts"`
 	Chains    map[string][]string `json:"chains,omitempty"`
+	Mappings  []Mapping           `json:"mappings,omitempty"`
 	Published Published           `json:"published"`
 }
 

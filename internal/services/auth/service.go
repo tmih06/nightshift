@@ -104,10 +104,11 @@ func (s *Service) Providers() []providers.Info {
 type View struct {
 	Accounts  []Account
 	Chains    map[string][]string
+	Mappings  []Mapping
 	Published Published
 }
 
-// View reads the accounts with every token blanked.
+// View reads the accounts and mappings with every secret blanked.
 func (s *Service) View() View {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,6 +117,10 @@ func (s *Service) View() View {
 		a := s.state.Accounts[i]
 		a.Credential.Access, a.Credential.Refresh = "", ""
 		v.Accounts = append(v.Accounts, a)
+	}
+	for _, m := range s.state.Mappings {
+		m.Value = ""
+		v.Mappings = append(v.Mappings, m)
 	}
 	for _, p := range s.providers {
 		id := p.Info().ID

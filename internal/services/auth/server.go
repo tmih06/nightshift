@@ -52,10 +52,18 @@ type AccountJSON struct {
 	Failures     int       `json:"failures,omitempty"`
 }
 
+// MappingJSON is one custom credential mapping, without its value.
+type MappingJSON struct {
+	Name  string   `json:"name"`
+	Hosts []string `json:"hosts"`
+	Ports []int    `json:"ports,omitempty"`
+}
+
 // AccountsJSON is GET /v1/accounts.
 type AccountsJSON struct {
 	Accounts  []AccountJSON       `json:"accounts"`
 	Chains    map[string][]string `json:"chains,omitempty"`
+	Mappings  []MappingJSON       `json:"mappings,omitempty"`
 	Published Published           `json:"published"`
 }
 
@@ -84,6 +92,8 @@ func (s *Service) Handler(key string) http.Handler {
 	mux.HandleFunc("DELETE /v1/accounts/{name}", s.handleRemove)
 	mux.HandleFunc("POST /v1/accounts/{name}/refresh", s.handleRefresh)
 	mux.HandleFunc("PUT /v1/chains/{provider}", s.handleSetChain)
+	mux.HandleFunc("PUT /v1/mappings/{name}", s.handleSetMapping)
+	mux.HandleFunc("DELETE /v1/mappings/{name}", s.handleRemoveMapping)
 	mux.HandleFunc("POST /v1/publish", s.handlePublish)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
@@ -124,6 +134,9 @@ func (s *Service) handleAccounts(w http.ResponseWriter, _ *http.Request) {
 			RefreshedAt: a.RefreshedAt, NextRefresh: s.nextRefresh(a), RefreshError: a.RefreshError,
 			Refreshes: a.Refreshes, Failures: a.Failures,
 		})
+	}
+	for _, m := range v.Mappings {
+		out.Mappings = append(out.Mappings, MappingJSON{Name: m.Name, Hosts: m.Hosts, Ports: m.Ports})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -207,6 +220,26 @@ func (s *Service) handleSetChain(w http.ResponseWriter, r *http.Request) {
 	done(w, s.SetChain(r.Context(), r.PathValue("provider"), req.Accounts))
 }
 
+// handleSetMapping adds or replaces the custom credential mapping the path
+// names. The value never comes back out: the API reads mappings without it.
+func (s *Service) handleSetMapping(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Hosts []string `json:"hosts"`
+		Value string   `json:"value"`
+		Ports []int    `json:"ports,omitempty"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	done(w, s.SetMapping(r.Context(), Mapping{
+		Name: r.PathValue("name"), Hosts: req.Hosts, Value: req.Value, Ports: req.Ports,
+	}))
+}
+
+func (s *Service) handleRemoveMapping(w http.ResponseWriter, r *http.Request) {
+	done(w, s.RemoveMapping(r.Context(), r.PathValue("name")))
+}
+
 func (s *Service) handlePublish(w http.ResponseWriter, r *http.Request) {
 	report, err := s.Publish(r.Context())
 	if err != nil {
@@ -219,7 +252,7 @@ func (s *Service) handlePublish(w http.ResponseWriter, r *http.Request) {
 // statusOf is the HTTP status for a Service error.
 func statusOf(err error) int {
 	switch {
-	case errors.Is(err, ErrUnknownProvider), errors.Is(err, ErrUnknownAccount), errors.Is(err, ErrUnknownLogin):
+	case errors.Is(err, ErrUnknownProvider), errors.Is(err, ErrUnknownAccount), errors.Is(err, ErrUnknownLogin), errors.Is(err, ErrUnknownMapping):
 		return http.StatusNotFound
 	case errors.Is(err, ErrLoginBusy):
 		return http.StatusConflict
