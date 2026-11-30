@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -343,6 +345,7 @@ func TestParseCustomMappingsValidation(t *testing.T) {
 		"name chars":     `[{"name":"bad name","value":"v","hosts":["h.com"]}]`,
 		"reserved REAL_": `[{"name":"REAL_X","value":"v","hosts":["h.com"]}]`,
 		"empty value":    `[{"name":"X","value":"","hosts":["h.com"]}]`,
+		"too short":      `[{"name":"X","value":"abc","hosts":["h.com"]}]`,
 		"value newline":  `[{"name":"X","value":"a\nb","hosts":["h.com"]}]`,
 		"no hosts":       `[{"name":"X","value":"v","hosts":[]}]`,
 		"bad host":       `[{"name":"X","value":"v","hosts":["bad host!"]}]`,
@@ -356,12 +359,12 @@ func TestParseCustomMappingsValidation(t *testing.T) {
 		}
 	}
 
-	wild := `[{"name":"X","value":"v","hosts":["*.example.com"]}]`
+	wild := `[{"name":"X","value":"valid-key","hosts":["*.example.com"]}]`
 	if _, err := parseCustomMappings([]byte(wild), map[string]bool{}); err != nil {
 		t.Errorf("a wildcard host should parse: %v", err)
 	}
 
-	collision := `[{"name":"ANTHROPIC_API_KEY","value":"v","hosts":["h.com"]}]`
+	collision := `[{"name":"ANTHROPIC_API_KEY","value":"valid-key","hosts":["h.com"]}]`
 	if _, err := parseCustomMappings([]byte(collision), map[string]bool{"ANTHROPIC_API_KEY": true}); err == nil {
 		t.Error("a collision with a shipped secret parsed without an error")
 	}
@@ -487,5 +490,28 @@ func TestARemovedMappingDeniesTheRestOfItsConnection(t *testing.T) {
 		if resp2.StatusCode != http.StatusForbidden && resp2.StatusCode != http.StatusBadGateway {
 			t.Errorf("after removal: status = %d, want the host denied", resp2.StatusCode)
 		}
+	}
+}
+
+// A read error that is not "the key is absent" must fail the load, never
+// silently drop the custom mappings from the policy.
+func TestABlobReadErrorFailsTheLoad(t *testing.T) {
+	permErr := errors.New("permission denied")
+	read := func(path string) ([]byte, error) {
+		if path == CustomMappingsFile {
+			return nil, permErr
+		}
+		return nil, os.ErrNotExist
+	}
+	if _, err := buildPolicy(Config{}, read, nil); err == nil {
+		t.Fatal("a permission error on the blob must fail the load")
+	} else if !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("error = %v, want the cause in it", err)
+	}
+
+	// A missing blob is the ordinary no-mappings case, not an error.
+	missing := func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	if _, err := buildPolicy(Config{}, missing, nil); err != nil {
+		t.Errorf("a missing blob must load fine: %v", err)
 	}
 }

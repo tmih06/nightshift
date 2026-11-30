@@ -88,13 +88,27 @@ func closeBody(rc io.Closer) {
 	}
 }
 
+// ErrUnknownMapping is the answer for a custom credential mapping the vault
+// does not hold. It survives the trip through nightshiftd, so the API can
+// answer not_found instead of a bare internal error.
+var ErrUnknownMapping = errors.New("no such custom mapping")
+
+// apiFailure is an error response, with the status so a caller can tell one
+// failure from another.
+type apiFailure struct {
+	status  int
+	message string
+}
+
+func (e *apiFailure) Error() string { return e.message }
+
 // failure turns an error response into an error carrying the server's reason.
 func failure(path string, status int, raw []byte) error {
 	var e struct {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
-		return errors.New(e.Error)
+		return &apiFailure{status: status, message: e.Error}
 	}
 	return fmt.Errorf("%s: HTTP %d", path, status)
 }
@@ -273,7 +287,12 @@ func (c *Client) SetMapping(ctx context.Context, name string, hosts []string, va
 
 // RemoveMapping deletes the custom credential mapping name.
 func (c *Client) RemoveMapping(ctx context.Context, name string) error {
-	return c.do(ctx, call{method: http.MethodDelete, path: "/v1/mappings/" + url.PathEscape(name)}, nil)
+	err := c.do(ctx, call{method: http.MethodDelete, path: "/v1/mappings/" + url.PathEscape(name)}, nil)
+	var fail *apiFailure
+	if errors.As(err, &fail) && fail.status == http.StatusNotFound {
+		return fmt.Errorf("%w %q", ErrUnknownMapping, name)
+	}
+	return err
 }
 
 // Publish puts the accounts into the cluster now and returns the report.

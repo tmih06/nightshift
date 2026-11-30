@@ -570,8 +570,9 @@ paths:
         Outbound requests to the mapping's hosts that carry the placeholder
         nightshift:secret:<name> have it swapped for the value, and the value
         is scrubbed from every reply. The hosts become egress allows of their
-        own. Publishing is part of the write; the proxy picks it up within
-        its re-read interval.
+        own. The vault save persists first and triggers publication; if
+        publication fails, the change remains pending for a later retry and the
+        proxy picks it up on its next re-read after publication succeeds.
       requestBody:
         required: true
         content:

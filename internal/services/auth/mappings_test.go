@@ -46,11 +46,11 @@ func TestACustomMappingIsPublishedWithTheTokens(t *testing.T) {
 func TestACustomMappingIsReplacedAndRemoved(t *testing.T) {
 	cluster := newFakeCluster("alpha-pool")
 	svc := newTestService(t, cluster, &fakeProvider{id: "alpha"})
-	m := Mapping{Name: "MY_API_KEY", Hosts: []string{"api.example.com"}, Value: "v1"}
+	m := Mapping{Name: "MY_API_KEY", Hosts: []string{"api.example.com"}, Value: "valid-key-1"}
 	if err := svc.SetMapping(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
-	m.Value, m.Hosts = "v2", []string{"api.example.com", "*.example.org"}
+	m.Value, m.Hosts = "valid-key-2", []string{"api.example.com", "*.example.org"}
 	if err := svc.SetMapping(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestACustomMappingIsReplacedAndRemoved(t *testing.T) {
 	if err := json.Unmarshal([]byte(cluster.egress("CUSTOM_MAPPINGS")), &entries); err != nil || len(entries) != 1 {
 		t.Fatalf("after replace: %s (%v)", cluster.egress("CUSTOM_MAPPINGS"), err)
 	}
-	if entries[0].Value != "v2" || len(entries[0].Hosts) != 2 {
+	if entries[0].Value != "valid-key-2" || len(entries[0].Hosts) != 2 {
 		t.Errorf("replaced entry = %+v", entries[0])
 	}
 	if err := svc.RemoveMapping(t.Context(), "MY_API_KEY"); err != nil {
@@ -77,19 +77,19 @@ func TestACustomMappingIsReplacedAndRemoved(t *testing.T) {
 func TestCustomMappingValidation(t *testing.T) {
 	cluster := newFakeCluster("alpha-pool")
 	svc := newTestService(t, cluster, &fakeProvider{id: "alpha"})
-	good := Mapping{Name: "MY_KEY", Hosts: []string{"api.example.com"}, Value: "v"}
+	good := Mapping{Name: "MY_KEY", Hosts: []string{"api.example.com"}, Value: "valid-key"}
 	bad := map[string]Mapping{
-		"empty name":      {Name: "", Hosts: good.Hosts, Value: "v"},
-		"name with space": {Name: "MY KEY", Hosts: good.Hosts, Value: "v"},
-		"vault key":       {Name: "POOL_ALPHA_TOKEN", Hosts: good.Hosts, Value: "v"},
-		"the blob itself": {Name: "CUSTOM_MAPPINGS", Hosts: good.Hosts, Value: "v"},
-		"provider secret": {Name: "ALPHA_TOKEN", Hosts: good.Hosts, Value: "v"},
+		"empty name":      {Name: "", Hosts: good.Hosts, Value: good.Value},
+		"name with space": {Name: "MY KEY", Hosts: good.Hosts, Value: good.Value},
+		"vault key":       {Name: "POOL_ALPHA_TOKEN", Hosts: good.Hosts, Value: good.Value},
+		"the blob itself": {Name: "CUSTOM_MAPPINGS", Hosts: good.Hosts, Value: good.Value},
+		"provider secret": {Name: "ALPHA_TOKEN", Hosts: good.Hosts, Value: good.Value},
 		"empty value":     {Name: "MY_KEY", Hosts: good.Hosts, Value: ""},
 		"value newline":   {Name: "MY_KEY", Hosts: good.Hosts, Value: "a\nb"},
-		"no hosts":        {Name: "MY_KEY", Hosts: nil, Value: "v"},
-		"bad host":        {Name: "MY_KEY", Hosts: []string{"not a host!"}, Value: "v"},
-		"star host":       {Name: "MY_KEY", Hosts: []string{"*"}, Value: "v"},
-		"bad port":        {Name: "MY_KEY", Hosts: good.Hosts, Value: "v", Ports: []int{0}},
+		"no hosts":        {Name: "MY_KEY", Hosts: nil, Value: good.Value},
+		"bad host":        {Name: "MY_KEY", Hosts: []string{"not a host!"}, Value: good.Value},
+		"star host":       {Name: "MY_KEY", Hosts: []string{"*"}, Value: good.Value},
+		"bad port":        {Name: "MY_KEY", Hosts: good.Hosts, Value: good.Value, Ports: []int{0}},
 	}
 	for what, m := range bad {
 		if err := svc.SetMapping(t.Context(), m); err == nil {
@@ -138,7 +138,7 @@ func TestCustomMappingsSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := one.SetMapping(t.Context(), Mapping{Name: "MY_KEY", Hosts: []string{"h.example.com"}, Value: "v"}); err != nil {
+	if err := one.SetMapping(t.Context(), Mapping{Name: "MY_KEY", Hosts: []string{"h.example.com"}, Value: "valid-key"}); err != nil {
 		t.Fatal(err)
 	}
 	if blob := cluster.egress("CUSTOM_MAPPINGS"); !strings.Contains(blob, "MY_KEY") {
@@ -169,5 +169,22 @@ func TestCustomMappingsSurviveARestart(t *testing.T) {
 	two.pass(t.Context())
 	if blob := cluster.egress("CUSTOM_MAPPINGS"); !strings.Contains(blob, "MY_KEY") {
 		t.Errorf("after the pass CUSTOM_MAPPINGS = %q, want the mapping republished", blob)
+	}
+}
+
+// Removal trims as writing does: a name with stray whitespace still finds its
+// mapping.
+func TestRemoveMappingTrimsTheName(t *testing.T) {
+	cluster := newFakeCluster("alpha-pool")
+	svc := newTestService(t, cluster, &fakeProvider{id: "alpha"})
+	m := Mapping{Name: "MY_KEY", Hosts: []string{"api.example.com"}, Value: "valid-key"}
+	if err := svc.SetMapping(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RemoveMapping(t.Context(), "  MY_KEY\t"); err != nil {
+		t.Fatalf("RemoveMapping with whitespace: %v", err)
+	}
+	if len(svc.View().Mappings) != 0 {
+		t.Error("the mapping should be gone")
 	}
 }

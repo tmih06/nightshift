@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/services/accounts"
+	"github.com/tmih06/nightshift/internal/services/server"
 )
 
 // Accounts answers for the coding-agent accounts, over the accounts service.
@@ -251,5 +252,9 @@ func (a *Accounts) SetMapping(ctx context.Context, name string, in v1.CustomMapp
 
 // RemoveMapping deletes a custom credential mapping.
 func (a *Accounts) RemoveMapping(ctx context.Context, name string) error {
-	return wrapErr("remove the custom mapping", a.svc.RemoveMapping(ctx, name))
+	err := a.svc.RemoveMapping(ctx, name)
+	if errors.Is(err, accounts.ErrUnknownMapping) {
+		return wrapErr("remove the custom mapping", server.NotFound(err))
+	}
+	return wrapErr("remove the custom mapping", err)
 }

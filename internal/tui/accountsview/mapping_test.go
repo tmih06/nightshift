@@ -136,3 +136,17 @@ func TestAccountKeysDoNothingOnAMapping(t *testing.T) {
 		t.Errorf("account keys fired on a mapping: %s", svc.log())
 	}
 }
+
+func TestThePortsRejectOverflowAndOutOfRange(t *testing.T) {
+	for _, bad := range []string{"99999999999999999999", "70000", "0", "-1"} {
+		ports, offender := parsePorts(bad)
+		if len(ports) != 0 || offender == "" {
+			t.Errorf("parsePorts(%q) = (%v, %q), want a rejection", bad, ports, offender)
+		}
+	}
+	for _, good := range []string{"", "443", "80 443", "8443,9000"} {
+		if _, offender := parsePorts(good); offender != "" {
+			t.Errorf("parsePorts(%q) rejected with %q", good, offender)
+		}
+	}
+}

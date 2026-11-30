@@ -37,8 +37,11 @@ func (s *Service) SetMapping(ctx context.Context, m Mapping) error {
 	})
 }
 
-// RemoveMapping deletes the mapping name, and publishes.
+// RemoveMapping deletes the mapping name, and publishes. The name is
+// trimmed as SetMapping trims it, so surrounding whitespace never strands a
+// mapping.
 func (s *Service) RemoveMapping(ctx context.Context, name string) error {
+	name = strings.TrimSpace(name)
 	return s.change(ctx, func() error {
 		for i := range s.state.Mappings {
 			if s.state.Mappings[i].Name == name {
@@ -88,9 +91,11 @@ func (s *Service) validateMappingName(name string) error {
 
 // validateMappingValue checks the key itself: bounded, unwrapped by
 // whitespace, and free of control characters that could smuggle headers.
+// Four bytes is the floor the proxy's scrubber keeps: anything shorter would
+// swap upstream yet come back in replies unredacted.
 func validateMappingValue(value string) error {
-	if value == "" || len(value) > 1<<14 {
-		return errors.New("the value must be between 1 and 16384 bytes")
+	if len(value) < 4 || len(value) > 1<<14 {
+		return errors.New("the value must be between 4 and 16384 bytes; shorter could not be scrubbed from replies")
 	}
 	if strings.TrimSpace(value) != value {
 		return errors.New("the value must not start or end with whitespace")

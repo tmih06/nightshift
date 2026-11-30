@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -110,8 +111,8 @@ func validateCustomName(name string, staticSecrets, seen map[string]bool) error 
 }
 
 func (m CustomMapping) validateValue() error {
-	if m.Value == "" || len(m.Value) > 1<<14 {
-		return errors.New("the value must be between 1 and 16384 bytes")
+	if len(m.Value) < 4 || len(m.Value) > 1<<14 {
+		return errors.New("the value must be between 4 and 16384 bytes; shorter could not be scrubbed from replies")
 	}
 	if strings.TrimSpace(m.Value) != m.Value {
 		return errors.New("the value must not start or end with whitespace")
@@ -219,7 +220,13 @@ func hashCustomMappings(h hash.Hash, mappings []CustomMapping) {
 // time.
 func buildPolicy(static Config, read func(string) ([]byte, error), getenv func(string) string) (*policySnapshot, error) {
 	var mappings []CustomMapping
-	if blob, err := read(CustomMappingsFile); err == nil && strings.TrimSpace(string(blob)) != "" {
+	blob, err := read(CustomMappingsFile)
+	switch {
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		// Anything but absence means the object could not be read at all:
+		// dropping the mappings over it would close the hosts they open.
+		return nil, fmt.Errorf("read the custom mappings: %w", err)
+	case err == nil && strings.TrimSpace(string(blob)) != "":
 		staticSecrets := make(map[string]bool, len(static.Secrets))
 		for name := range static.Secrets {
 			staticSecrets[name] = true

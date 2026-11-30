@@ -148,6 +148,8 @@ func splitList(s string) []string {
 }
 
 // parsePorts reads space-or-comma separated ports, naming the first offender.
+// Anything over 65535 while accumulating is rejected rather than wrapping
+// around into a plausible small port.
 func parsePorts(s string) (ports []int, bad string) {
 	var out []int
 	for _, part := range splitList(s) {
@@ -157,6 +159,12 @@ func parsePorts(s string) (ports []int, bad string) {
 				return nil, part
 			}
 			n = n*10 + int(r-'0')
+			if n > 65535 {
+				return nil, part
+			}
+		}
+		if n == 0 {
+			return nil, part
 		}
 		out = append(out, n)
 	}
