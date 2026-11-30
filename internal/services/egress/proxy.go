@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -467,146 +468,170 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, port int) {
-	if p.ca == nil {
-		http.Error(w, "MITM CA not configured", http.StatusInternalServerError)
-		return
-	}
-	leaf, err := p.ca.LeafCert(host)
-	if err != nil {
-		http.Error(w, "failed signing leaf cert", http.StatusInternalServerError)
-		return
-	}
-
-	hj, ok := w.(http.Hijacker)
+	tlsConn, ok := p.hijackMITM(w, r, host)
 	if !ok {
-		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
 		return
 	}
-	rawConn, _, err := hj.Hijack()
-	if err != nil {
-		return
-	}
-	defer rawConn.Close()
-
-	if _, err := io.WriteString(rawConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
-
-	tlsConn := tls.Server(rawConn, &tls.Config{
-		Certificates: []tls.Certificate{*leaf},
-		NextProtos:   []string{"http/1.1"},
-	})
-	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
-		return
-	}
-	defer tlsConn.Close()
+	defer closeCloser(tlsConn)
 
 	br := bufio.NewReader(tlsConn)
-	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
-
+	sess := mitmSession{
+		proxy:      p,
+		conn:       tlsConn,
+		clientAddr: r.RemoteAddr,
+		host:       host,
+		port:       port,
+		hostPort:   net.JoinHostPort(host, strconv.Itoa(port)),
+	}
 	for {
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				p.record(r.Context(), AuditEvent{
-					Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
+					Action: "DENY", Mode: string(ModeMITM), Client: r.RemoteAddr,
 					Host: host, Port: port, Reason: err.Error(),
 				})
 			}
 			return
 		}
-		started := time.Now()
-		// Every request answers to the policy of its moment: a rule that a
-		// reload dropped may not carry what is left of its connection.
-		snap := p.policy.Load()
-		rule, ok := snap.cfg.MatchHostPort(host, port)
-		if !ok {
-			p.record(r.Context(), AuditEvent{
-				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Status: http.StatusForbidden, Reason: "host/port not allowed",
-			})
-			_ = writeSimpleResponse(tlsConn, req, http.StatusForbidden, "egress denied by policy\n")
-			_ = req.Body.Close()
-			if req.Close {
-				return
-			}
-			continue
-		}
-		if !rule.AllowsRequest(req.Method, req.URL.Path) {
-			p.record(r.Context(), AuditEvent{
-				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Rule: rule.Name, Status: http.StatusForbidden, Reason: "method/path not allowed",
-			})
-			_ = writeSimpleResponse(tlsConn, req, http.StatusForbidden, "egress method or path denied by policy\n")
-			_ = req.Body.Close()
-			if req.Close {
-				return
-			}
-			continue
-		}
-
-		if own, ok := rule.localReply(req); ok {
-			p.record(r.Context(), AuditEvent{
-				Action: own.action, Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Rule: rule.Name, Status: own.status, Reason: own.reason,
-			})
-			werr := writeResponse(tlsConn, req, own.status, own.contentType, own.body)
-			cerr := req.Body.Close()
-			if werr != nil || cerr != nil || req.Close {
-				return
-			}
-			continue
-		}
-
-		fr := forwardReq{
-			ctx: r.Context(), req: req, host: host, port: port,
-			hostPort: hostPort, scheme: "https", mode: "mitm",
-			clientAddr: r.RemoteAddr, rule: rule, snap: snap,
-			secrets: secretsFor(snap, rule, host, port), started: started,
-		}
-		resp, bindings, err := p.roundTripWithFailover(fr)
-		_ = req.Body.Close()
-		if err != nil {
-			status := http.StatusBadGateway
-			if strings.Contains(err.Error(), "egress blocked:") {
-				status = http.StatusForbidden
-			}
-			p.record(r.Context(), AuditEvent{
-				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Rule: rule.Name, Status: status, Reason: err.Error(),
-				DurationMS: time.Since(started).Milliseconds(),
-			})
-			_ = writeSimpleResponse(tlsConn, req, status, err.Error()+"\n")
+		if !sess.handleRequest(r.Context(), req) {
 			return
 		}
+	}
+}
 
-		tok, scrubbed, err := p.inspectResponse(resp, bindings, rule, snap)
-		if err != nil {
-			drainResponseBody(resp)
-			if werr := writeSimpleResponse(tlsConn, req, http.StatusBadGateway, "failed reading upstream response\n"); werr != nil {
-				return
-			}
-			return
+type mitmSession struct {
+	proxy      *Proxy
+	conn       net.Conn
+	clientAddr string
+	host       string
+	port       int
+	hostPort   string
+}
+
+func (p *Proxy) hijackMITM(w http.ResponseWriter, r *http.Request, host string) (*tls.Conn, bool) {
+	if p.ca == nil {
+		http.Error(w, "MITM CA not configured", http.StatusInternalServerError)
+		return nil, false
+	}
+	leaf, err := p.ca.LeafCert(host)
+	if err != nil {
+		http.Error(w, "failed signing leaf cert", http.StatusInternalServerError)
+		return nil, false
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
+		return nil, false
+	}
+	rawConn, _, err := hj.Hijack()
+	if err != nil {
+		return nil, false
+	}
+	if _, err := io.WriteString(rawConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		closeCloser(rawConn)
+		return nil, false
+	}
+	tlsConn := tls.Server(rawConn, &tls.Config{
+		Certificates: []tls.Certificate{*leaf},
+		NextProtos:   []string{"http/1.1"},
+	})
+	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
+		closeCloser(tlsConn)
+		return nil, false
+	}
+	return tlsConn, true
+}
+
+func (s mitmSession) handleRequest(ctx context.Context, req *http.Request) bool {
+	started := time.Now()
+	// Every request answers to the policy of its moment: a rule that a
+	// reload dropped may not carry what is left of its connection.
+	snap := s.proxy.policy.Load()
+	rule, ok := snap.cfg.MatchHostPort(s.host, s.port)
+	if !ok {
+		return s.deny(ctx, req, "", "host/port not allowed", "egress denied by policy\n")
+	}
+	if !rule.AllowsRequest(req.Method, req.URL.Path) {
+		return s.deny(ctx, req, rule.Name, "method/path not allowed", "egress method or path denied by policy\n")
+	}
+	if own, ok := rule.localReply(req); ok {
+		s.proxy.record(ctx, AuditEvent{
+			Action: own.action, Mode: string(ModeMITM), Client: s.clientAddr,
+			Method: req.Method, Host: s.host, Port: s.port, Path: req.URL.Path,
+			Rule: rule.Name, Status: own.status, Reason: own.reason,
+		})
+		werr := writeResponse(s.conn, req, own.status, own.contentType, own.body)
+		cerr := req.Body.Close()
+		return werr == nil && cerr == nil && !req.Close
+	}
+	return s.forward(ctx, forwardReq{
+		ctx: ctx, req: req, host: s.host, port: s.port,
+		hostPort: s.hostPort, scheme: "https", mode: string(ModeMITM),
+		clientAddr: s.clientAddr, rule: rule, snap: snap,
+		secrets: secretsFor(snap, rule, s.host, s.port), started: started,
+	})
+}
+
+func (s mitmSession) deny(ctx context.Context, req *http.Request, ruleName, reason, msg string) bool {
+	s.proxy.record(ctx, AuditEvent{
+		Action: "DENY", Mode: string(ModeMITM), Client: s.clientAddr,
+		Method: req.Method, Host: s.host, Port: s.port, Path: req.URL.Path,
+		Rule: ruleName, Status: http.StatusForbidden, Reason: reason,
+	})
+	werr := writeSimpleResponse(s.conn, req, http.StatusForbidden, msg)
+	cerr := req.Body.Close()
+	return werr == nil && cerr == nil && !req.Close
+}
+
+func (s mitmSession) forward(ctx context.Context, fr forwardReq) bool {
+	resp, bindings, err := s.proxy.roundTripWithFailover(fr)
+	reqCloseErr := fr.req.Body.Close()
+	if err != nil {
+		status := http.StatusBadGateway
+		if strings.Contains(err.Error(), "egress blocked:") {
+			status = http.StatusForbidden
 		}
+		s.proxy.record(ctx, AuditEvent{
+			Action: "DENY", Mode: string(ModeMITM), Client: s.clientAddr,
+			Method: fr.req.Method, Host: s.host, Port: s.port, Path: fr.req.URL.Path,
+			Rule: fr.rule.Name, Status: status, Reason: err.Error(),
+			DurationMS: time.Since(fr.started).Milliseconds(),
+		})
+		replySimpleError(s.conn, fr.req, status, err.Error()+"\n")
+		return false
+	}
 
-		p.recordTelemetry(r.Context(), AuditEvent{
-			Action: "ALLOW", Mode: "mitm", Client: r.RemoteAddr,
-			Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-			Rule: rule.Name, Status: resp.StatusCode,
-			SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
-			Scrubbed:   scrubbed,
-			DurationMS: time.Since(started).Milliseconds(),
-		}, bindings, tok)
+	tok, scrubbed, err := s.proxy.inspectResponse(resp, bindings, fr.rule, fr.snap)
+	if err != nil {
+		drainResponseBody(resp)
+		replySimpleError(s.conn, fr.req, http.StatusBadGateway, "failed reading upstream response\n")
+		return false
+	}
 
-		err = resp.Write(tlsConn)
-		_ = resp.Body.Close()
-		if err != nil || req.Close || resp.Close {
-			return
-		}
+	s.proxy.recordTelemetry(ctx, AuditEvent{
+		Action: "ALLOW", Mode: string(ModeMITM), Client: s.clientAddr,
+		Method: fr.req.Method, Host: s.host, Port: s.port, Path: fr.req.URL.Path,
+		Rule: fr.rule.Name, Status: resp.StatusCode,
+		SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
+		Scrubbed:   scrubbed,
+		DurationMS: time.Since(fr.started).Milliseconds(),
+	}, bindings, tok)
+
+	writeErr := resp.Write(s.conn)
+	respCloseErr := resp.Body.Close()
+	return writeErr == nil && reqCloseErr == nil && respCloseErr == nil && !fr.req.Close && !resp.Close
+}
+
+func replySimpleError(w io.Writer, req *http.Request, status int, msg string) {
+	if err := writeSimpleResponse(w, req, status, msg); err != nil {
+		log.Printf("egress proxy: write error response: %v", err)
+	}
+}
+
+func closeCloser(c io.Closer) {
+	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("egress proxy: close: %v", err)
 	}
 }
 
