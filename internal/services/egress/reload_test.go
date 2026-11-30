@@ -7,13 +7,15 @@ import (
 	"testing"
 )
 
-func injected(t *testing.T, p *Proxy, placeholder string) string {
+// injected is the Authorization header after the engine answers one request
+// carrying TOKEN's placeholder.
+func injected(t *testing.T, p *Proxy) string {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.test/", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+placeholder)
+	req.Header.Set("Authorization", "Bearer nightshift:secret:TOKEN")
 	p.policy.Load().engine.InjectRequest(req, []string{"TOKEN"})
 	return req.Header.Get("Authorization")
 }
@@ -35,7 +37,7 @@ func TestReloadSecretsSwapsRotatedFileValue(t *testing.T) {
 		t.Fatalf("NewProxy: %v", err)
 	}
 
-	if got, want := injected(t, p, placeholder), "Bearer first-real-token"; got != want {
+	if got, want := injected(t, p), "Bearer first-real-token"; got != want {
 		t.Fatalf("before rotation: Authorization = %q, want %q", got, want)
 	}
 	if changed, err := p.ReloadSecrets(t.Context()); err != nil || changed {
@@ -49,7 +51,7 @@ func TestReloadSecretsSwapsRotatedFileValue(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("reload after rotation = (%v, %v), want (true, nil)", changed, err)
 	}
-	if got, want := injected(t, p, placeholder), "Bearer second-real-token"; got != want {
+	if got, want := injected(t, p), "Bearer second-real-token"; got != want {
 		t.Errorf("after rotation: Authorization = %q, want %q", got, want)
 	}
 }

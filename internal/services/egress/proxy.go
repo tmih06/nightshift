@@ -326,7 +326,8 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad proxy target", http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.policy.Load().cfg.MatchHostPort(host, port)
+	snap := p.policy.Load()
+	rule, ok := snap.cfg.MatchHostPort(host, port)
 	if !ok {
 		p.record(r.Context(), AuditEvent{
 			Action: "DENY", Mode: "http", Client: r.RemoteAddr,
@@ -354,7 +355,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx: r.Context(), req: r, host: host, port: port,
 		hostPort: net.JoinHostPort(host, strconv.Itoa(port)),
 		scheme:   scheme, mode: "http", clientAddr: r.RemoteAddr,
-		rule: rule, secrets: p.secretsFor(rule, host, port), started: started,
+		rule: rule, snap: snap, secrets: secretsFor(snap, rule, host, port), started: started,
 	}
 	resp, bindings, err := p.roundTripWithFailover(fr)
 	if err != nil {
@@ -373,7 +374,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	tok, scrubbed, err := p.inspectResponse(resp, bindings, rule)
+	tok, scrubbed, err := p.inspectResponse(resp, bindings, rule, snap)
 	if err != nil {
 		http.Error(w, "failed reading upstream response", http.StatusBadGateway)
 		return
@@ -400,7 +401,8 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.policy.Load().cfg.MatchHostPort(host, port)
+	snap := p.policy.Load()
+	rule, ok := snap.cfg.MatchHostPort(host, port)
 	if !ok {
 		p.record(r.Context(), AuditEvent{
 			Action: "DENY", Mode: "tunnel", Client: r.RemoteAddr,
@@ -412,7 +414,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if rule.Mode == ModeMITM {
-		p.handleMITM(w, r, host, port, rule)
+		p.handleMITM(w, r, host, port)
 		return
 	}
 
@@ -464,7 +466,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
-func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, port int, rule *Rule) {
+func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, port int) {
 	if p.ca == nil {
 		http.Error(w, "MITM CA not configured", http.StatusInternalServerError)
 		return
@@ -508,12 +510,29 @@ func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, 
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				p.record(r.Context(), AuditEvent{
 					Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-					Host: host, Port: port, Rule: rule.Name, Reason: err.Error(),
+					Host: host, Port: port, Reason: err.Error(),
 				})
 			}
 			return
 		}
 		started := time.Now()
+		// Every request answers to the policy of its moment: a rule that a
+		// reload dropped may not carry what is left of its connection.
+		snap := p.policy.Load()
+		rule, ok := snap.cfg.MatchHostPort(host, port)
+		if !ok {
+			p.record(r.Context(), AuditEvent{
+				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
+				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
+				Status: http.StatusForbidden, Reason: "host/port not allowed",
+			})
+			_ = writeSimpleResponse(tlsConn, req, http.StatusForbidden, "egress denied by policy\n")
+			_ = req.Body.Close()
+			if req.Close {
+				return
+			}
+			continue
+		}
 		if !rule.AllowsRequest(req.Method, req.URL.Path) {
 			p.record(r.Context(), AuditEvent{
 				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
@@ -545,8 +564,8 @@ func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, 
 		fr := forwardReq{
 			ctx: r.Context(), req: req, host: host, port: port,
 			hostPort: hostPort, scheme: "https", mode: "mitm",
-			clientAddr: r.RemoteAddr, rule: rule,
-			secrets: p.secretsFor(rule, host, port), started: started,
+			clientAddr: r.RemoteAddr, rule: rule, snap: snap,
+			secrets: secretsFor(snap, rule, host, port), started: started,
 		}
 		resp, bindings, err := p.roundTripWithFailover(fr)
 		_ = req.Body.Close()
@@ -565,7 +584,7 @@ func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, 
 			return
 		}
 
-		tok, scrubbed, err := p.inspectResponse(resp, bindings, rule)
+		tok, scrubbed, err := p.inspectResponse(resp, bindings, rule, snap)
 		if err != nil {
 			drainResponseBody(resp)
 			if werr := writeSimpleResponse(tlsConn, req, http.StatusBadGateway, "failed reading upstream response\n"); werr != nil {
@@ -624,11 +643,12 @@ type forwardReq struct {
 	mode       string
 	clientAddr string
 	rule       *Rule
+	snap       *policySnapshot
 	secrets    []string
 	started    time.Time
 }
 
-func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding, rule *Rule) (tok TokenMetrics, scrubbed bool, err error) {
+func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding, rule *Rule, snap *policySnapshot) (tok TokenMetrics, scrubbed bool, err error) {
 	for _, b := range bindings {
 		p.quota.observeHeaders(b.secret, b.account, b.label, resp.Header)
 	}
@@ -641,7 +661,7 @@ func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding,
 	if !wantScrub && !wantTokens && (proto == nil || proto.email == "") {
 		return TokenMetrics{}, false, nil
 	}
-	body, scrubbed, err := p.policy.Load().engine.captureResponse(resp, wantScrub, proto)
+	body, scrubbed, err := snap.engine.captureResponse(resp, wantScrub, proto)
 	if err != nil {
 		return TokenMetrics{}, scrubbed, err
 	}
@@ -669,12 +689,13 @@ func (p *Proxy) buildOutboundRequest(fr forwardReq) *http.Request {
 	return outReq
 }
 
-// secretsFor is what a request through rule to host:port may swap. A shipped
-// rule's secrets are exactly the ones it names: no custom credential ever
-// injects into traffic the shipped policy owns. A custom rule opens its host
-// for every credential mapped onto it, since rules match first-wins and the
-// first mapping's rule would otherwise shadow the rest.
-func (p *Proxy) secretsFor(rule *Rule, host string, port int) []string {
+// secretsFor is what a request through rule to host:port may swap, all from
+// the one snapshot the request was matched against. A shipped rule's secrets
+// are exactly the ones it names: no custom credential ever injects into
+// traffic the shipped policy owns. A custom rule opens its host for every
+// credential mapped onto it, since rules match first-wins and the first
+// mapping's rule would otherwise shadow the rest.
+func secretsFor(snap *policySnapshot, rule *Rule, host string, port int) []string {
 	if rule == nil {
 		return nil
 	}
@@ -682,7 +703,7 @@ func (p *Proxy) secretsFor(rule *Rule, host string, port int) []string {
 	if !strings.HasPrefix(rule.Name, customRulePrefix) {
 		return out
 	}
-	return append(out, p.policy.Load().customSecretsFor(host, port)...)
+	return append(out, snap.customSecretsFor(host, port)...)
 }
 
 // protoLimit is how much of a request body the proxy reads to swap the
@@ -695,7 +716,7 @@ func (p *Proxy) protoLimit(rule *Rule) int64 {
 }
 
 func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injectedBinding, error) {
-	engine := p.policy.Load().engine
+	engine := fr.snap.engine
 	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.secrets)
 	if !isPooled {
 		return p.roundTripSingle(fr, engine)

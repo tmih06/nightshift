@@ -53,7 +53,7 @@ func TestTheAPIsSecretsReachRequestsBeforeTheVolumeCatchesUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProxy: %v", err)
 	}
-	if got, want := injected(t, p, "nightshift:secret:TOKEN"), "Bearer fresh-api-token"; got != want {
+	if got, want := injected(t, p), "Bearer fresh-api-token"; got != want {
 		t.Errorf("initial engine = %q, want the API's %q, not the volume's stale value", got, want)
 	}
 
@@ -64,7 +64,7 @@ func TestTheAPIsSecretsReachRequestsBeforeTheVolumeCatchesUp(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("reload after the API write = (%v, %v), want (true, nil)", changed, err)
 	}
-	if got, want := injected(t, p, "nightshift:secret:TOKEN"), "Bearer rotated-api-token"; got != want {
+	if got, want := injected(t, p), "Bearer rotated-api-token"; got != want {
 		t.Errorf("after the API write = %q, want %q", got, want)
 	}
 }
@@ -85,7 +85,7 @@ func TestReloadKeepsTheSecretsWhenTheAPIReadFails(t *testing.T) {
 	if _, err := p.ReloadSecrets(t.Context()); err == nil {
 		t.Fatal("reload with a failing API read must report the error")
 	}
-	if got, want := injected(t, p, "nightshift:secret:TOKEN"), "Bearer fresh-api-token"; got != want {
+	if got, want := injected(t, p), "Bearer fresh-api-token"; got != want {
 		t.Errorf("after a failed read = %q, want the last good %q, never the volume's stale value", got, want)
 	}
 }
@@ -100,7 +100,7 @@ func TestAMissingAPISecretKeyConvergesToEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProxy: %v", err)
 	}
-	if got := injected(t, p, "nightshift:secret:TOKEN"); got != "Bearer nightshift:secret:TOKEN" {
+	if got := injected(t, p); got != "Bearer nightshift:secret:TOKEN" {
 		t.Errorf("with no API data the placeholder must go through untouched, got %q", got)
 	}
 }

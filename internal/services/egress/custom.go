@@ -238,10 +238,7 @@ func buildPolicy(static Config, read func(string) ([]byte, error), getenv func(s
 	for name, b := range custom.bindings {
 		merged[name] = b
 	}
-	engine, err := newSecretEngine(merged, read, getenv)
-	if err != nil {
-		return nil, err
-	}
+	engine := newSecretEngine(merged, read, getenv)
 	rules := append([]Rule(nil), static.Rules...)
 	rules = append(rules, custom.rules...)
 	cfg := static

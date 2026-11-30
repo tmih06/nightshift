@@ -248,20 +248,6 @@ func clampHeaderCooldown(d time.Duration) time.Duration {
 	return d
 }
 
-// onReload clears 401 auth cooldowns for accounts whose token rotated.
-func (ps *poolState) onReload(eng *SecretEngine) {
-	if eng == nil {
-		return
-	}
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	for _, rs := range eng.all {
-		for _, acct := range rs.accounts {
-			ps.activeCooldownLocked(rs.name, acct)
-		}
-	}
-}
-
 // snapshot reports the live chain position and cooldown state of every loaded
 // secret's accounts.
 func (ps *poolState) snapshot(eng *SecretEngine) []PoolAccountStatus {

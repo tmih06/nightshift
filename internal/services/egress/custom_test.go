@@ -444,3 +444,48 @@ func TestAMappingNeverLeaksOutsideItsHostsAndPorts(t *testing.T) {
 		t.Errorf("upstream saw %q, want %q: FIRST swapped, SECOND untouched off its port", gotKey, want)
 	}
 }
+
+// A keep-alive MITM connection outlives the policy it opened under. Once the
+// mapping is gone, the next request down the same connection must be denied,
+// not ride the stale rule, and the secrets it swaps must come from one
+// snapshot throughout.
+func TestARemovedMappingDeniesTheRestOfItsConnection(t *testing.T) {
+	rig := newCustomRig(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeString(t, w, "ok")
+	})
+	rig.putMapping(t, mappingEntry("NIGHTSHIFT_TEST_API_KEY", "sk-live-custom-key-1234567890", []string{rig.host}, []int{rig.port}))
+	if _, err := rig.proxy.ReloadSecrets(t.Context()); err != nil {
+		t.Fatalf("ReloadSecrets: %v", err)
+	}
+
+	// One keep-alive connection through the proxy, its first request allowed.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rig.upstream.URL+"/", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Api-Key", testPlaceholder)
+	resp, err := rig.client.Do(req)
+	if err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	_ = readClose(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", resp.StatusCode)
+	}
+
+	// Remove the mapping and reload: the policy no longer knows the host.
+	rig.source.mu.Lock()
+	delete(rig.source.data, CustomMappingsKey)
+	rig.source.mu.Unlock()
+	if _, err := rig.proxy.ReloadSecrets(t.Context()); err != nil {
+		t.Fatalf("ReloadSecrets after removal: %v", err)
+	}
+
+	resp2, err := rig.client.Do(req.Clone(t.Context()))
+	if err == nil {
+		_ = readClose(t, resp2)
+		if resp2.StatusCode != http.StatusForbidden && resp2.StatusCode != http.StatusBadGateway {
+			t.Errorf("after removal: status = %d, want the host denied", resp2.StatusCode)
+		}
+	}
+}
