@@ -77,15 +77,16 @@ type modal struct {
 
 // row is one selectable line of the list: an account, or a custom credential
 // mapping.
+// A row is one account or one custom mapping; mapping.Name tells them apart,
+// as a mapping always has a name.
 type row struct {
 	account v1.Account
 	mapping v1.CustomMapping
-	isMapping bool
 }
 
 // key is what the selection is restored by after a fetch.
 func (r row) key() string {
-	if r.isMapping {
+	if r.mapping.Name != "" {
 		return "mapping:" + r.mapping.Name
 	}
 	return "account:" + r.account.Name
@@ -329,7 +330,7 @@ func (m *Model) setSnapshot(s v1.Accounts) {
 	mappings := append([]v1.CustomMapping(nil), s.Mappings...)
 	sort.Slice(mappings, func(i, j int) bool { return mappings[i].Name < mappings[j].Name })
 	for i := range mappings {
-		m.rows = append(m.rows, row{mapping: mappings[i], isMapping: true})
+		m.rows = append(m.rows, row{mapping: mappings[i]})
 	}
 	m.cursor = 0
 	for i := range m.rows {
@@ -351,7 +352,7 @@ func (m Model) selectedRow() (row, bool) {
 // selected is the account the cursor is on; a custom mapping is not one.
 func (m Model) selected() (v1.Account, bool) {
 	r, ok := m.selectedRow()
-	if !ok || r.isMapping {
+	if !ok || r.mapping.Name != "" {
 		return v1.Account{}, false
 	}
 	return r.account, true
@@ -360,7 +361,7 @@ func (m Model) selected() (v1.Account, bool) {
 // selectedMapping is the custom mapping the cursor is on.
 func (m Model) selectedMapping() (v1.CustomMapping, bool) {
 	r, ok := m.selectedRow()
-	if !ok || !r.isMapping {
+	if !ok || r.mapping.Name == "" {
 		return v1.CustomMapping{}, false
 	}
 	return r.mapping, true
