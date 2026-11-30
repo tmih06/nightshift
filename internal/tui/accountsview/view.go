@@ -48,8 +48,8 @@ func pad(s string, width int) string {
 type lineKind int
 
 const (
-	lineProvider lineKind = iota // an agent's heading
-	lineEmptyProvider            // an agent's sign-in hint
+	lineProvider      lineKind = iota // an agent's heading
+	lineEmptyProvider                 // an agent's sign-in hint
 	lineAccount
 	lineCustomHead // the custom mappings' heading
 	lineEmptyCustom

@@ -1,7 +1,6 @@
 package egress
 
 import (
-	"strconv"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"hash"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
