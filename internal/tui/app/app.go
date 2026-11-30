@@ -41,7 +41,7 @@ const (
 var tabLabels = [...]string{
 	TabSandboxes: "Pods",
 	TabGitHub:    "GitHub",
-	TabAccounts:  "Accounts",
+	TabAccounts:  "Credentials",
 }
 
 // GitHub is the model behind the GitHub tab: gh-dash's root.
@@ -62,7 +62,7 @@ type Model struct {
 
 	sandboxes dashboard.Model
 
-	// accounts is the Accounts tab.
+	// accounts is the Credentials tab.
 	accounts accountsview.Model
 
 	// gh is nil when gh-dash could not start; ghErr then says why.

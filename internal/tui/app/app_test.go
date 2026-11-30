@@ -62,7 +62,7 @@ func sized(m Model, w, h int) Model {
 }
 
 // fakeAccounts stands in for the Nightshift services: it answers the Pods tab
-// with an empty fleet and the Accounts tab with one account, and counts reads.
+// with an empty fleet and the Credentials tab with one account, and counts reads.
 type fakeAccounts struct{ fetches int }
 
 func (f *fakeAccounts) Accounts(context.Context) (v1.Accounts, error) {
@@ -86,6 +86,10 @@ func (*fakeAccounts) SetActive(context.Context, string, string) error  { return 
 func (*fakeAccounts) SetChain(context.Context, string, []string) error { return nil }
 func (*fakeAccounts) Publish(context.Context) (string, error)          { return "", nil }
 func (*fakeAccounts) RefreshQuotas(context.Context) error              { return nil }
+func (*fakeAccounts) SetMapping(context.Context, string, v1.CustomMappingInput) error {
+	return nil
+}
+func (*fakeAccounts) RemoveMapping(context.Context, string) error { return nil }
 
 func (*fakeAccounts) Fleet(context.Context, ...string) (v1.Fleet, error) { return v1.Fleet{}, nil }
 func (*fakeAccounts) PodLogs(context.Context, string, string, int) ([]string, error) {
@@ -183,7 +187,7 @@ func TestTheBarIsGhDashsViewSwitcher(t *testing.T) {
 	if len(rows) != 40 {
 		t.Fatalf("frame is %d rows, want 40", len(rows))
 	}
-	for _, want := range []string{"Pods", "GitHub", "Accounts", "NIGHTSHIFT", "│"} {
+	for _, want := range []string{"Pods", "GitHub", "Credentials", "NIGHTSHIFT", "│"} {
 		if !strings.Contains(rows[0], want) {
 			t.Errorf("bar %q is missing %q", rows[0], want)
 		}
@@ -325,12 +329,12 @@ func TestTheAccountsTabReadsTheClusterOnlyOnceOpened(t *testing.T) {
 	next, cmd = m.Update(key("tab"))
 	m = run(t, asModel(t, next), cmd) // Accounts
 	if acc.fetches != 1 {
-		t.Errorf("opening the Accounts tab fetched %d times, want 1", acc.fetches)
+		t.Errorf("opening the Credentials tab fetched %d times, want 1", acc.fetches)
 	}
 	if body := strings.Join(frame(m)[barHeight:], "\n"); !strings.Contains(body, "a@example.com") {
-		t.Errorf("the Accounts tab does not show the account:\n%s", body)
+		t.Errorf("the Credentials tab does not show the account:\n%s", body)
 	}
-	if !strings.Contains(frame(m)[0], "Accounts (1)") {
+	if !strings.Contains(frame(m)[0], "Credentials (1)") {
 		t.Errorf("the tab bar must count the accounts: %q", frame(m)[0])
 	}
 }
@@ -364,6 +368,6 @@ func TestTabBelongsToTheAccountsDialogWhileItIsOpen(t *testing.T) {
 	}
 	m = press(m, "tab")
 	if m.active != TabAccounts {
-		t.Errorf("tab left the Accounts tab while its dialog was open (active = %d)", m.active)
+		t.Errorf("tab left the Credentials tab while its dialog was open (active = %d)", m.active)
 	}
 }

@@ -230,12 +230,13 @@ placeholder id. The proxy carries no WebSockets: it answers an upgrade with
 ### nightshift-auth
 
 Signing in needs a person with a browser, and the tokens then expire and
-rotate, so exactly one process holds the refresh tokens: `nightshift-auth`
+rotate, so exactly one process holds the refresh tokens and the custom
+credential mappings: `nightshift-auth`
 (`cmd/nightshift-auth`, `internal/services/auth`, `k8s/auth.yaml`, installed
 by `k8s/auth-setup.sh`). It is a small static program of its own, one replica
 on a private volume, and it never serves model traffic.
 
-- **Sign-in.** Each agent lists its ways in, and the Accounts tab offers them
+- **Sign-in.** Each agent lists its ways in, and the Credentials tab offers them
   all. A browser sign-in gives a link; the person approves and pastes back
   what the browser ends on: the code Anthropic's page shows, or the
   localhost address that will not load in a cluster. A device sign-in
@@ -278,7 +279,7 @@ nightshift-auth's service account may only write the two credential
 secrets and the warm pool sizes (`TestTheLoginServiceHasLeastPrivilege`), and
 its network policy admits only nightshiftd.
 
-The **Accounts tab** (`internal/tui/accountsview`, over `internal/services/accounts`
+The **Credentials tab** (`internal/tui/accountsview`, over `internal/services/accounts`
 and the `/v1/accounts` endpoints) is how people drive all of this from the TUI.
 The services reach nightshift-auth's API through a `kubectl port-forward`
 that they own and restart, and the egress proxy's admin port through another;
@@ -289,7 +290,7 @@ submenu, then the link, code, or paste), disables, removes, and
 renews accounts, and publishes after each change. A change that would move an
 agent's traffic to another account asks first, because prompt caches belong to
 one account. The account marked active is the one the proxy's `/pools` reports,
-not the first in the order. Only the Accounts tab says which account that is:
+not the first in the order. Only the Credentials tab says which account that is:
 neither a sandbox nor its row in the Pods tab names one. Several accounts per
 agent form an ordered fallback chain: the order picked
 with `u` or `K`/`J` is kept by nightshift-auth, which publishes the whole
@@ -305,7 +306,7 @@ rate-limit headers, counts them in ten-minute request and token windows at
 `/usage` and `/analytics`, exposes live chain and cooldown state at `/pools`,
 and actively fetches provider quota windows and next reset times from Claude,
 Codex, and Antigravity at `/quota` and `POST /quota/refresh` (triggered with
-`r` in the Accounts tab or periodically in the background). Antigravity's
+`r` in the Credentials tab or periodically in the background). Antigravity's
 reading is the grouped weekly and five-hour pool summary its own `/usage`
 shows, not the per-model availability catalog. The same refresh lists each
 account's models (`internal/services/egress/models.go`) as its CLI offers them:

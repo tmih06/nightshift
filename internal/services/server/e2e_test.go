@@ -135,6 +135,16 @@ func TestTheClientDrivesTerminalsAndAccounts(t *testing.T) {
 	if report, err := c.Publish(ctx); err != nil || report != "published" {
 		t.Errorf("Publish = %q, %v", report, err)
 	}
+	in := v1.CustomMappingInput{Hosts: []string{"api.example.com"}, Value: "sk-live-test"}
+	if err := c.SetMapping(ctx, "NIGHTSHIFT_TEST_API_KEY", in); err != nil {
+		t.Errorf("SetMapping: %v", err)
+	}
+	if f.mapping != "NIGHTSHIFT_TEST_API_KEY=sk-live-test" {
+		t.Errorf("the backend saw mapping %q", f.mapping)
+	}
+	if err := c.RemoveMapping(ctx, "NIGHTSHIFT_TEST_API_KEY"); err != nil || f.unmapped != "NIGHTSHIFT_TEST_API_KEY" {
+		t.Errorf("RemoveMapping: %v, backend saw %q", err, f.unmapped)
+	}
 	if f.patched != "a@b.json" {
 		t.Errorf("an account name with @ and . must arrive intact, got %q", f.patched)
 	}

@@ -8,7 +8,7 @@ import (
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
 
-// API is what the Accounts tab asks of the Nightshift services. *client.Client
+// API is what the Credentials tab asks of the Nightshift services. *client.Client
 // satisfies it, and a test can stand in for it.
 type API interface {
 	Accounts(ctx context.Context) (v1.Accounts, error)
@@ -20,6 +20,8 @@ type API interface {
 	RefreshAccount(ctx context.Context, name string) error
 	SetActive(ctx context.Context, provider, name string) error
 	SetChain(ctx context.Context, provider string, names []string) error
+	SetMapping(ctx context.Context, name string, in v1.CustomMappingInput) error
+	RemoveMapping(ctx context.Context, name string) error
 	Publish(ctx context.Context) (string, error)
 	RefreshQuotas(ctx context.Context) error
 }

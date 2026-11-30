@@ -43,10 +43,14 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   than the minutes a secret volume can take.
   `auth.yaml` and `auth-setup.sh` deploy nightshift-auth, the login service:
   it signs Claude Code, Codex, Antigravity, and Devin accounts in from the
-  Accounts tab, renews their tokens, and publishes them. The real tokens go
+  Credentials tab, renews their tokens, and publishes them. The real tokens go
   into the egress proxy's secrets and placeholder logins into the
   `agent-creds` secret every sandbox untars into `$HOME` at boot. Warm pools
   are sized to the accounts that exist. `docs/login-surface.md` records why.
+  The Credentials tab also maps credentials of your own onto the hosts they
+  belong to: the key lives in the vault, the proxy swaps its
+  `nightshift:secret:<name>` placeholder on those hosts alone and opens them
+  for egress while the mapping exists.
   `NIGHTSHIFT_CONTEXT` points every script and the TUI at any cluster.
   Sandboxes reach the proxy by its ClusterIP, which `egress-setup.sh` writes
   into the ConfigMap (their DNS is external, so service names never resolve), and the `sandbox-egress-env` ConfigMap wires the
@@ -97,7 +101,7 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   budget in its tests. The services log through charm's log.
 - The frontend: `internal/tui/app` is the root model: it draws the tab bar and
   routes input to the active tab. `dashboard` is the Pods tab, `accountsview`
-  the Accounts tab, `repoview` the Repo view, `dialog` the shared widgets, and
+  the Credentials tab, `repoview` the Repo view, `dialog` the shared widgets, and
 `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
   a client: it needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`) and
   runs nothing else. The services run in the cluster as the `nightshiftd` pod
@@ -240,10 +244,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   footer, as it does in gh-dash.
 - The sidebar takes half the width and resizes by dragging its rule. Under
   90 columns it moves under the table, as gh-dash's bottom preview does.
-- Each account's status rows on the Accounts tab sit beside its provider's
+- Each account's status rows on the Credentials tab sit beside its provider's
   color logo, pixel art of one size (12 by 5 cells); a pane too narrow for a row
   beside it puts the logo above the rows.
-- The Accounts tab marks as `active` the account the egress proxy is using. `u` or
+- The Credentials tab marks as `active` the account the egress proxy is using. `u` or
   `enter` makes the selected account first for its agent, and `K`/`J` reorder
   the fallback chain. A change that moves traffic (these, or disabling or
   removing the active account) warns of the prompt cache miss and waits for

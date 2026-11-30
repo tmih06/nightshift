@@ -17,6 +17,8 @@ func (s *Server) accountRoutes() []route {
 		{method: http.MethodPost, pattern: "/v1/accounts/refresh-quotas", handle: s.refreshQuotas},
 		{method: http.MethodPut, pattern: "/v1/accounts/active/{provider}", handle: s.setActiveAccount},
 		{method: http.MethodPut, pattern: "/v1/accounts/chain/{provider}", handle: s.setAccountChain},
+		{method: http.MethodPut, pattern: "/v1/accounts/mappings/{name}", handle: s.setCustomMapping},
+		{method: http.MethodDelete, pattern: "/v1/accounts/mappings/{name}", handle: s.removeCustomMapping},
 		{method: http.MethodPatch, pattern: "/v1/accounts/{name}", handle: s.patchAccount},
 		{method: http.MethodDelete, pattern: "/v1/accounts/{name}", handle: s.deleteAccount},
 		{method: http.MethodPost, pattern: "/v1/accounts/{name}/refresh", handle: s.refreshAccount},
@@ -158,4 +160,22 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) refreshAccount(w http.ResponseWriter, r *http.Request) error {
 	return s.acct(w, func(a Accounts) error { return a.Refresh(r.Context(), r.PathValue("name")) })
+}
+
+func (s *Server) setCustomMapping(w http.ResponseWriter, r *http.Request) error {
+	var in v1.CustomMappingInput
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if len(in.Hosts) == 0 {
+		return invalid("hosts is required")
+	}
+	if in.Value == "" {
+		return invalid("value is required")
+	}
+	return s.acct(w, func(a Accounts) error { return a.SetMapping(r.Context(), r.PathValue("name"), in) })
+}
+
+func (s *Server) removeCustomMapping(w http.ResponseWriter, r *http.Request) error {
+	return s.acct(w, func(a Accounts) error { return a.RemoveMapping(r.Context(), r.PathValue("name")) })
 }

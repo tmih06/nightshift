@@ -22,9 +22,11 @@ type apiError struct {
 	status int
 	code   string
 	detail string
+	cause  error
 }
 
 func (e *apiError) Error() string { return e.detail }
+func (e *apiError) Unwrap() error { return e.cause }
 
 func invalid(detail string) error {
 	return &apiError{status: http.StatusBadRequest, code: v1.CodeInvalid, detail: detail}
@@ -32,6 +34,15 @@ func invalid(detail string) error {
 
 func notFound(detail string) error {
 	return &apiError{status: http.StatusNotFound, code: v1.CodeNotFound, detail: detail}
+}
+
+// NotFound marks err as a missing resource so the server reports HTTP 404
+// not_found while keeping the wrapped cause intact.
+func NotFound(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &apiError{status: http.StatusNotFound, code: v1.CodeNotFound, detail: err.Error(), cause: err}
 }
 
 func unavailable(detail string) error {

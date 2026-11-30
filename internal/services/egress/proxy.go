@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -66,7 +67,7 @@ type Proxy struct {
 	cfg               Config
 	ca                *CA
 	dialer            *SafeDialer
-	secrets           atomic.Pointer[SecretEngine]
+	policy            atomic.Pointer[policySnapshot]
 	getenv            func(string) string
 	secretSource      SecretObjectSource
 	usage             *usageStore
@@ -82,8 +83,9 @@ type Proxy struct {
 }
 
 // proxyCA is the CA the proxy signs with: the one given, else the one the
-// config names, else a new one when a rule intercepts TLS. It is nil when none
-// is needed or opts says not to make one.
+// config names, else a new one. Custom mappings can arrive at runtime and
+// always intercept TLS, so a running proxy holds a CA even when the shipped
+// rules tunnel everything. It is nil only when opts says not to make one.
 func proxyCA(cfg Config, opts Options) (*CA, error) {
 	ca := opts.CA
 	if ca != nil || opts.SkipAutoCA {
@@ -91,9 +93,6 @@ func proxyCA(cfg Config, opts Options) (*CA, error) {
 	}
 	if cfg.CA.CertFile != "" && cfg.CA.KeyFile != "" {
 		return LoadCA(cfg.CA.CertFile, cfg.CA.KeyFile)
-	}
-	if !needsMITM(cfg) {
-		return ca, nil
 	}
 	ca, _, _, err := GenerateCA("Nightshift Egress Proxy CA")
 	return ca, err
@@ -104,7 +103,7 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	secrets, err := loadInitialSecrets(cfg, opts)
+	policy, err := loadInitialSecrets(cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -162,20 +161,11 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 		auditW:            opts.AuditWriter,
 		ringMax:           ringMax,
 	}
-	p.secrets.Store(secrets)
+	p.policy.Store(policy)
 	return p, nil
 }
 
-func needsMITM(cfg Config) bool {
-	for _, r := range cfg.Rules {
-		if r.Mode == ModeMITM {
-			return true
-		}
-	}
-	return false
-}
-
-// CA returns the proxy's MITM CA (nil when no MITM rules exist and none was set).
+// CA returns the proxy's MITM CA.
 func (p *Proxy) CA() *CA { return p.ca }
 
 // Close releases resources owned by the proxy.
@@ -183,7 +173,7 @@ func (p *Proxy) Close() error { return p.usage.close() }
 
 // Pools returns the live fallback-chain and cooldown state of every loaded
 // secret's accounts.
-func (p *Proxy) Pools() []PoolAccountStatus { return p.pool.snapshot(p.secrets.Load()) }
+func (p *Proxy) Pools() []PoolAccountStatus { return p.pool.snapshot(p.policy.Load().engine) }
 
 // Events returns a snapshot of the most recent audit events.
 func (p *Proxy) Events() []AuditEvent {
@@ -215,7 +205,7 @@ func (p *Proxy) recordUsage(ctx context.Context, ev AuditEvent, bindings []injec
 		}
 		return
 	}
-	engine := p.secrets.Load()
+	engine := p.policy.Load().engine
 	for _, name := range ev.SecretsInjected {
 		label := engine.Label(name)
 		if ev.Account != "" && len(ev.SecretsInjected) == 1 {
@@ -337,7 +327,8 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad proxy target", http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.cfg.MatchHostPort(host, port)
+	snap := p.policy.Load()
+	rule, ok := snap.cfg.MatchHostPort(host, port)
 	if !ok {
 		p.record(r.Context(), AuditEvent{
 			Action: "DENY", Mode: "http", Client: r.RemoteAddr,
@@ -365,7 +356,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx: r.Context(), req: r, host: host, port: port,
 		hostPort: net.JoinHostPort(host, strconv.Itoa(port)),
 		scheme:   scheme, mode: "http", clientAddr: r.RemoteAddr,
-		rule: rule, started: started,
+		rule: rule, snap: snap, secrets: secretsFor(snap, rule, host, port), started: started,
 	}
 	resp, bindings, err := p.roundTripWithFailover(fr)
 	if err != nil {
@@ -384,7 +375,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	tok, scrubbed, err := p.inspectResponse(resp, bindings, rule)
+	tok, scrubbed, err := p.inspectResponse(resp, bindings, rule, snap)
 	if err != nil {
 		http.Error(w, "failed reading upstream response", http.StatusBadGateway)
 		return
@@ -411,7 +402,8 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.cfg.MatchHostPort(host, port)
+	snap := p.policy.Load()
+	rule, ok := snap.cfg.MatchHostPort(host, port)
 	if !ok {
 		p.record(r.Context(), AuditEvent{
 			Action: "DENY", Mode: "tunnel", Client: r.RemoteAddr,
@@ -423,7 +415,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if rule.Mode == ModeMITM {
-		p.handleMITM(w, r, host, port, rule)
+		p.handleMITM(w, r, host, port)
 		return
 	}
 
@@ -475,129 +467,171 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
-func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, port int, rule *Rule) {
-	if p.ca == nil {
-		http.Error(w, "MITM CA not configured", http.StatusInternalServerError)
-		return
-	}
-	leaf, err := p.ca.LeafCert(host)
-	if err != nil {
-		http.Error(w, "failed signing leaf cert", http.StatusInternalServerError)
-		return
-	}
-
-	hj, ok := w.(http.Hijacker)
+func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, port int) {
+	tlsConn, ok := p.hijackMITM(w, r, host)
 	if !ok {
-		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
 		return
 	}
-	rawConn, _, err := hj.Hijack()
-	if err != nil {
-		return
-	}
-	defer rawConn.Close()
-
-	if _, err := io.WriteString(rawConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
-
-	tlsConn := tls.Server(rawConn, &tls.Config{
-		Certificates: []tls.Certificate{*leaf},
-		NextProtos:   []string{"http/1.1"},
-	})
-	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
-		return
-	}
-	defer tlsConn.Close()
+	defer closeCloser(tlsConn)
 
 	br := bufio.NewReader(tlsConn)
-	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
-
+	sess := mitmSession{
+		proxy:      p,
+		conn:       tlsConn,
+		clientAddr: r.RemoteAddr,
+		host:       host,
+		port:       port,
+		hostPort:   net.JoinHostPort(host, strconv.Itoa(port)),
+	}
 	for {
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				p.record(r.Context(), AuditEvent{
-					Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-					Host: host, Port: port, Rule: rule.Name, Reason: err.Error(),
+					Action: "DENY", Mode: string(ModeMITM), Client: r.RemoteAddr,
+					Host: host, Port: port, Reason: err.Error(),
 				})
 			}
 			return
 		}
-		started := time.Now()
-		if !rule.AllowsRequest(req.Method, req.URL.Path) {
-			p.record(r.Context(), AuditEvent{
-				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Rule: rule.Name, Status: http.StatusForbidden, Reason: "method/path not allowed",
-			})
-			_ = writeSimpleResponse(tlsConn, req, http.StatusForbidden, "egress method or path denied by policy\n")
-			_ = req.Body.Close()
-			if req.Close {
-				return
-			}
-			continue
-		}
-
-		if own, ok := rule.localReply(req); ok {
-			p.record(r.Context(), AuditEvent{
-				Action: own.action, Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Rule: rule.Name, Status: own.status, Reason: own.reason,
-			})
-			werr := writeResponse(tlsConn, req, own.status, own.contentType, own.body)
-			cerr := req.Body.Close()
-			if werr != nil || cerr != nil || req.Close {
-				return
-			}
-			continue
-		}
-
-		fr := forwardReq{
-			ctx: r.Context(), req: req, host: host, port: port,
-			hostPort: hostPort, scheme: "https", mode: "mitm",
-			clientAddr: r.RemoteAddr, rule: rule, started: started,
-		}
-		resp, bindings, err := p.roundTripWithFailover(fr)
-		_ = req.Body.Close()
-		if err != nil {
-			status := http.StatusBadGateway
-			if strings.Contains(err.Error(), "egress blocked:") {
-				status = http.StatusForbidden
-			}
-			p.record(r.Context(), AuditEvent{
-				Action: "DENY", Mode: "mitm", Client: r.RemoteAddr,
-				Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-				Rule: rule.Name, Status: status, Reason: err.Error(),
-				DurationMS: time.Since(started).Milliseconds(),
-			})
-			_ = writeSimpleResponse(tlsConn, req, status, err.Error()+"\n")
+		if !sess.handleRequest(r.Context(), req) {
 			return
 		}
+	}
+}
 
-		tok, scrubbed, err := p.inspectResponse(resp, bindings, rule)
-		if err != nil {
-			drainResponseBody(resp)
-			if werr := writeSimpleResponse(tlsConn, req, http.StatusBadGateway, "failed reading upstream response\n"); werr != nil {
-				return
-			}
-			return
+type mitmSession struct {
+	proxy      *Proxy
+	conn       net.Conn
+	clientAddr string
+	host       string
+	port       int
+	hostPort   string
+}
+
+func (p *Proxy) hijackMITM(w http.ResponseWriter, r *http.Request, host string) (*tls.Conn, bool) {
+	if p.ca == nil {
+		http.Error(w, "MITM CA not configured", http.StatusInternalServerError)
+		return nil, false
+	}
+	leaf, err := p.ca.LeafCert(host)
+	if err != nil {
+		http.Error(w, "failed signing leaf cert", http.StatusInternalServerError)
+		return nil, false
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
+		return nil, false
+	}
+	rawConn, _, err := hj.Hijack()
+	if err != nil {
+		return nil, false
+	}
+	if _, err := io.WriteString(rawConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		closeCloser(rawConn)
+		return nil, false
+	}
+	tlsConn := tls.Server(rawConn, &tls.Config{
+		Certificates: []tls.Certificate{*leaf},
+		NextProtos:   []string{"http/1.1"},
+	})
+	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
+		closeCloser(tlsConn)
+		return nil, false
+	}
+	return tlsConn, true
+}
+
+func (s mitmSession) handleRequest(ctx context.Context, req *http.Request) bool {
+	started := time.Now()
+	// Every request answers to the policy of its moment: a rule that a
+	// reload dropped may not carry what is left of its connection.
+	snap := s.proxy.policy.Load()
+	rule, ok := snap.cfg.MatchHostPort(s.host, s.port)
+	if !ok {
+		return s.deny(ctx, req, "", "host/port not allowed", "egress denied by policy\n")
+	}
+	if !rule.AllowsRequest(req.Method, req.URL.Path) {
+		return s.deny(ctx, req, rule.Name, "method/path not allowed", "egress method or path denied by policy\n")
+	}
+	if own, ok := rule.localReply(req); ok {
+		s.proxy.record(ctx, AuditEvent{
+			Action: own.action, Mode: string(ModeMITM), Client: s.clientAddr,
+			Method: req.Method, Host: s.host, Port: s.port, Path: req.URL.Path,
+			Rule: rule.Name, Status: own.status, Reason: own.reason,
+		})
+		werr := writeResponse(s.conn, req, own.status, own.contentType, own.body)
+		cerr := req.Body.Close()
+		return werr == nil && cerr == nil && !req.Close
+	}
+	return s.forward(ctx, forwardReq{
+		ctx: ctx, req: req, host: s.host, port: s.port,
+		hostPort: s.hostPort, scheme: "https", mode: string(ModeMITM),
+		clientAddr: s.clientAddr, rule: rule, snap: snap,
+		secrets: secretsFor(snap, rule, s.host, s.port), started: started,
+	})
+}
+
+func (s mitmSession) deny(ctx context.Context, req *http.Request, ruleName, reason, msg string) bool {
+	s.proxy.record(ctx, AuditEvent{
+		Action: "DENY", Mode: string(ModeMITM), Client: s.clientAddr,
+		Method: req.Method, Host: s.host, Port: s.port, Path: req.URL.Path,
+		Rule: ruleName, Status: http.StatusForbidden, Reason: reason,
+	})
+	werr := writeSimpleResponse(s.conn, req, http.StatusForbidden, msg)
+	cerr := req.Body.Close()
+	return werr == nil && cerr == nil && !req.Close
+}
+
+func (s mitmSession) forward(ctx context.Context, fr forwardReq) bool {
+	resp, bindings, err := s.proxy.roundTripWithFailover(fr)
+	reqCloseErr := fr.req.Body.Close()
+	if err != nil {
+		status := http.StatusBadGateway
+		if strings.Contains(err.Error(), "egress blocked:") {
+			status = http.StatusForbidden
 		}
+		s.proxy.record(ctx, AuditEvent{
+			Action: "DENY", Mode: string(ModeMITM), Client: s.clientAddr,
+			Method: fr.req.Method, Host: s.host, Port: s.port, Path: fr.req.URL.Path,
+			Rule: fr.rule.Name, Status: status, Reason: err.Error(),
+			DurationMS: time.Since(fr.started).Milliseconds(),
+		})
+		replySimpleError(s.conn, fr.req, status, err.Error()+"\n")
+		return false
+	}
 
-		p.recordTelemetry(r.Context(), AuditEvent{
-			Action: "ALLOW", Mode: "mitm", Client: r.RemoteAddr,
-			Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-			Rule: rule.Name, Status: resp.StatusCode,
-			SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
-			Scrubbed:   scrubbed,
-			DurationMS: time.Since(started).Milliseconds(),
-		}, bindings, tok)
+	tok, scrubbed, err := s.proxy.inspectResponse(resp, bindings, fr.rule, fr.snap)
+	if err != nil {
+		drainResponseBody(resp)
+		replySimpleError(s.conn, fr.req, http.StatusBadGateway, "failed reading upstream response\n")
+		return false
+	}
 
-		err = resp.Write(tlsConn)
-		_ = resp.Body.Close()
-		if err != nil || req.Close || resp.Close {
-			return
-		}
+	s.proxy.recordTelemetry(ctx, AuditEvent{
+		Action: "ALLOW", Mode: string(ModeMITM), Client: s.clientAddr,
+		Method: fr.req.Method, Host: s.host, Port: s.port, Path: fr.req.URL.Path,
+		Rule: fr.rule.Name, Status: resp.StatusCode,
+		SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
+		Scrubbed:   scrubbed,
+		DurationMS: time.Since(fr.started).Milliseconds(),
+	}, bindings, tok)
+
+	writeErr := resp.Write(s.conn)
+	respCloseErr := resp.Body.Close()
+	return writeErr == nil && reqCloseErr == nil && respCloseErr == nil && !fr.req.Close && !resp.Close
+}
+
+func replySimpleError(w io.Writer, req *http.Request, status int, msg string) {
+	if err := writeSimpleResponse(w, req, status, msg); err != nil {
+		log.Printf("egress proxy: write error response: %v", err)
+	}
+}
+
+func closeCloser(c io.Closer) {
+	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("egress proxy: close: %v", err)
 	}
 }
 
@@ -634,10 +668,12 @@ type forwardReq struct {
 	mode       string
 	clientAddr string
 	rule       *Rule
+	snap       *policySnapshot
+	secrets    []string
 	started    time.Time
 }
 
-func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding, rule *Rule) (tok TokenMetrics, scrubbed bool, err error) {
+func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding, rule *Rule, snap *policySnapshot) (tok TokenMetrics, scrubbed bool, err error) {
 	for _, b := range bindings {
 		p.quota.observeHeaders(b.secret, b.account, b.label, resp.Header)
 	}
@@ -650,7 +686,7 @@ func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding,
 	if !wantScrub && !wantTokens && (proto == nil || proto.email == "") {
 		return TokenMetrics{}, false, nil
 	}
-	body, scrubbed, err := p.secrets.Load().captureResponse(resp, wantScrub, proto)
+	body, scrubbed, err := snap.engine.captureResponse(resp, wantScrub, proto)
 	if err != nil {
 		return TokenMetrics{}, scrubbed, err
 	}
@@ -678,6 +714,23 @@ func (p *Proxy) buildOutboundRequest(fr forwardReq) *http.Request {
 	return outReq
 }
 
+// secretsFor is what a request through rule to host:port may swap, all from
+// the one snapshot the request was matched against. A shipped rule's secrets
+// are exactly the ones it names: no custom credential ever injects into
+// traffic the shipped policy owns. A custom rule opens its host for every
+// credential mapped onto it, since rules match first-wins and the first
+// mapping's rule would otherwise shadow the rest.
+func secretsFor(snap *policySnapshot, rule *Rule, host string, port int) []string {
+	if rule == nil {
+		return nil
+	}
+	out := append([]string(nil), rule.Secrets...)
+	if !strings.HasPrefix(rule.Name, customRulePrefix) {
+		return out
+	}
+	return append(out, snap.customSecretsFor(host, port)...)
+}
+
 // protoLimit is how much of a request body the proxy reads to swap the
 // placeholders inside it: none unless the rule carries protobuf bodies.
 func (p *Proxy) protoLimit(rule *Rule) int64 {
@@ -688,8 +741,8 @@ func (p *Proxy) protoLimit(rule *Rule) int64 {
 }
 
 func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injectedBinding, error) {
-	engine := p.secrets.Load()
-	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.rule.Secrets)
+	engine := fr.snap.engine
+	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.secrets)
 	if !isPooled {
 		return p.roundTripSingle(fr, engine)
 	}
@@ -706,7 +759,7 @@ func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injected
 
 func (p *Proxy) roundTripSingle(fr forwardReq, engine *SecretEngine) (*http.Response, []injectedBinding, error) {
 	outReq := p.buildOutboundRequest(fr)
-	bindings := engine.injectRequest(outReq, fr.rule.Secrets, nil, p.protoLimit(fr.rule))
+	bindings := engine.injectRequest(outReq, fr.secrets, nil, p.protoLimit(fr.rule))
 	resp, err := p.tr.RoundTrip(outReq)
 	if err != nil {
 		return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
@@ -717,7 +770,7 @@ func (p *Proxy) roundTripSingle(fr forwardReq, engine *SecretEngine) (*http.Resp
 func (p *Proxy) roundTripOverflow(fr forwardReq, engine *SecretEngine, secretName string, cand resolvedAccount, body io.Reader) (*http.Response, []injectedBinding, error) {
 	outReq := p.buildOutboundRequest(fr)
 	outReq.Body = io.NopCloser(body)
-	bindings := engine.injectRequest(outReq, fr.rule.Secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
+	bindings := engine.injectRequest(outReq, fr.secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
 	resp, err := p.tr.RoundTrip(outReq)
 	if err != nil {
 		return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
@@ -730,7 +783,7 @@ func (p *Proxy) roundTripPool(fr forwardReq, engine *SecretEngine, secretName st
 	for i, cand := range candidates {
 		outReq := p.buildOutboundRequest(fr)
 		setBufferedBody(outReq, bodyBytes)
-		bindings := engine.injectRequest(outReq, fr.rule.Secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
+		bindings := engine.injectRequest(outReq, fr.secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
 		resp, err := p.tr.RoundTrip(outReq)
 		if err != nil {
 			return nil, bindings, fmt.Errorf("upstream round trip: %w", err)

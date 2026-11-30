@@ -95,34 +95,32 @@ type SecretEngine struct {
 	all    []resolvedSecret
 }
 
-// NewSecretEngine loads secret values according to bindings using getenv (or
-// os.Getenv when nil). Missing/empty secrets are skipped cleanly so unused
-// providers do not prevent proxy startup.
-func NewSecretEngine(bindings map[string]SecretBinding, getenv func(string) string) (*SecretEngine, error) {
-	return newSecretEngine(bindings, nil, getenv)
-}
-
-// newSecretEngine resolves the bindings. With data nil the values come from
-// the filesystem and the environment; with data non-nil (even empty) they
-// come from the secret object by each file's basename, and the environment
-// is never read: the object is the freshest truth, so a key it no longer
-// carries must stay gone rather than be resurrected from a stale env var.
-func newSecretEngine(bindings map[string]SecretBinding, data map[string][]byte, getenv func(string) string) (*SecretEngine, error) {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	read := func(path string) ([]byte, error) {
+// fileSecretsReader resolves secret files from the filesystem.
+func fileSecretsReader() func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
 		return os.ReadFile(filepath.Clean(path))
 	}
-	if data != nil {
-		read = func(path string) ([]byte, error) {
-			v, ok := data[filepath.Base(path)]
-			if !ok {
-				return nil, os.ErrNotExist
-			}
-			return v, nil
+}
+
+// objectSecretsReader resolves secret files by basename from data, the secret
+// object as the API server has it. The environment is never read in object
+// mode: the object is the freshest truth, so a key it no longer carries must
+// stay gone rather than be resurrected from a stale env var.
+func objectSecretsReader(data map[string][]byte) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		v, ok := data[filepath.Base(path)]
+		if !ok {
+			return nil, os.ErrNotExist
 		}
-		getenv = func(string) string { return "" }
+		return v, nil
+	}
+}
+
+// newSecretEngine resolves the bindings through read, falling back to the
+// environment only for bindings that name no file.
+func newSecretEngine(bindings map[string]SecretBinding, read func(string) ([]byte, error), getenv func(string) string) *SecretEngine {
+	if getenv == nil {
+		getenv = os.Getenv
 	}
 	eng := &SecretEngine{
 		byName: make(map[string]resolvedSecret, len(bindings)),
@@ -155,7 +153,7 @@ func newSecretEngine(bindings map[string]SecretBinding, data map[string][]byte, 
 		eng.byName[name] = rs
 		eng.all = append(eng.all, rs)
 	}
-	return eng, nil
+	return eng
 }
 
 func loadBindingAccounts(name string, b SecretBinding, read func(string) ([]byte, error), getenv func(string) string) []resolvedAccount {
@@ -421,23 +419,92 @@ func injectProtoBody(req *http.Request, active []activeSecret, used map[string]r
 	req.ContentLength = int64(len(out))
 }
 
-// swapPlaceholders replaces every placeholder (and companion placeholder) of
-// active in s, noting which secrets it used.
-func swapPlaceholders(s []byte, active []activeSecret, used map[string]resolvedAccount) ([]byte, bool) {
-	out, changed := s, false
-	for _, as := range active {
-		if ph := []byte(as.placeholder); bytes.Contains(out, ph) {
-			out = bytes.ReplaceAll(out, ph, []byte(as.account.value))
-			used[as.name], changed = as.account, true
+// placeholderMatch is one placeholder and the value and owner it resolves
+// to, in the form one scanning pass needs.
+type placeholderMatch struct {
+	placeholder string
+	value       string
+	secret      string
+	account     resolvedAccount
+}
+
+// matchesFor flattens the active secrets, companions included, into one match
+// list. escapeValues rewrites the values for a query, where the replacement
+// must be percent-escaped, and adds the placeholders' escaped forms, since a
+// client may send either spelling.
+func matchesFor(active []activeSecret, escapeValues bool) []placeholderMatch {
+	var out []placeholderMatch
+	add := func(placeholder, value, secret string, account resolvedAccount) {
+		if placeholder == "" {
+			return
 		}
-		for compPH, compVal := range as.account.companions {
-			if ph := []byte(compPH); bytes.Contains(out, ph) {
-				out = bytes.ReplaceAll(out, ph, []byte(compVal))
-				used[as.name], changed = as.account, true
+		if escapeValues {
+			value = url.QueryEscape(value)
+		}
+		out = append(out, placeholderMatch{placeholder: placeholder, value: value, secret: secret, account: account})
+		if escapeValues {
+			if esc := url.QueryEscape(placeholder); esc != placeholder {
+				out = append(out, placeholderMatch{placeholder: esc, value: value, secret: secret, account: account})
 			}
 		}
 	}
-	return out, changed
+	for _, as := range active {
+		add(as.placeholder, as.account.value, as.name, as.account)
+		for compPH, compVal := range as.account.companions {
+			add(compPH, compVal, as.name, as.account)
+		}
+	}
+	return out
+}
+
+// resolvePlaceholders scans s once, left to right. At each position the
+// longest matching placeholder wins, so one that is a prefix of another never
+// eats it, and the bytes a replacement writes are never scanned again, so a
+// credential that looks like a placeholder passes through as itself.
+func resolvePlaceholders(s []byte, matches []placeholderMatch, used map[string]resolvedAccount) ([]byte, bool) {
+	var out bytes.Buffer
+	changed := false
+	i := 0
+	for i < len(s) {
+		best, bestLen := -1, 0
+		for j := range matches {
+			n := len(matches[j].placeholder)
+			if n > bestLen && i+n <= len(s) && string(s[i:i+n]) == matches[j].placeholder {
+				best, bestLen = j, n
+			}
+		}
+		if best < 0 {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		m := matches[best]
+		out.WriteString(m.value)
+		if used != nil {
+			used[m.secret] = m.account
+		}
+		changed = true
+		i += bestLen
+	}
+	if !changed {
+		return s, false
+	}
+	return out.Bytes(), true
+}
+
+// resolveString is resolvePlaceholders for immutable strings.
+func resolveString(s string, matches []placeholderMatch, used map[string]resolvedAccount) (string, bool) {
+	out, changed := resolvePlaceholders([]byte(s), matches, used)
+	if !changed {
+		return s, false
+	}
+	return string(out), true
+}
+
+// swapPlaceholders replaces every placeholder (and companion placeholder) of
+// active in s, noting which secrets it used.
+func swapPlaceholders(s []byte, active []activeSecret, used map[string]resolvedAccount) ([]byte, bool) {
+	return resolvePlaceholders(s, matchesFor(active, false), used)
 }
 
 func (e *SecretEngine) selectActiveSecrets(allowedSecrets []string, chosen map[string]resolvedAccount) []activeSecret {
@@ -477,42 +544,16 @@ func replaceHeaderValue(v string, isAuth bool, active []activeSecret, used map[s
 			return swapped
 		}
 	}
-	next := v
-	for _, as := range active {
-		if strings.Contains(next, as.placeholder) {
-			next = strings.ReplaceAll(next, as.placeholder, as.account.value)
-			used[as.name] = as.account
-		}
-		for compPH, compVal := range as.account.companions {
-			if strings.Contains(next, compPH) {
-				next = strings.ReplaceAll(next, compPH, compVal)
-				used[as.name] = as.account
-			}
-		}
-	}
-	return next
+	out, _ := resolveString(v, matchesFor(active, false), used)
+	return out
 }
 
 func injectQuery(u *url.URL, active []activeSecret, used map[string]resolvedAccount) {
 	if u == nil || u.RawQuery == "" {
 		return
 	}
-	raw := u.RawQuery
-	for _, as := range active {
-		var hit bool
-		raw, hit = replaceQueryPlaceholder(raw, as.placeholder, as.account.value)
-		if hit {
-			used[as.name] = as.account
-		}
-		for compPH, compVal := range as.account.companions {
-			var ch bool
-			raw, ch = replaceQueryPlaceholder(raw, compPH, compVal)
-			if ch {
-				used[as.name] = as.account
-			}
-		}
-	}
-	u.RawQuery = raw
+	out, _ := resolveString(u.RawQuery, matchesFor(active, true), used)
+	u.RawQuery = out
 }
 
 func sortedBindings(used map[string]resolvedAccount) []injectedBinding {
@@ -532,34 +573,14 @@ func sortedBindings(used map[string]resolvedAccount) []injectedBinding {
 	return out
 }
 
-func replaceQueryPlaceholder(raw, placeholder, value string) (updated string, hit bool) {
-	updated = raw
-	escPH := url.QueryEscape(placeholder)
-	if strings.Contains(updated, placeholder) {
-		updated = strings.ReplaceAll(updated, placeholder, url.QueryEscape(value))
-		hit = true
-	}
-	if escPH != placeholder && strings.Contains(updated, escPH) {
-		updated = strings.ReplaceAll(updated, escPH, url.QueryEscape(value))
-		hit = true
-	}
-	return updated, hit
-}
-
 func swapBasicAuth(headerVal string, active []activeSecret) (swapped string, used map[string]resolvedAccount, ok bool) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(headerVal, "Basic ")))
 	if err != nil {
 		return "", nil, false
 	}
-	next := string(raw)
 	used = map[string]resolvedAccount{}
-	for _, as := range active {
-		if strings.Contains(next, as.placeholder) {
-			next = strings.ReplaceAll(next, as.placeholder, as.account.value)
-			used[as.name] = as.account
-		}
-	}
-	if len(used) == 0 {
+	next, changed := resolveString(string(raw), matchesFor(active, false), used)
+	if !changed {
 		return "", nil, false
 	}
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(next)), used, true

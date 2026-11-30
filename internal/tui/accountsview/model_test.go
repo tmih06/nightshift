@@ -93,6 +93,14 @@ func (f *fakeService) SetChain(_ context.Context, p string, names []string) erro
 }
 func (f *fakeService) Publish(context.Context) (string, error) { f.note("publish"); return "", nil }
 func (f *fakeService) RefreshQuotas(context.Context) error     { f.note("refresh-quotas"); return nil }
+func (f *fakeService) SetMapping(_ context.Context, name string, in v1.CustomMappingInput) error {
+	f.note("map " + name + " " + strings.Join(in.Hosts, ",") + " " + in.Value)
+	return nil
+}
+func (f *fakeService) RemoveMapping(_ context.Context, name string) error {
+	f.note("unmap " + name)
+	return nil
+}
 
 func sampleSnapshot() v1.Accounts {
 	return v1.Accounts{
@@ -769,7 +777,7 @@ func TestQuotaAndTokenAnalyticsRenderAndRefresh(t *testing.T) {
 // so the tab says which is active and never that sandboxes use one.
 func TestTheTabNeverSaysASandboxUsesAnAccount(t *testing.T) {
 	m := shown(t, &fakeService{snap: chainSnapshot()})
-	for range m.flat {
+	for range m.rows {
 		m, _ = m.Update(tea.WindowSizeMsg{Width: 140, Height: 80})
 		if view := strings.ToLower(plain(m)); strings.Contains(view, "sandbox") {
 			t.Errorf("the tab ties an account to a sandbox:\n%s", view)

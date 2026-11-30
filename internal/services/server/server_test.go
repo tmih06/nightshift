@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,18 +27,19 @@ const token = "s3cret-token"
 
 // fake stands behind every interface.
 type fake struct {
-	mu       sync.Mutex
-	err      error
-	include  Include
-	wait     time.Duration
-	screenQ  ScreenQuery
-	typist   string
-	keys     []v1.Key
-	deleted  string
-	dropVol  bool
-	patched  string
-	events   []v1.CheckoutEvent
-	fleetsAt int
+	mu                sync.Mutex
+	err               error
+	include           Include
+	wait              time.Duration
+	screenQ           ScreenQuery
+	typist            string
+	keys              []v1.Key
+	deleted           string
+	dropVol           bool
+	patched           string
+	events            []v1.CheckoutEvent
+	fleetsAt          int
+	mapping, unmapped string
 }
 
 func (f *fake) Fleet(_ context.Context, inc Include) (v1.Fleet, error) {
@@ -140,6 +142,14 @@ func (f *fake) SetActive(context.Context, string, string) error  { return f.err 
 func (f *fake) SetChain(context.Context, string, []string) error { return f.err }
 func (f *fake) Publish(context.Context) (string, error)          { return "published", f.err }
 func (f *fake) RefreshQuotas(context.Context) error              { return f.err }
+func (f *fake) SetMapping(_ context.Context, name string, in v1.CustomMappingInput) error {
+	f.mapping = name + "=" + in.Value
+	return f.err
+}
+func (f *fake) RemoveMapping(_ context.Context, name string) error {
+	f.unmapped = name
+	return f.err
+}
 
 func newTestServer(t *testing.T, f *fake, mutate ...func(*Config)) *httptest.Server {
 	t.Helper()
@@ -606,5 +616,20 @@ func TestNoStaticAccountRouteMatchesNameRefreshWildcard(t *testing.T) {
 		if hasSlash && tail == "refresh" && !strings.HasPrefix(seg, "{") {
 			t.Errorf("static route %q shares the shape of /v1/accounts/{name}/refresh; use a two-segment path like /v1/accounts/refresh-quotas", rt)
 		}
+	}
+}
+
+// NotFound preserves the cause while classifying the error as 404 not_found,
+// so backends like live can translate ErrUnknownMapping without leaking
+// accounts imports into server.
+func TestNotFoundPreservesCauseAndClassifies404(t *testing.T) {
+	cause := errors.New("no such custom mapping")
+	err := NotFound(fmt.Errorf("wrap: %w", cause))
+	if !errors.Is(err, cause) {
+		t.Fatalf("NotFound dropped cause: %v", err)
+	}
+	p := problemOf(err)
+	if p.Status != 404 || p.Code != v1.CodeNotFound {
+		t.Errorf("problem = %d %s, want 404 not_found", p.Status, p.Code)
 	}
 }

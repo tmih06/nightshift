@@ -63,7 +63,7 @@ func (m Model) prepareRepoPools(repo, url string) (pools []fleet.Pool, notice st
 	}
 	pools = available(all)
 	if len(pools) == 0 {
-		return nil, "no agent is signed in: sign one in on the Accounts tab"
+		return nil, "no agent is signed in: sign one in on the Credentials tab"
 	}
 	return pools, ""
 }

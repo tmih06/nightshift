@@ -1,7 +1,12 @@
 package live
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +14,7 @@ import (
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/services/accounts"
 	"github.com/tmih06/nightshift/internal/services/cluster"
+	"github.com/tmih06/nightshift/internal/services/server"
 )
 
 func boxes() []cluster.Sandbox {
@@ -115,5 +121,42 @@ func TestLogLinesAreSplitWithoutEmptyOnes(t *testing.T) {
 	}
 	if got := splitLines(""); got == nil || len(got) != 0 {
 		t.Errorf("an empty log is [] not null: %#v", got)
+	}
+}
+
+type stubAccountSvc struct {
+	accounts.Service
+	removeMappingErr error
+}
+
+func (s *stubAccountSvc) RemoveMapping(context.Context, string) error {
+	return s.removeMappingErr
+}
+
+// RemoveMapping preserves ErrUnknownMapping while turning it into a 404
+// through the HTTP server without letting server import accounts.
+func TestRemoveMappingUnknownAnswers404ThroughServer(t *testing.T) {
+	a := &Accounts{svc: &stubAccountSvc{removeMappingErr: fmt.Errorf("%w %q", accounts.ErrUnknownMapping, "NOPE")}}
+	err := a.RemoveMapping(t.Context(), "NOPE")
+	if !errors.Is(err, accounts.ErrUnknownMapping) {
+		t.Fatalf("err = %v, want ErrUnknownMapping in chain", err)
+	}
+	srv, serr := server.New(server.Config{Token: "tok", Accounts: a})
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "http://localhost/v1/accounts/mappings/NOPE", http.NoBody)
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", rec.Code, rec.Body.String())
+	}
+	var p v1.Problem
+	if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Code != v1.CodeNotFound {
+		t.Errorf("problem.Code = %q, want %q", p.Code, v1.CodeNotFound)
 	}
 }

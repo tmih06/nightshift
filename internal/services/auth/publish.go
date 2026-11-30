@@ -69,39 +69,73 @@ func buildPlan(st *State, list []providers.Provider, now time.Time) (plan, error
 	}
 	files := map[string][]byte{}
 	for _, prov := range list {
-		info := prov.Info()
-		chain := Chain(st.Accounts, info.ID, st.Chains[info.ID])
-		entries := make([]poolEntry, 0, len(chain))
-		for _, name := range chain {
-			a := byName[name]
-			entries = append(entries, poolEntry{Name: a.Name, Label: a.Label(), Token: a.Credential.Access, Companion: prov.Companions(a.Credential)})
+		if err := p.planProvider(prov, st, byName, files); err != nil {
+			return plan{}, err
 		}
-		pool, err := json.Marshal(entries)
-		if err != nil {
-			return plan{}, fmt.Errorf("encode the %s chain: %w", info.ID, err)
-		}
-		p.egress["POOL_"+info.Secret] = pool
-		p.egress["REAL_"+info.Secret], p.egress["LABEL_"+info.Secret] = nil, nil
-		if len(chain) == 0 {
-			continue
-		}
-		primary := byName[chain[0]]
-		login, err := prov.SandboxLogin(primary.Credential, placeholderPrefix+info.Secret)
-		if err != nil {
-			return plan{}, fmt.Errorf("build the %s sandbox login: %w", info.ID, err)
-		}
-		files[info.LoginFile] = login
-		p.egress["REAL_"+info.Secret] = []byte(primary.Credential.Access)
-		p.egress["LABEL_"+info.Secret] = []byte(primary.Label())
-		p.warm[info.Pool] = true
-		p.status.Accounts[info.ID] = PublishedAccount{Name: primary.Name, Label: primary.Label(), Expires: primary.Credential.Expires, Chain: chain}
 	}
 	tarball, err := tarFiles(files)
 	if err != nil {
 		return plan{}, err
 	}
 	p.creds = tarball
+	// The custom mappings travel in the same object as one JSON array, sorted
+	// for a stable write. An empty list deletes the key, so the proxy drops
+	// the last mapping's rules instead of keeping a stale credential.
+	blob, err := mappingsBlob(st.Mappings)
+	if err != nil {
+		return plan{}, err
+	}
+	p.egress["CUSTOM_MAPPINGS"] = blob
 	return p, nil
+}
+
+// planProvider works one agent into the plan: its chain's pool secret, the
+// primary's real token and label, the sandbox login, and the warm marker.
+func (p *plan) planProvider(prov providers.Provider, st *State, byName map[string]*Account, files map[string][]byte) error {
+	info := prov.Info()
+	chain := Chain(st.Accounts, info.ID, st.Chains[info.ID])
+	entries := make([]poolEntry, 0, len(chain))
+	for _, name := range chain {
+		a := byName[name]
+		entries = append(entries, poolEntry{Name: a.Name, Label: a.Label(), Token: a.Credential.Access, Companion: prov.Companions(a.Credential)})
+	}
+	pool, err := json.Marshal(entries)
+	if err != nil {
+		return fmt.Errorf("encode the %s chain: %w", info.ID, err)
+	}
+	p.egress["POOL_"+info.Secret] = pool
+	p.egress["REAL_"+info.Secret], p.egress["LABEL_"+info.Secret] = nil, nil
+	if len(chain) == 0 {
+		return nil
+	}
+	primary := byName[chain[0]]
+	login, err := prov.SandboxLogin(primary.Credential, placeholderPrefix+info.Secret)
+	if err != nil {
+		return fmt.Errorf("build the %s sandbox login: %w", info.ID, err)
+	}
+	files[info.LoginFile] = login
+	p.egress["REAL_"+info.Secret] = []byte(primary.Credential.Access)
+	p.egress["LABEL_"+info.Secret] = []byte(primary.Label())
+	p.warm[info.Pool] = true
+	p.status.Accounts[info.ID] = PublishedAccount{Name: primary.Name, Label: primary.Label(), Expires: primary.Credential.Expires, Chain: chain}
+	return nil
+}
+
+// mappingsBlob is the custom mappings as the object carries them: one JSON
+// array, sorted for a stable write. An empty list is nil, which deletes the
+// key, so the proxy drops the last mapping's rules instead of keeping a stale
+// credential.
+func mappingsBlob(mappings []Mapping) ([]byte, error) {
+	if len(mappings) == 0 {
+		return nil, nil
+	}
+	sorted := append([]Mapping(nil), mappings...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	blob, err := json.Marshal(sorted)
+	if err != nil {
+		return nil, fmt.Errorf("encode the custom mappings: %w", err)
+	}
+	return blob, nil
 }
 
 // tarFiles packs files, by path under $HOME, as the tar a sandbox untars into

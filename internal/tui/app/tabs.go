@@ -22,7 +22,7 @@ const (
 var tabIcons = [...]string{
 	TabSandboxes: "\uf1b2", // fa-cube
 	TabGitHub:    "\uf09b", // fa-github: gh-dash covers PRs, issues, and notifications
-	TabAccounts:  "\uf007", // fa-user: the coding-agent accounts
+	TabAccounts:  "\uf084", // fa-key: the credentials
 }
 
 type span struct{ from, to int }

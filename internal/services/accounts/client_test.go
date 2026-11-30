@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -166,5 +167,23 @@ func TestAccountActionsUseTheDocumentedEndpoints(t *testing.T) {
 	}
 	if strings.Join(api.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %v, want %v", api.calls, want)
+	}
+}
+
+// Removing a mapping the vault does not hold comes back as ErrUnknownMapping,
+// not a flattened string, so nightshiftd can answer not_found.
+func TestRemovingAMissingMappingKeepsItsIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		if _, err := io.WriteString(w, `{"error":"no such custom mapping \"NEVER_THERE\""}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(srv.URL, "key", srv.Client())
+	err := c.RemoveMapping(t.Context(), "NEVER_THERE")
+	if !errors.Is(err, ErrUnknownMapping) {
+		t.Errorf("err = %v, want it to wrap ErrUnknownMapping", err)
 	}
 }

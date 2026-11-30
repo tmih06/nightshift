@@ -73,3 +73,15 @@ func (c *Client) Publish(ctx context.Context) (string, error) {
 func (c *Client) RefreshQuotas(ctx context.Context) error {
 	return c.json(ctx, request{method: http.MethodPost, path: "/v1/accounts/refresh-quotas"}, nil)
 }
+
+// SetMapping adds or replaces the custom credential mapping name. Outbound
+// requests to its hosts that carry the placeholder nightshift:secret:<name>
+// have it swapped for the value; the value never comes back out.
+func (c *Client) SetMapping(ctx context.Context, name string, in v1.CustomMappingInput) error {
+	return c.json(ctx, request{method: http.MethodPut, path: "/v1/accounts/mappings/" + esc(name), body: in}, nil)
+}
+
+// RemoveMapping deletes the custom credential mapping name.
+func (c *Client) RemoveMapping(ctx context.Context, name string) error {
+	return c.json(ctx, request{method: http.MethodDelete, path: "/v1/accounts/mappings/" + esc(name)}, nil)
+}
