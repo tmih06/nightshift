@@ -14,7 +14,7 @@ func noEnvironment(string) string { return "" }
 // environment may back bindings that name no file. The object is the truth
 // when it can be read; the volume mirror and the environment are the
 // fallback while it cannot.
-func policyReader(ctx context.Context, source SecretObjectSource, getenv func(string) string) (func(string) ([]byte, error), func(string) string, error) {
+func policyReader(ctx context.Context, source SecretObjectSource, getenv func(string) string) (read func(string) ([]byte, error), env func(string) string, err error) {
 	if source == nil {
 		return fileSecretsReader(), getenv, nil
 	}

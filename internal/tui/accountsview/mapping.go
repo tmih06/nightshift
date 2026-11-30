@@ -2,7 +2,7 @@ package accountsview
 
 import (
 	"context"
-	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -10,6 +10,13 @@ import (
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/tui/dialog"
+)
+
+// keyTab, keyDown, and keyShiftTab move between the form's fields.
+const (
+	keyTab      = "tab"
+	keyDown     = "down"
+	keyShiftTab = "shift+tab"
 )
 
 // The custom-mapping form: a name, its hosts, the real key, and optionally
@@ -56,9 +63,9 @@ func (m Model) keyMapping(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case keyEsc, keyCtrlC:
 		m.modal = modal{}
 		return m, nil
-	case "tab", "down":
+	case keyTab, keyDown:
 		return m.focusMappingField((form.focus + 1) % mappingFields), nil
-	case "shift+tab", "up":
+	case keyShiftTab, "up":
 		return m.focusMappingField((form.focus + mappingFields - 1) % mappingFields), nil
 	case keyEnter:
 		if form.focus < mappingFields-1 {
@@ -141,7 +148,7 @@ func splitList(s string) []string {
 }
 
 // parsePorts reads space-or-comma separated ports, naming the first offender.
-func parsePorts(s string) ([]int, string) {
+func parsePorts(s string) (ports []int, bad string) {
 	var out []int
 	for _, part := range splitList(s) {
 		n := 0
@@ -224,7 +231,7 @@ func (m Model) mappingDetail(mp v1.CustomMapping, width, height int) []string {
 	if len(mp.Ports) > 0 {
 		parts := make([]string, len(mp.Ports))
 		for i, p := range mp.Ports {
-			parts[i] = fmt.Sprintf("%d", p)
+			parts[i] = strconv.Itoa(p)
 		}
 		ports = strings.Join(parts, ", ")
 	}

@@ -121,7 +121,7 @@ func TestRemovingACustomMappingAsksFirst(t *testing.T) {
 	if strings.Contains(svc.log(), "unmap") {
 		t.Fatal("nothing may happen before the answer")
 	}
-	m = press(t, m, "y")
+	press(t, m, "y")
 	if !strings.Contains(svc.log(), "unmap MY_OTHER_KEY") {
 		t.Errorf("calls: %s", svc.log())
 	}
@@ -131,7 +131,7 @@ func TestAccountKeysDoNothingOnAMapping(t *testing.T) {
 	svc := &fakeService{snap: mappedSnapshot()}
 	m := shown(t, svc)
 	before := svc.log()
-	m = press(t, m, "G", "u", "d", "t", "K", "J")
+	press(t, m, "G", "u", "d", "t", "K", "J")
 	if svc.log() != before {
 		t.Errorf("account keys fired on a mapping: %s", svc.log())
 	}

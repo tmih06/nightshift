@@ -321,14 +321,15 @@ func (m *Model) setSnapshot(s v1.Accounts) {
 	m.snap = s
 	m.rows = m.rows[:0]
 	for _, p := range m.snap.Providers {
-		for _, a := range byProvider(s, p.ID) {
-			m.rows = append(m.rows, row{account: a})
+		accounts := byProvider(s, p.ID)
+		for i := range accounts {
+			m.rows = append(m.rows, row{account: accounts[i]})
 		}
 	}
 	mappings := append([]v1.CustomMapping(nil), s.Mappings...)
 	sort.Slice(mappings, func(i, j int) bool { return mappings[i].Name < mappings[j].Name })
-	for _, mp := range mappings {
-		m.rows = append(m.rows, row{mapping: mp, isMapping: true})
+	for i := range mappings {
+		m.rows = append(m.rows, row{mapping: mappings[i], isMapping: true})
 	}
 	m.cursor = 0
 	for i := range m.rows {

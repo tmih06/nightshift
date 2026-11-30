@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"strconv"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -105,7 +106,7 @@ func validateCustomName(name string, staticSecrets, seen map[string]bool) error 
 }
 
 func (m CustomMapping) validateValue() error {
-	if len(m.Value) == 0 || len(m.Value) > 1<<14 {
+	if m.Value == "" || len(m.Value) > 1<<14 {
 		return errors.New("the value must be between 1 and 16384 bytes")
 	}
 	if strings.TrimSpace(m.Value) != m.Value {
@@ -196,9 +197,11 @@ func hashCustomMappings(h hash.Hash, mappings []CustomMapping) {
 		h.Write([]byte{0})
 		h.Write([]byte(strings.Join(m.Hosts, ",")))
 		h.Write([]byte{0})
-		for _, port := range m.Ports {
-			fmt.Fprintf(h, "%d;", port)
+		ports := make([]string, len(m.Ports))
+		for i, port := range m.Ports {
+			ports[i] = strconv.Itoa(port)
 		}
+		h.Write([]byte(strings.Join(ports, ";")))
 		h.Write([]byte{1})
 	}
 }
@@ -212,7 +215,7 @@ func hashCustomMappings(h hash.Hash, mappings []CustomMapping) {
 // time.
 func buildPolicy(static Config, read func(string) ([]byte, error), getenv func(string) string) (*policySnapshot, error) {
 	var mappings []CustomMapping
-	if blob, err := read(CustomMappingsFile); err == nil && len(strings.TrimSpace(string(blob))) > 0 {
+	if blob, err := read(CustomMappingsFile); err == nil && strings.TrimSpace(string(blob)) != "" {
 		staticSecrets := make(map[string]bool, len(static.Secrets))
 		for name := range static.Secrets {
 			staticSecrets[name] = true

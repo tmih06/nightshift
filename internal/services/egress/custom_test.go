@@ -58,6 +58,30 @@ func mappingEntry(name, value string, hosts []string, ports []int) map[string]an
 	return e
 }
 
+// writeString answers a handler's write, failing the test if it errors.
+func writeString(t *testing.T, w http.ResponseWriter, s string) {
+	t.Helper()
+	if _, err := io.WriteString(w, s); err != nil {
+		t.Error(err)
+	}
+}
+
+// readClose reads the whole answer and closes it, checking both errors.
+func readClose(t *testing.T, resp *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(resp.Body)
+	if cerr := resp.Body.Close(); cerr != nil {
+		t.Errorf("close the answer: %v", cerr)
+	}
+	if err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	return body
+}
+
+// testPlaceholder is the one credential every rig request carries.
+const testPlaceholder = "nightshift:secret:NIGHTSHIFT_TEST_API_KEY"
+
 // customRig is a proxy behind a client that trusts its CA, in front of a TLS
 // upstream on loopback. blockPrivate is off so the upstream can be loopback,
 // as in the other MITM tests.
@@ -101,9 +125,11 @@ func newCustomRig(t *testing.T, handler http.HandlerFunc, staticRules ...Rule) *
 		Rules:           staticRules,
 		Secrets:         map[string]SecretBinding{},
 	}
+	upstreamPool := x509.NewCertPool()
+	upstreamPool.AddCert(upstream.Certificate())
 	proxy, err := NewProxy(cfg, Options{
 		CA:           ca,
-		UpstreamTLS:  &tls.Config{InsecureSkipVerify: true},
+		UpstreamTLS:  &tls.Config{RootCAs: upstreamPool},
 		SecretSource: source,
 	})
 	if err != nil {
@@ -131,13 +157,13 @@ func newCustomRig(t *testing.T, handler http.HandlerFunc, staticRules ...Rule) *
 // getThroughProxy sends one request with the placeholder in X-Api-Key. The
 // error is returned with the response: a denied CONNECT answers before any
 // response exists, so the client reports it as an error.
-func (r *customRig) getThroughProxy(t *testing.T, placeholder string) (*http.Response, error) {
+func (r *customRig) getThroughProxy(t *testing.T) (*http.Response, error) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, r.upstream.URL+"/", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("X-Api-Key", placeholder)
+	req.Header.Set("X-Api-Key", testPlaceholder)
 	return r.client.Do(req)
 }
 
@@ -154,14 +180,16 @@ func TestACustomMappingSwapsItsPlaceholderOnItsHosts(t *testing.T) {
 	var gotKey string
 	rig := newCustomRig(t, func(w http.ResponseWriter, r *http.Request) {
 		gotKey = r.Header.Get("X-Api-Key")
-		_, _ = io.WriteString(w, "ok")
+		writeString(t, w, "ok")
 	})
 
 	// Before the object carries the mapping the host is not even allowed: the
 	// CONNECT itself is denied.
-	resp, err := rig.getThroughProxy(t, ph)
+	resp, err := rig.getThroughProxy(t)
 	if err == nil {
-		_ = resp.Body.Close()
+		if cerr := resp.Body.Close(); cerr != nil {
+			t.Errorf("close the answer: %v", cerr)
+		}
 		t.Fatalf("before the mapping: status = %d, want the CONNECT denied", resp.StatusCode)
 	}
 
@@ -171,12 +199,11 @@ func TestACustomMappingSwapsItsPlaceholderOnItsHosts(t *testing.T) {
 		t.Fatalf("reload after the mapping arrived = (%v, %v), want (true, nil)", changed, err)
 	}
 
-	resp, err = rig.getThroughProxy(t, ph)
+	resp, err = rig.getThroughProxy(t)
 	if err != nil {
 		t.Fatalf("through the mapping: %v", err)
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	body := readClose(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("through the mapping: status = %d (%q), want 200", resp.StatusCode, string(body))
 	}
@@ -189,19 +216,18 @@ func TestACustomMappingsKeyIsScrubbedFromReplies(t *testing.T) {
 	const realKey = "sk-live-custom-echo-able-key"
 	rig := newCustomRig(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Leak", realKey)
-		_, _ = io.WriteString(w, "echo: "+realKey)
+		writeString(t, w, "echo: "+realKey)
 	})
 	rig.putMapping(t, mappingEntry("NIGHTSHIFT_TEST_API_KEY", realKey, []string{rig.host}, []int{rig.port}))
 	if _, err := rig.proxy.ReloadSecrets(t.Context()); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
 
-	resp, err := rig.getThroughProxy(t, "nightshift:secret:NIGHTSHIFT_TEST_API_KEY")
+	resp, err := rig.getThroughProxy(t)
 	if err != nil {
 		t.Fatalf("echo through the mapping: %v", err)
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	body := readClose(t, resp)
 	if strings.Contains(string(body), realKey) || strings.Contains(resp.Header.Get("X-Leak"), realKey) {
 		t.Errorf("the real key came back: header %q, body %q", resp.Header.Get("X-Leak"), string(body))
 	}
@@ -216,10 +242,9 @@ func TestACustomMappingNeverOverridesAShippedRule(t *testing.T) {
 		ph      = "nightshift:secret:NIGHTSHIFT_TEST_API_KEY"
 	)
 	var gotKey string
-	var rig *customRig
-	rig = newCustomRig(t, func(w http.ResponseWriter, r *http.Request) {
+	rig := newCustomRig(t, func(w http.ResponseWriter, r *http.Request) {
 		gotKey = r.Header.Get("X-Api-Key")
-		_, _ = io.WriteString(w, "ok")
+		writeString(t, w, "ok")
 	}, Rule{
 		// A shipped rule already owns the host and binds nothing. The
 		// upstream's host is only known once it runs, so patch it in below.
@@ -237,11 +262,13 @@ func TestACustomMappingNeverOverridesAShippedRule(t *testing.T) {
 		t.Fatalf("reload: %v", err)
 	}
 
-	resp, err := rig.getThroughProxy(t, ph)
+	resp, err := rig.getThroughProxy(t)
 	if err != nil {
 		t.Fatalf("through the shipped rule: %v", err)
 	}
-	_ = resp.Body.Close()
+	if cerr := resp.Body.Close(); cerr != nil {
+		t.Errorf("close the answer: %v", cerr)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
@@ -255,7 +282,7 @@ func TestAnInvalidCustomMappingKeepsTheLastGoodPolicy(t *testing.T) {
 	var gotKey string
 	rig := newCustomRig(t, func(w http.ResponseWriter, r *http.Request) {
 		gotKey = r.Header.Get("X-Api-Key")
-		_, _ = io.WriteString(w, "ok")
+		writeString(t, w, "ok")
 	})
 	rig.putMapping(t, mappingEntry("NIGHTSHIFT_TEST_API_KEY", realKey, []string{rig.host}, []int{rig.port}))
 	if _, err := rig.proxy.ReloadSecrets(t.Context()); err != nil {
@@ -271,11 +298,13 @@ func TestAnInvalidCustomMappingKeepsTheLastGoodPolicy(t *testing.T) {
 	}
 
 	// The good mapping still swaps.
-	resp, err := rig.getThroughProxy(t, "nightshift:secret:NIGHTSHIFT_TEST_API_KEY")
+	resp, err := rig.getThroughProxy(t)
 	if err != nil {
 		t.Fatalf("after the bad write: %v", err)
 	}
-	_ = resp.Body.Close()
+	if cerr := resp.Body.Close(); cerr != nil {
+		t.Errorf("close the answer: %v", cerr)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("after the bad write: status = %d, want 200", resp.StatusCode)
 	}
@@ -286,7 +315,7 @@ func TestAnInvalidCustomMappingKeepsTheLastGoodPolicy(t *testing.T) {
 
 func TestACustomMappingCanNotTakeAReservedName(t *testing.T) {
 	rig := newCustomRig(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "ok")
+		writeString(t, w, "ok")
 	})
 	for _, name := range []string{"POOL_DEVIN_ACCESS_TOKEN", "REAL_DEVIN_ACCESS_TOKEN", "CUSTOM_MAPPINGS"} {
 		rig.putMapping(t, mappingEntry(name, "sk-live-x", []string{"ok.example.com"}, nil))

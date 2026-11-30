@@ -54,45 +54,77 @@ func (s *Service) RemoveMapping(ctx context.Context, name string) error {
 // proxy's: a name the vault or a provider already owns would shadow its keys,
 // and a value carrying control characters could smuggle headers.
 func (s *Service) validateMapping(m *Mapping) error {
-	if !mappingNamePattern.MatchString(m.Name) {
-		return fmt.Errorf("the name %q must be letters, digits, and underscores, starting with a letter", m.Name)
+	if err := s.validateMappingName(m.Name); err != nil {
+		return err
 	}
-	upper := strings.ToUpper(m.Name)
+	if err := validateMappingValue(m.Value); err != nil {
+		return err
+	}
+	if err := validateMappingHosts(m.Hosts); err != nil {
+		return err
+	}
+	return validateMappingPorts(m.Ports)
+}
+
+// validateMappingName checks the name against the pattern and the reserved
+// spaces: the vault's own prefixes and every provider's secret key.
+func (s *Service) validateMappingName(name string) error {
+	if !mappingNamePattern.MatchString(name) {
+		return fmt.Errorf("the name %q must be letters, digits, and underscores, starting with a letter", name)
+	}
+	upper := strings.ToUpper(name)
 	for _, prefix := range []string{"REAL_", "POOL_", "LABEL_", "CUSTOM_"} {
 		if strings.HasPrefix(upper, prefix) {
-			return fmt.Errorf("the name %s is reserved for the vault's own keys", m.Name)
+			return fmt.Errorf("the name %s is reserved for the vault's own keys", name)
 		}
 	}
 	for _, p := range s.providers {
-		if m.Name == p.Info().Secret {
-			return fmt.Errorf("the name %s is %s's secret", m.Name, p.Info().ID)
+		if name == p.Info().Secret {
+			return fmt.Errorf("the name %s is %s's secret", name, p.Info().ID)
 		}
 	}
-	if len(m.Value) == 0 || len(m.Value) > 1<<14 {
+	return nil
+}
+
+// validateMappingValue checks the key itself: bounded, unwrapped by
+// whitespace, and free of control characters that could smuggle headers.
+func validateMappingValue(value string) error {
+	if value == "" || len(value) > 1<<14 {
 		return errors.New("the value must be between 1 and 16384 bytes")
 	}
-	if strings.TrimSpace(m.Value) != m.Value {
+	if strings.TrimSpace(value) != value {
 		return errors.New("the value must not start or end with whitespace")
 	}
-	for _, r := range m.Value {
+	for _, r := range value {
 		if r < 0x20 || r == 0x7f {
 			return errors.New("the value must not carry control characters")
 		}
 	}
-	if len(m.Hosts) == 0 || len(m.Hosts) > 8 {
+	return nil
+}
+
+// validateMappingHosts normalizes the host list in place and checks each
+// entry: a host name or a *.domain wildcard, never a bare asterisk.
+func validateMappingHosts(hosts []string) error {
+	if len(hosts) == 0 || len(hosts) > 8 {
 		return errors.New("a mapping needs between 1 and 8 hosts")
 	}
-	for i, h := range m.Hosts {
+	for i, h := range hosts {
 		h = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(h, ".")))
 		if !mappingHostPattern.MatchString(h) || h == "*" {
 			return fmt.Errorf("%q is not a host name or a *.domain wildcard", h)
 		}
-		m.Hosts[i] = h
+		hosts[i] = h
 	}
-	if len(m.Ports) > 8 {
+	return nil
+}
+
+// validateMappingPorts bounds the port list.
+func validateMappingPorts(ports []int) error {
+	if len(ports) > 8 {
 		return errors.New("a mapping takes at most 8 ports")
 	}
-	for _, p := range m.Ports {
+	for _, p := range ports {
 		if p <= 0 || p > 65535 {
 			return fmt.Errorf("port %d is not a port", p)
 		}
