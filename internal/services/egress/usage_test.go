@@ -82,7 +82,7 @@ func TestProxyUsageFollowsTheAccountLabel(t *testing.T) {
 
 	write(token, "real-2")
 	write(label, "second@example.com")
-	if changed, err := p.ReloadSecrets(); err != nil || !changed {
+	if changed, err := p.ReloadSecrets(t.Context()); err != nil || !changed {
 		t.Fatalf("reload after switching account = (%v, %v)", changed, err)
 	}
 	p.record(t.Context(), AuditEvent{Action: "ALLOW", Status: 429, SecretsInjected: []string{"TOKEN"}})

@@ -56,6 +56,9 @@ type Options struct {
 	QuotaEndpoints         QuotaEndpoints   // optional provider quota URL overrides
 	UsageDBPath            string           // optional SQLite database that persists all usage
 	LegacyUsageHistoryPath string           // optional pre-SQLite JSON history imported once
+	// SecretSource reads the secret object fresh from the API server instead
+	// of the lagging volume mirror. Nil keeps file/env resolution.
+	SecretSource SecretObjectSource
 }
 
 // Proxy is the HTTP/HTTPS egress proxy handler.
@@ -65,6 +68,7 @@ type Proxy struct {
 	dialer            *SafeDialer
 	secrets           atomic.Pointer[SecretEngine]
 	getenv            func(string) string
+	secretSource      SecretObjectSource
 	usage             *usageStore
 	pool              *poolState
 	quota             *quotaStore
@@ -100,7 +104,7 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	secrets, err := NewSecretEngine(cfg.Secrets, opts.Getenv)
+	secrets, err := loadInitialSecrets(cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +153,7 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 		ca:                ca,
 		dialer:            dialer,
 		getenv:            opts.Getenv,
+		secretSource:      opts.SecretSource,
 		usage:             usage,
 		pool:              newPoolState(opts.Now, opts.DefaultCooldown),
 		quota:             newQuotaStore(opts.Now, tr, opts.QuotaEndpoints),

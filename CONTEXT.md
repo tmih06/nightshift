@@ -38,7 +38,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   single-pod Go egress + credential-injection proxy in the separate
   `nightshift-egress` namespace with default-deny `NetworkPolicy` enforcement.
   The proxy records all usage in a SQLite database on the `egress-usage`
-  volume.
+  volume, and reads the `egress-secrets` object straight from the API server
+  every 15 seconds, so a sign-in or renewal reaches it within one tick rather
+  than the minutes a secret volume can take.
   `auth.yaml` and `auth-setup.sh` deploy nightshift-auth, the login service:
   it signs Claude Code, Codex, Antigravity, and Devin accounts in from the
   Accounts tab, renews their tokens, and publishes them. The real tokens go
@@ -241,8 +243,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `enter` makes the selected account first for its agent, and `K`/`J` reorder
   the fallback chain. A change that moves traffic (these, or disabling or
   removing the active account) warns of the prompt cache miss and waits for
-  `y`. Every change publishes itself and reaches the proxy within about two
-  minutes; until then the new first account reads `pending`. The selected
+  `y`. Every change publishes itself and reaches the proxy within the
+  proxy's 15-second re-read; until then the new first account reads `pending`. The selected
   account's details list the models its agent's CLI offers. `a` opens the
   sign-in picker: agents stay in the parent dialog while their ways in fork
   into a right-side submenu, as checkout pools fork into model choices. `d`

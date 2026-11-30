@@ -99,8 +99,30 @@ type SecretEngine struct {
 // os.Getenv when nil). Missing/empty secrets are skipped cleanly so unused
 // providers do not prevent proxy startup.
 func NewSecretEngine(bindings map[string]SecretBinding, getenv func(string) string) (*SecretEngine, error) {
+	return newSecretEngine(bindings, nil, getenv)
+}
+
+// newSecretEngine resolves the bindings. With data nil the values come from
+// the filesystem and the environment; with data non-nil (even empty) they
+// come from the secret object by each file's basename, and the environment
+// is never read: the object is the freshest truth, so a key it no longer
+// carries must stay gone rather than be resurrected from a stale env var.
+func newSecretEngine(bindings map[string]SecretBinding, data map[string][]byte, getenv func(string) string) (*SecretEngine, error) {
 	if getenv == nil {
 		getenv = os.Getenv
+	}
+	read := func(path string) ([]byte, error) {
+		return os.ReadFile(filepath.Clean(path))
+	}
+	if data != nil {
+		read = func(path string) ([]byte, error) {
+			v, ok := data[filepath.Base(path)]
+			if !ok {
+				return nil, os.ErrNotExist
+			}
+			return v, nil
+		}
+		getenv = func(string) string { return "" }
 	}
 	eng := &SecretEngine{
 		byName: make(map[string]resolvedSecret, len(bindings)),
@@ -112,7 +134,7 @@ func NewSecretEngine(bindings map[string]SecretBinding, getenv func(string) stri
 	sort.Strings(names)
 	for _, name := range names {
 		b := bindings[name]
-		accounts := loadBindingAccounts(name, b, getenv)
+		accounts := loadBindingAccounts(name, b, read, getenv)
 		if len(accounts) == 0 {
 			continue
 		}
@@ -136,15 +158,15 @@ func NewSecretEngine(bindings map[string]SecretBinding, getenv func(string) stri
 	return eng, nil
 }
 
-func loadBindingAccounts(name string, b SecretBinding, getenv func(string) string) []resolvedAccount {
+func loadBindingAccounts(name string, b SecretBinding, read func(string) ([]byte, error), getenv func(string) string) []resolvedAccount {
 	if b.PoolFile != "" {
-		if pool := readPoolFile(name, b.PoolFile); len(pool) > 0 {
+		if pool := readPoolFile(name, b.PoolFile, read); len(pool) > 0 {
 			return pool
 		}
 	}
 	val := b.Value
 	if val == "" && b.File != "" {
-		raw, err := os.ReadFile(filepath.Clean(b.File))
+		raw, err := read(b.File)
 		if err == nil {
 			val = strings.TrimSpace(string(raw))
 		}
@@ -157,14 +179,14 @@ func loadBindingAccounts(name string, b SecretBinding, getenv func(string) strin
 	}
 	return []resolvedAccount{{
 		name:      name,
-		label:     readLabel(b.LabelFile),
+		label:     readLabel(b.LabelFile, read),
 		value:     val,
 		tokenHash: hashToken(val),
 	}}
 }
 
-func readPoolFile(secretName, path string) []resolvedAccount {
-	raw, err := os.ReadFile(filepath.Clean(path))
+func readPoolFile(secretName, path string, read func(string) ([]byte, error)) []resolvedAccount {
+	raw, err := read(path)
 	if err != nil {
 		return nil
 	}
@@ -223,11 +245,11 @@ func parseCompanions(raw map[string]string) map[string]string {
 }
 
 // readLabel returns the trimmed account label in path, or "" when there is none.
-func readLabel(path string) string {
+func readLabel(path string, read func(string) ([]byte, error)) string {
 	if path == "" {
 		return ""
 	}
-	raw, err := os.ReadFile(filepath.Clean(path))
+	raw, err := read(path)
 	if err != nil {
 		return ""
 	}

@@ -269,10 +269,12 @@ line in `All`, plus its proxy rule. `TestEveryAgentIsSwappedByTheProxy` fails
 when an agent's secret is not bound and swapped on its hosts, and
 `TestSandboxLoginsNameNoAccount` when a sandbox login carries the account.
 
-The proxy binds those secrets to files on a mounted volume and re-reads them
-every 15 seconds (`internal/services/egress/reload.go`), so a refreshed token
-needs no restart; the kubelet takes up to about two minutes to update the
-volume. nightshift-auth's service account may only write the two credential
+The proxy reads those secrets from the `egress-secrets` object on the API
+server every 15 seconds (`internal/services/egress/reload.go`), so a refreshed
+token reaches it within one tick; the mounted volume is the fallback while
+the API is down, as the kubelet mirrors a write into it only after up to
+about two minutes. The proxy's service account may only get that one Secret.
+nightshift-auth's service account may only write the two credential
 secrets and the warm pool sizes (`TestTheLoginServiceHasLeastPrivilege`), and
 its network policy admits only nightshiftd.
 
