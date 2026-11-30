@@ -354,7 +354,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx: r.Context(), req: r, host: host, port: port,
 		hostPort: net.JoinHostPort(host, strconv.Itoa(port)),
 		scheme:   scheme, mode: "http", clientAddr: r.RemoteAddr,
-		rule: rule, started: started,
+		rule: rule, secrets: p.secretsFor(rule, host, port), started: started,
 	}
 	resp, bindings, err := p.roundTripWithFailover(fr)
 	if err != nil {
@@ -545,7 +545,8 @@ func (p *Proxy) handleMITM(w http.ResponseWriter, r *http.Request, host string, 
 		fr := forwardReq{
 			ctx: r.Context(), req: req, host: host, port: port,
 			hostPort: hostPort, scheme: "https", mode: "mitm",
-			clientAddr: r.RemoteAddr, rule: rule, started: started,
+			clientAddr: r.RemoteAddr, rule: rule,
+			secrets: p.secretsFor(rule, host, port), started: started,
 		}
 		resp, bindings, err := p.roundTripWithFailover(fr)
 		_ = req.Body.Close()
@@ -623,6 +624,7 @@ type forwardReq struct {
 	mode       string
 	clientAddr string
 	rule       *Rule
+	secrets    []string
 	started    time.Time
 }
 
@@ -667,6 +669,22 @@ func (p *Proxy) buildOutboundRequest(fr forwardReq) *http.Request {
 	return outReq
 }
 
+// secretsFor is what a request through rule to host:port may swap. A shipped
+// rule's secrets are exactly the ones it names: no custom credential ever
+// injects into traffic the shipped policy owns. A custom rule opens its host
+// for every credential mapped onto it, since rules match first-wins and the
+// first mapping's rule would otherwise shadow the rest.
+func (p *Proxy) secretsFor(rule *Rule, host string, port int) []string {
+	if rule == nil {
+		return nil
+	}
+	out := append([]string(nil), rule.Secrets...)
+	if !strings.HasPrefix(rule.Name, customRulePrefix) {
+		return out
+	}
+	return append(out, p.policy.Load().customSecretsFor(host, port)...)
+}
+
 // protoLimit is how much of a request body the proxy reads to swap the
 // placeholders inside it: none unless the rule carries protobuf bodies.
 func (p *Proxy) protoLimit(rule *Rule) int64 {
@@ -678,7 +696,7 @@ func (p *Proxy) protoLimit(rule *Rule) int64 {
 
 func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injectedBinding, error) {
 	engine := p.policy.Load().engine
-	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.rule.Secrets)
+	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.secrets)
 	if !isPooled {
 		return p.roundTripSingle(fr, engine)
 	}
@@ -695,7 +713,7 @@ func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injected
 
 func (p *Proxy) roundTripSingle(fr forwardReq, engine *SecretEngine) (*http.Response, []injectedBinding, error) {
 	outReq := p.buildOutboundRequest(fr)
-	bindings := engine.injectRequest(outReq, fr.rule.Secrets, nil, p.protoLimit(fr.rule))
+	bindings := engine.injectRequest(outReq, fr.secrets, nil, p.protoLimit(fr.rule))
 	resp, err := p.tr.RoundTrip(outReq)
 	if err != nil {
 		return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
@@ -706,7 +724,7 @@ func (p *Proxy) roundTripSingle(fr forwardReq, engine *SecretEngine) (*http.Resp
 func (p *Proxy) roundTripOverflow(fr forwardReq, engine *SecretEngine, secretName string, cand resolvedAccount, body io.Reader) (*http.Response, []injectedBinding, error) {
 	outReq := p.buildOutboundRequest(fr)
 	outReq.Body = io.NopCloser(body)
-	bindings := engine.injectRequest(outReq, fr.rule.Secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
+	bindings := engine.injectRequest(outReq, fr.secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
 	resp, err := p.tr.RoundTrip(outReq)
 	if err != nil {
 		return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
@@ -719,7 +737,7 @@ func (p *Proxy) roundTripPool(fr forwardReq, engine *SecretEngine, secretName st
 	for i, cand := range candidates {
 		outReq := p.buildOutboundRequest(fr)
 		setBufferedBody(outReq, bodyBytes)
-		bindings := engine.injectRequest(outReq, fr.rule.Secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
+		bindings := engine.injectRequest(outReq, fr.secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
 		resp, err := p.tr.RoundTrip(outReq)
 		if err != nil {
 			return nil, bindings, fmt.Errorf("upstream round trip: %w", err)

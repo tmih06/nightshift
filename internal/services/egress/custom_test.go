@@ -366,3 +366,81 @@ func TestParseCustomMappingsValidation(t *testing.T) {
 		t.Error("a collision with a shipped secret parsed without an error")
 	}
 }
+
+// Two credentials that share a host must both swap there, and each must stay
+// off the hosts only the other names. The rules match first-wins, so the
+// secrets a request swaps cannot come from the matched rule alone.
+func TestTwoMappingsSharingAHostBothSwap(t *testing.T) {
+	got := map[string]string{}
+	var mu sync.Mutex
+	rig := newCustomRig(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got[r.URL.Path] = r.Header.Get("X-Api-Key")
+		mu.Unlock()
+		writeString(t, w, "ok")
+	})
+	host := rig.host
+	key1, key2 := "sk-first-credential-11111", "sk-second-credential-22222"
+	rig.putMapping(t,
+		mappingEntry("FIRST_KEY", key1, []string{host}, []int{rig.port}),
+		mappingEntry("SECOND_KEY", key2, []string{host}, []int{rig.port}),
+	)
+	if _, err := rig.proxy.ReloadSecrets(t.Context()); err != nil {
+		t.Fatalf("ReloadSecrets: %v", err)
+	}
+	for _, tc := range []struct {
+		path, placeholder, want string
+	}{
+		{"/first", "nightshift:secret:FIRST_KEY", key1},
+		{"/second", "nightshift:secret:SECOND_KEY", key2},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rig.upstream.URL+tc.path, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Api-Key", tc.placeholder)
+		resp, err := rig.client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		_ = readClose(t, resp)
+		mu.Lock()
+		if got[tc.path] != tc.want {
+			t.Errorf("%s: upstream saw %q, want the swapped %q", tc.path, got[tc.path], tc.want)
+		}
+		mu.Unlock()
+	}
+}
+
+// A credential must never leak outside the hosts and ports it was mapped
+// to. FIRST_KEY names the rig's port and swaps there; SECOND_KEY names a
+// port the request never uses, so its placeholder must cross untouched even
+// though the same request carries both.
+func TestAMappingNeverLeaksOutsideItsHostsAndPorts(t *testing.T) {
+	var gotKey string
+	rig := newCustomRig(t, func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("X-Api-Key")
+		writeString(t, w, "ok")
+	})
+	rig.putMapping(t,
+		mappingEntry("FIRST_KEY", "sk-first-credential-11111", []string{rig.host}, []int{rig.port}),
+		mappingEntry("SECOND_KEY", "sk-second-credential-22222", []string{rig.host}, []int{rig.port + 1}),
+	)
+	if _, err := rig.proxy.ReloadSecrets(t.Context()); err != nil {
+		t.Fatalf("ReloadSecrets: %v", err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rig.upstream.URL+"/", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Api-Key", "nightshift:secret:FIRST_KEY; nightshift:secret:SECOND_KEY")
+	resp, err := rig.client.Do(req)
+	if err != nil {
+		t.Fatalf("through the proxy: %v", err)
+	}
+	_ = readClose(t, resp)
+	want := "sk-first-credential-11111; nightshift:secret:SECOND_KEY"
+	if gotKey != want {
+		t.Errorf("upstream saw %q, want %q: FIRST swapped, SECOND untouched off its port", gotKey, want)
+	}
+}

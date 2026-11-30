@@ -18,6 +18,10 @@ import (
 // name, so the well-known path below is how a file-only proxy finds it.
 const CustomMappingsKey = "CUSTOM_MAPPINGS"
 
+// customRulePrefix names every rule a mapping synthesizes, so the proxy can
+// tell them from the shipped policy's own.
+const customRulePrefix = "custom-"
+
 // CustomMappingsFile is where the secret volume mounts CustomMappingsKey.
 const CustomMappingsFile = "/etc/egress-secrets/" + CustomMappingsKey
 
@@ -169,7 +173,7 @@ func synthesizeCustomPolicy(mappings []CustomMapping) customPolicy {
 			Value:       m.Value,
 		}
 		p.rules = append(p.rules, Rule{
-			Name:    "custom-" + strings.ToLower(m.Name),
+			Name:    customRulePrefix + strings.ToLower(m.Name),
 			Hosts:   append([]string(nil), m.Hosts...),
 			Ports:   append([]int(nil), m.Ports...),
 			Mode:    ModeMITM,
@@ -252,10 +256,59 @@ func buildPolicy(static Config, read func(string) ([]byte, error), getenv func(s
 // policySnapshot is one coherent load of the policy: the engine and the rules
 // swap into the proxy together, so a request never meets a rule whose secrets
 // are not loaded, nor secrets no rule binds.
+// matchesHostPort is the rule matcher's logic for one mapping: an exact host
+// or a *.domain wildcard, and the port when the mapping names any.
+func (m CustomMapping) matchesHostPort(host string, port int) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	found := false
+	for _, pat := range m.Hosts {
+		if pat == host {
+			found = true
+			break
+		}
+		if strings.HasPrefix(pat, "*.") {
+			suffix := pat[1:]
+			if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		return false
+	}
+	if len(m.Ports) == 0 {
+		return port == 80 || port == 443
+	}
+	for _, p := range m.Ports {
+		if p == port {
+			return true
+		}
+	}
+	return false
+}
+
 type policySnapshot struct {
 	engine   *SecretEngine
 	cfg      Config
 	mappings []CustomMapping
+}
+
+// customSecretsFor names the credentials mapped onto host:port. Rules match
+// first-wins, so a host shared by several mappings would otherwise swap only
+// the first rule's secret; a request swaps a credential exactly where the
+// credential's own mapping names it.
+func (s *policySnapshot) customSecretsFor(host string, port int) []string {
+	if len(s.mappings) == 0 {
+		return nil
+	}
+	var out []string
+	for _, m := range s.mappings {
+		if m.matchesHostPort(host, port) {
+			out = append(out, m.Name)
+		}
+	}
+	return out
 }
 
 // signature identifies the loaded values and mappings so a reload can tell
