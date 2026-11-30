@@ -88,6 +88,9 @@ func (a *Accounts) Accounts(ctx context.Context) (v1.Accounts, error) {
 	for i := range snap.Accounts {
 		out.Accounts = append(out.Accounts, accountOf(&snap.Accounts[i], now))
 	}
+	for _, m := range snap.Mappings {
+		out.Mappings = append(out.Mappings, v1.CustomMapping{Name: m.Name, Hosts: m.Hosts, Ports: m.Ports})
+	}
 	return out, nil
 }
 
@@ -239,4 +242,14 @@ func (a *Accounts) Publish(ctx context.Context) (string, error) {
 // RefreshQuotas triggers an active provider quota fetch on the egress proxy.
 func (a *Accounts) RefreshQuotas(ctx context.Context) error {
 	return wrapErr("refresh quotas", a.svc.RefreshQuotas(ctx))
+}
+
+// SetMapping adds or replaces a custom credential mapping.
+func (a *Accounts) SetMapping(ctx context.Context, name string, in v1.CustomMappingInput) error {
+	return wrapErr("set the custom mapping", a.svc.SetMapping(ctx, name, in.Hosts, in.Value, in.Ports))
+}
+
+// RemoveMapping deletes a custom credential mapping.
+func (a *Accounts) RemoveMapping(ctx context.Context, name string) error {
+	return wrapErr("remove the custom mapping", a.svc.RemoveMapping(ctx, name))
 }

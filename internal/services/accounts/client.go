@@ -153,6 +153,7 @@ func (w *wireAccount) account() Account {
 type Vault struct {
 	Accounts    []Account
 	Chains      map[string][]string
+	Mappings    []Mapping
 	PublishedAt time.Time
 	Published   map[string]Published
 }
@@ -169,8 +170,13 @@ func (c *Client) Providers(ctx context.Context) ([]Provider, error) {
 // Vault reads every account, each agent's chain, and the last publish.
 func (c *Client) Vault(ctx context.Context) (Vault, error) {
 	var resp struct {
-		Accounts  []wireAccount       `json:"accounts"`
-		Chains    map[string][]string `json:"chains"`
+		Accounts []wireAccount       `json:"accounts"`
+		Chains   map[string][]string `json:"chains"`
+		Mappings []struct {
+			Name  string   `json:"name"`
+			Hosts []string `json:"hosts"`
+			Ports []int    `json:"ports"`
+		} `json:"mappings"`
 		Published struct {
 			At       time.Time            `json:"at"`
 			Accounts map[string]Published `json:"accounts"`
@@ -182,6 +188,9 @@ func (c *Client) Vault(ctx context.Context) (Vault, error) {
 	v := Vault{Chains: resp.Chains, PublishedAt: resp.Published.At, Published: resp.Published.Accounts}
 	for i := range resp.Accounts {
 		v.Accounts = append(v.Accounts, resp.Accounts[i].account())
+	}
+	for _, m := range resp.Mappings {
+		v.Mappings = append(v.Mappings, Mapping{Name: m.Name, Hosts: m.Hosts, Ports: m.Ports})
 	}
 	return v, nil
 }
@@ -250,6 +259,21 @@ func (c *Client) Refresh(ctx context.Context, name string) error {
 // SetChain sets the order provider's accounts are tried in.
 func (c *Client) SetChain(ctx context.Context, provider string, names []string) error {
 	return c.do(ctx, call{method: http.MethodPut, path: "/v1/chains/" + url.PathEscape(provider), body: map[string][]string{"accounts": names}}, nil)
+}
+
+// SetMapping adds or replaces the custom credential mapping name. The value
+// never comes back out.
+func (c *Client) SetMapping(ctx context.Context, name string, hosts []string, value string, ports []int) error {
+	body := map[string]any{"hosts": hosts, "value": value}
+	if len(ports) > 0 {
+		body["ports"] = ports
+	}
+	return c.do(ctx, call{method: http.MethodPut, path: "/v1/mappings/" + url.PathEscape(name), body: body}, nil)
+}
+
+// RemoveMapping deletes the custom credential mapping name.
+func (c *Client) RemoveMapping(ctx context.Context, name string) error {
+	return c.do(ctx, call{method: http.MethodDelete, path: "/v1/mappings/" + url.PathEscape(name)}, nil)
 }
 
 // Publish puts the accounts into the cluster now and returns the report.

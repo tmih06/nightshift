@@ -20,6 +20,8 @@ type Service interface {
 	Refresh(ctx context.Context, name string) error
 	SetActive(ctx context.Context, provider, name string) error
 	SetChain(ctx context.Context, provider string, names []string) error
+	SetMapping(ctx context.Context, name string, hosts []string, value string, ports []int) error
+	RemoveMapping(ctx context.Context, name string) error
 	PublishNow(ctx context.Context) (string, error)
 	RefreshQuotas(ctx context.Context) error
 	Close()
@@ -79,6 +81,7 @@ func (l *Live) Fetch(ctx context.Context) (Snapshot, error) {
 		At:          time.Now(),
 		Providers:   provs,
 		Accounts:    v.Accounts,
+		Mappings:    v.Mappings,
 		Chains:      v.Chains,
 		PublishedAt: v.PublishedAt,
 		Published:   v.Published,
@@ -253,6 +256,24 @@ func (l *Live) SetChain(ctx context.Context, provider string, names []string) er
 		return err
 	}
 	return c.SetChain(ctx, provider, names)
+}
+
+// SetMapping adds or replaces a custom credential mapping.
+func (l *Live) SetMapping(ctx context.Context, name string, hosts []string, value string, ports []int) error {
+	c, err := l.client(ctx)
+	if err != nil {
+		return err
+	}
+	return c.SetMapping(ctx, name, hosts, value, ports)
+}
+
+// RemoveMapping deletes a custom credential mapping.
+func (l *Live) RemoveMapping(ctx context.Context, name string) error {
+	c, err := l.client(ctx)
+	if err != nil {
+		return err
+	}
+	return c.RemoveMapping(ctx, name)
 }
 
 // PublishNow has nightshift-auth publish immediately.

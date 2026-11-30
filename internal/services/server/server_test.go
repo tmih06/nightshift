@@ -26,18 +26,19 @@ const token = "s3cret-token"
 
 // fake stands behind every interface.
 type fake struct {
-	mu       sync.Mutex
-	err      error
-	include  Include
-	wait     time.Duration
-	screenQ  ScreenQuery
-	typist   string
-	keys     []v1.Key
-	deleted  string
-	dropVol  bool
-	patched  string
-	events   []v1.CheckoutEvent
-	fleetsAt int
+	mu                sync.Mutex
+	err               error
+	include           Include
+	wait              time.Duration
+	screenQ           ScreenQuery
+	typist            string
+	keys              []v1.Key
+	deleted           string
+	dropVol           bool
+	patched           string
+	events            []v1.CheckoutEvent
+	fleetsAt          int
+	mapping, unmapped string
 }
 
 func (f *fake) Fleet(_ context.Context, inc Include) (v1.Fleet, error) {
@@ -140,6 +141,14 @@ func (f *fake) SetActive(context.Context, string, string) error  { return f.err 
 func (f *fake) SetChain(context.Context, string, []string) error { return f.err }
 func (f *fake) Publish(context.Context) (string, error)          { return "published", f.err }
 func (f *fake) RefreshQuotas(context.Context) error              { return f.err }
+func (f *fake) SetMapping(_ context.Context, name string, in v1.CustomMappingInput) error {
+	f.mapping = name + "=" + in.Value
+	return f.err
+}
+func (f *fake) RemoveMapping(_ context.Context, name string) error {
+	f.unmapped = name
+	return f.err
+}
 
 func newTestServer(t *testing.T, f *fake, mutate ...func(*Config)) *httptest.Server {
 	t.Helper()

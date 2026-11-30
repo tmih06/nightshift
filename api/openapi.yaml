@@ -559,6 +559,34 @@ paths:
       responses:
         "204": {description: Saved.}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/accounts/mappings/{name}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [accounts]
+      operationId: setCustomMapping
+      summary: Add or replace a custom credential mapping.
+      description: |
+        Outbound requests to the mapping's hosts that carry the placeholder
+        nightshift:secret:<name> have it swapped for the value, and the value
+        is scrubbed from every reply. The hosts become egress allows of their
+        own. Publishing is part of the write; the proxy picks it up within
+        its re-read interval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CustomMappingInput"}
+      responses:
+        "204": {description: Saved.}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [accounts]
+      operationId: removeCustomMapping
+      summary: Remove a custom credential mapping.
+      responses:
+        "204": {description: Removed.}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/accounts/{name}:
     parameters:
       - {name: name, in: path, required: true, schema: {type: string}}
@@ -958,6 +986,13 @@ components:
         accounts:
           type: array
           items: {$ref: "#/components/schemas/Account"}
+        mappings:
+          type: array
+          description: >-
+            User-defined credential mappings, without their values. Outbound
+            requests to a mapping's hosts that carry the placeholder
+            nightshift:secret:<name> have it swapped for the real key.
+          items: {$ref: "#/components/schemas/CustomMapping"}
         chains:
           type: object
           additionalProperties:
@@ -1162,6 +1197,31 @@ components:
         accounts:
           type: array
           items: {type: string}
+    CustomMapping:
+      type: object
+      description: One user-defined credential mapping, without its value.
+      required: [name, hosts]
+      properties:
+        name: {type: string, description: The credential's name, as in the placeholder nightshift:secret:<name>.}
+        hosts:
+          type: array
+          items: {type: string}
+        ports:
+          type: array
+          description: The outbound ports the hosts answer on; absent means 80 and 443.
+          items: {type: integer}
+    CustomMappingInput:
+      type: object
+      description: Writes one custom credential mapping. The value never comes back out.
+      required: [hosts, value]
+      properties:
+        hosts:
+          type: array
+          items: {type: string}
+        value: {type: string}
+        ports:
+          type: array
+          items: {type: integer}
     PublishReport:
       type: object
       required: [report]

@@ -51,6 +51,11 @@ type Accounts struct {
 	ObservedAt time.Time  `json:"observedAt"`
 	Providers  []Provider `json:"providers"`
 	Accounts   []Account  `json:"accounts"`
+	// Mappings are the user-defined credential mappings, without their
+	// values: outbound requests to a mapping's hosts that carry the
+	// placeholder nightshift:secret:<name> have it swapped for the real key,
+	// and the key is scrubbed from every reply.
+	Mappings []CustomMapping `json:"mappings,omitempty"`
 	// Chains maps each provider ID to its ordered fallback chain of enabled
 	// account names.
 	Chains map[string][]string `json:"chains,omitempty"`
@@ -210,6 +215,24 @@ type AnalyticsSummary struct {
 	CacheHitPercent float64               `json:"cacheHitPercent,omitempty"`
 	AvgLatencyMS    int64                 `json:"avgLatencyMs,omitempty"`
 	ByModel         map[string]ModelUsage `json:"byModel,omitempty"`
+}
+
+// CustomMapping is one user-defined credential mapping, without its value.
+type CustomMapping struct {
+	// Name is the credential's name, as in the placeholder
+	// nightshift:secret:<name> a sandbox sends.
+	Name  string   `json:"name"`
+	Hosts []string `json:"hosts"`
+	// Ports are the outbound ports the hosts answer on; empty means 80 and 443.
+	Ports []int `json:"ports,omitempty"`
+}
+
+// CustomMappingInput writes one custom credential mapping. The value never
+// comes back out: reads carry no values.
+type CustomMappingInput struct {
+	Hosts []string `json:"hosts"`
+	Value string   `json:"value"`
+	Ports []int    `json:"ports,omitempty"`
 }
 
 // Published is what the last publish put into the cluster for one provider.

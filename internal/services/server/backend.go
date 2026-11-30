@@ -89,6 +89,8 @@ type Accounts interface {
 	Refresh(ctx context.Context, name string) error
 	SetActive(ctx context.Context, provider, name string) error
 	SetChain(ctx context.Context, provider string, names []string) error
+	SetMapping(ctx context.Context, name string, in v1.CustomMappingInput) error
+	RemoveMapping(ctx context.Context, name string) error
 	Publish(ctx context.Context) (string, error)
 	RefreshQuotas(ctx context.Context) error
 }

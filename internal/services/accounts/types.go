@@ -245,10 +245,18 @@ type Published struct {
 }
 
 // Snapshot is everything the tab draws.
+// Mapping is one user-defined credential mapping, without its value.
+type Mapping struct {
+	Name  string
+	Hosts []string
+	Ports []int
+}
+
 type Snapshot struct {
 	At          time.Time
 	Providers   []Provider
 	Accounts    []Account
+	Mappings    []Mapping
 	Chains      map[string][]string // by provider ID: ordered enabled account names
 	PublishedAt time.Time
 	Published   map[string]Published // by provider ID
