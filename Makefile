@@ -26,6 +26,7 @@ endif
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/egress-setup.sh
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/auth-setup.sh
 	$(KUBECTL) apply -f k8s/warmpool.yaml
+	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/metrics-server-setup.sh
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/nightshiftd-setup.sh
 
 images: # Builds the local service images and loads them into kind.
@@ -73,7 +74,7 @@ test: ## Run the Go tests
 # Kubernetes YAML omits document markers and aligns sequences with their keys.
 # Markdown diagrams and tables need no line-length or table-alignment rules.
 lint: ## Lint scripts, manifests, and docs
-	shellcheck k8s/sbx.sh k8s/egress-setup.sh k8s/auth-setup.sh k8s/warmpool.sh images/agent/agent.sh images/agent/agents/*/*.sh scripts/dev/with-api scripts/quality/gate scripts/quality/stop-hook scripts/quality/bench-compare scripts/quality/diff-check/run
+	shellcheck k8s/sbx.sh k8s/egress-setup.sh k8s/auth-setup.sh k8s/metrics-server-setup.sh k8s/warmpool.sh images/agent/agent.sh images/agent/agents/*/*.sh scripts/dev/with-api scripts/quality/gate scripts/quality/stop-hook scripts/quality/bench-compare scripts/quality/diff-check/run
 	pipx run yamllint -d '{extends: default, rules: {document-start: disable, indentation: {indent-sequences: false}}}' k8s/
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 		printf '%s\n' '{"config":{"default":true,"MD013":false,"MD060":false}}' > "$$tmp/config.jsonc"; \

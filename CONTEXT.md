@@ -53,6 +53,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   proxy, CA trust, and placeholders into every template through `envFrom`.
   The Claude Code and Codex templates use `imagePullPolicy:
   IfNotPresent` because their large images stall on slow registry networks.
+  `metrics-server-setup.sh` installs the pinned upstream metrics-server the
+  Pods tab reads warm sandboxes' usage from, patching in
+  `--kubelet-insecure-tls` on kind; a cluster already serving metrics.k8s.io
+  is left untouched.
 - `images/base/` defines the common sandbox tools and Herdr; `images/agent/`
   adds one versioned Pi, Codex, Claude Code, Antigravity, OMPi slim,
   OpenCode, or Devin agent and stamps it into `/etc/nightshift-agent`. Each
@@ -312,9 +316,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   replica counts, and warm pools alone, and applies
   `k8s/egress.yaml`, `k8s/auth.yaml`, and `k8s/nightshiftd.yaml`.
 - `make up` installs or updates everything after the kind cluster and the
-  agent-sandbox controller exist. It runs the three setup scripts and applies
+  agent-sandbox controller exist. It runs the setup scripts and applies
   `k8s/warmpool.yaml`, so it copies API keys from your environment into the
-  egress proxy, starts nightshift-auth, and resets warm pool sizes.
+  egress proxy, starts nightshift-auth, installs metrics-server, and resets
+  warm pool sizes.
   Use it for a first install or when those manifests change.
 - `make status`, `make logs`, and `make forward` show the fleet, follow the
   services' log, and keep the API forwarded for another frontend.
