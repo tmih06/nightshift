@@ -44,28 +44,46 @@ func pad(s string, width int) string {
 	return s
 }
 
-// listLine is one row of the account list: a heading, a hint under an agent
-// with no accounts, or an account.
+// A lineKind is what one row of the list is.
+type lineKind int
+
+const (
+	lineProvider lineKind = iota // an agent's heading
+	lineEmptyProvider            // an agent's sign-in hint
+	lineAccount
+	lineCustomHead // the custom mappings' heading
+	lineEmptyCustom
+	lineMapping
+)
+
+// listLine is one row of the list: a heading, a hint, an account, or a custom
+// credential mapping.
 type listLine struct {
+	kind     lineKind
 	provider v1.Provider
-	acc      int // index into flat, or -1
-	empty    bool
-	header   bool
+	acc      int // index into rows, or -1
 }
 
 func (m Model) listLines() []listLine {
 	var lines []listLine
 	i := 0
 	for _, p := range m.snap.Providers {
-		lines = append(lines, listLine{provider: p, acc: -1, header: true})
+		lines = append(lines, listLine{kind: lineProvider, provider: p, acc: -1})
 		n := len(byProvider(m.snap, p.ID))
 		if n == 0 {
-			lines = append(lines, listLine{provider: p, acc: -1, empty: true})
+			lines = append(lines, listLine{kind: lineEmptyProvider, provider: p, acc: -1})
 		}
 		for j := 0; j < n; j++ {
-			lines = append(lines, listLine{provider: p, acc: i})
+			lines = append(lines, listLine{kind: lineAccount, provider: p, acc: i})
 			i++
 		}
+	}
+	lines = append(lines, listLine{kind: lineCustomHead, acc: -1})
+	if len(m.snap.Mappings) == 0 {
+		lines = append(lines, listLine{kind: lineEmptyCustom, acc: -1})
+	}
+	for ; i < len(m.rows); i++ {
+		lines = append(lines, listLine{kind: lineMapping, acc: i})
 	}
 	return lines
 }
@@ -290,7 +308,7 @@ func (m Model) trafficSummary() string {
 
 func (m Model) titleLine() string {
 	s := m.st
-	parts := []string{s.title.Render("Accounts")}
+	parts := []string{s.title.Render("Credentials")}
 	now := m.now()
 	switch {
 	case m.err != nil && !m.loaded:
@@ -324,7 +342,7 @@ func (m Model) titleLine() string {
 }
 
 func (m Model) helpLine() string {
-	keys := [][2]string{{"j/k", "move"}, {"u", "use"}, {"K/J", "order"}, {"a", "add"}, {"d", "disable"}, {"x", "remove"}, {"r", "refresh"}, {"v", "calendar"}, {"⇥", "tabs"}, {"q", "quit"}, {"?", "help"}}
+	keys := [][2]string{{"j/k", "move"}, {"u", "use"}, {"K/J", "order"}, {"a", "add account"}, {"c", "custom key"}, {"d", "disable"}, {"x", "remove"}, {"r", "refresh"}, {"v", "calendar"}, {"⇥", "tabs"}, {"q", "quit"}, {"?", "help"}}
 	var b strings.Builder
 	b.WriteString(" ")
 	for i, k := range keys {
@@ -343,7 +361,10 @@ func (m Model) body() []string {
 	h := m.bodyHeight()
 	left := m.listPane(m.leftWidth(), m.listHeight())
 	var right []string
-	if a, ok := m.selected(); ok {
+	if mp, ok := m.selectedMapping(); ok {
+		width, height := m.detailSize()
+		right = m.mappingDetail(mp, width, height)
+	} else if a, ok := m.selected(); ok {
 		width, height := m.detailSize()
 		right = m.detail(a, width, height)
 	} else {
@@ -411,8 +432,14 @@ func (m Model) listPane(width, height int) []string {
 
 func (m Model) listRow(l listLine, width int) string {
 	s := m.st
-	switch {
-	case l.header:
+	switch l.kind {
+	case lineCustomHead:
+		return pad(s.head.Render("Custom mappings")+s.faint.Render(fmt.Sprintf("  %d", len(m.snap.Mappings))), width)
+	case lineEmptyCustom:
+		return pad("   "+s.faint.Render("none — press c to map a credential of your own"), width)
+	case lineMapping:
+		return m.mappingRow(m.rows[l.acc].mapping, l.acc == m.cursor, width)
+	case lineProvider:
 		accts := byProvider(m.snap, l.provider.ID)
 		req := 0
 		var toks int64
@@ -430,11 +457,31 @@ func (m Model) listRow(l listLine, width int) string {
 			head += s.faint.Render(" · " + compactCount(toks) + " tok")
 		}
 		return pad(head, width)
-	case l.empty:
+	case lineEmptyProvider:
 		return pad("   "+s.faint.Render("none — press a to sign one in"), width)
+	default:
 	}
-	a := m.flat[l.acc]
-	return m.accountRow(a, l.acc == m.cursor, width)
+	r := m.rows[l.acc]
+	return m.accountRow(r.account, l.acc == m.cursor, width)
+}
+
+// mappingRow is one custom mapping in the list. Like an account row, each
+// part carries the selection's background itself.
+func (m Model) mappingRow(mp v1.CustomMapping, selected bool, width int) string {
+	s := m.st
+	on := func(st lipgloss.Style) lipgloss.Style {
+		if selected {
+			return st.Background(m.theme.SelectedBackground)
+		}
+		return st
+	}
+	blank := func(n int) string { return on(s.text).Render(strings.Repeat(" ", max(0, n))) }
+	tail := on(s.faint).Render(strings.Join(mp.Hosts, ", "))
+	room := max(8, width-6-lipgloss.Width(tail))
+	name := ansi.Truncate(mp.Name, room, "…")
+	line := blank(1) + on(s.ok).Render("◆") + blank(1) + on(s.text).Render(name) +
+		blank(room-lipgloss.Width(name)+2) + tail
+	return pad(line+blank(width-lipgloss.Width(line)), width)
 }
 
 type accountRowStatus struct {
@@ -520,6 +567,8 @@ func (m Model) modalBox() string {
 		return m.linkBox()
 	case modalConfirm:
 		return m.confirmBox()
+	case modalMapping:
+		return m.mappingBox()
 	case modalNone, modalProvider, modalMethod:
 	}
 	return ""
@@ -718,10 +767,11 @@ func (m Model) helpBox() string {
 	s := m.st
 	row := func(k, d string) string { return s.key.Render(pad(k, 10)) + s.text.Render(d) }
 	return dialog.Box(m.theme, []string{
-		s.title.Render("Accounts"), "",
+		s.title.Render("Credentials"), "",
 		row("u, enter", "use this account: all of this agent's traffic moves to it"),
 		row("K/J", "move this account up or down in its fallback chain"),
 		row("a", "sign an account in: browser, device code, token, or login file"),
+		row("c", "map a credential of your own onto its hosts"),
 		row("d", "disable or enable the account"),
 		row("x", "remove the account and its tokens"),
 		row("r", "read everything again, live quotas included"),

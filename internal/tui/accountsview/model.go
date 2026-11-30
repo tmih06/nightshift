@@ -1,4 +1,4 @@
-// Package accountsview is the Accounts tab: the coding-agent accounts signed
+// Package accountsview is the Credentials tab: the coding-agent accounts signed
 // in to Nightshift, which one is active for each agent, and how much each has
 // been used. It draws what internal/accounts fetches and sends its actions
 // back; it reaches the cluster only through API.
@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ const (
 	modalMethod // how to sign in to the chosen agent
 	modalLink   // the sign-in itself: a link, a device code, or a paste
 	modalConfirm
+	modalMapping // the custom-mapping form
 )
 
 // pasteLimit is how much a paste may hold: a whole login file.
@@ -68,6 +70,25 @@ type modal struct {
 	title, verb, progress string
 	body                  []string
 	run                   tea.Cmd
+
+	// custom-mapping form
+	form mappingForm
+}
+
+// row is one selectable line of the list: an account, or a custom credential
+// mapping.
+type row struct {
+	account v1.Account
+	mapping v1.CustomMapping
+	isMapping bool
+}
+
+// key is what the selection is restored by after a fetch.
+func (r row) key() string {
+	if r.isMapping {
+		return "mapping:" + r.mapping.Name
+	}
+	return "account:" + r.account.Name
 }
 
 // Model is the tab.
@@ -82,7 +103,7 @@ type Model struct {
 	loading bool
 	err     error
 
-	flat   []v1.Account // accounts in the order the list shows them
+	rows   []row // accounts then custom mappings, in the order the list shows them
 	cursor int
 	top    int // first list line in view
 
@@ -138,12 +159,17 @@ type (
 	}
 	// loginPollMsg asks after the device sign-in id again.
 	loginPollMsg struct{ id string }
+	// mappingDoneMsg is a custom-mapping write's result.
+	mappingDoneMsg struct {
+		name string
+		err  error
+	}
 )
 
 // Owns reports whether the tab handles msg itself.
 func Owns(msg tea.Msg) bool {
 	switch msg.(type) {
-	case snapshotMsg, tickMsg, noteMsg, doneMsg, loginStartedMsg, loginDoneMsg, loginPollMsg:
+	case snapshotMsg, tickMsg, noteMsg, doneMsg, loginStartedMsg, loginDoneMsg, loginPollMsg, mappingDoneMsg:
 		return true
 	}
 	return false
@@ -228,6 +254,8 @@ func (m Model) data(msg tea.Msg) (Model, tea.Cmd) {
 		return m.loginDone(msg)
 	case loginPollMsg:
 		return m.pollLogin(msg)
+	case mappingDoneMsg:
+		return m.mappingDone(msg)
 	}
 	return m, nil
 }
@@ -258,6 +286,9 @@ func (m Model) onDone(msg doneMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
+	if m.modal.kind == modalMapping && !m.modal.busy {
+		return m.pasteMapping(msg)
+	}
 	if m.modal.kind != modalLink || m.modal.busy || m.modal.login.Method.Kind == v1.LoginDevice {
 		return m, nil
 	}
@@ -266,36 +297,76 @@ func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
 	return m, cmd
 }
 
+// mappingDone closes the form on a written mapping, or shows the reason.
+func (m Model) mappingDone(msg mappingDoneMsg) (Model, tea.Cmd) {
+	if m.modal.kind != modalMapping {
+		return m, nil
+	}
+	if msg.err != nil {
+		m.modal.busy = false
+		m.modal.err = msg.err.Error()
+		return m, nil
+	}
+	m.modal = modal{}
+	return m, tea.Batch(m.say("Mapped "+msg.name+"; the proxy swaps it within 15 seconds", false), m.fetch())
+}
+
 func (m *Model) setSnapshot(s v1.Accounts) {
 	selected := ""
-	if a, ok := m.selected(); ok {
-		selected = a.Name
+	if r, ok := m.selectedRow(); ok {
+		selected = r.key()
 	}
 	scroll := m.scroll
 	m.scroll = 0
 	m.snap = s
-	m.flat = m.flat[:0]
+	m.rows = m.rows[:0]
 	for _, p := range m.snap.Providers {
-		m.flat = append(m.flat, byProvider(s, p.ID)...)
+		for _, a := range byProvider(s, p.ID) {
+			m.rows = append(m.rows, row{account: a})
+		}
+	}
+	mappings := append([]v1.CustomMapping(nil), s.Mappings...)
+	sort.Slice(mappings, func(i, j int) bool { return mappings[i].Name < mappings[j].Name })
+	for _, mp := range mappings {
+		m.rows = append(m.rows, row{mapping: mp, isMapping: true})
 	}
 	m.cursor = 0
-	for i := range m.flat {
-		if m.flat[i].Name == selected {
+	for i := range m.rows {
+		if m.rows[i].key() == selected {
 			m.cursor, m.scroll = i, scroll
 		}
 	}
 	m.keepCursorInView()
 }
 
+// selectedRow is the row the cursor is on.
+func (m Model) selectedRow() (row, bool) {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return row{}, false
+	}
+	return m.rows[m.cursor], true
+}
+
+// selected is the account the cursor is on; a custom mapping is not one.
 func (m Model) selected() (v1.Account, bool) {
-	if m.cursor < 0 || m.cursor >= len(m.flat) {
+	r, ok := m.selectedRow()
+	if !ok || r.isMapping {
 		return v1.Account{}, false
 	}
-	return m.flat[m.cursor], true
+	return r.account, true
+}
+
+// selectedMapping is the custom mapping the cursor is on.
+func (m Model) selectedMapping() (v1.CustomMapping, bool) {
+	r, ok := m.selectedRow()
+	if !ok || !r.isMapping {
+		return v1.CustomMapping{}, false
+	}
+	return r.mapping, true
 }
 
 func (m *Model) move(delta int) {
-	if len(m.flat) == 0 {
+	if len(m.rows) == 0 {
 		return
 	}
 	m.jump(m.cursor + delta)
@@ -305,7 +376,7 @@ func (m *Model) move(delta int) {
 // details.
 func (m *Model) jump(i int) {
 	was := m.cursor
-	m.cursor = max(0, min(len(m.flat)-1, i))
+	m.cursor = max(0, min(len(m.rows)-1, i))
 	if m.cursor != was {
 		m.scroll = 0
 	}
@@ -322,6 +393,8 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.keyLink(msg)
 	case modalConfirm:
 		return m.keyConfirm(msg)
+	case modalMapping:
+		return m.keyMapping(msg)
 	case modalNone:
 	}
 	if m.help {
@@ -346,7 +419,7 @@ func (m *Model) navKey(k string) bool {
 	case "g", "home":
 		m.jump(0)
 	case "G", "end":
-		m.jump(len(m.flat) - 1)
+		m.jump(len(m.rows) - 1)
 	case "ctrl+d", "pgdown":
 		m.scrollDetail(m.bodyHeight() / 2)
 	case "ctrl+u", "pgup":
@@ -369,6 +442,8 @@ func (m Model) actionKey(k string) (Model, tea.Cmd) {
 		return m.reload()
 	case "a":
 		return m.openProviderPicker(), nil
+	case "c":
+		return m.openMappingForm(), nil
 	default:
 		return m.accountKey(k)
 	}
@@ -387,6 +462,9 @@ func (m Model) accountKey(k string) (Model, tea.Cmd) {
 	case "d":
 		return m.toggleSelected()
 	case "x":
+		if _, isMapping := m.selectedMapping(); isMapping {
+			return m.askRemoveMapping(), nil
+		}
 		return m.askRemove(), nil
 	case "t":
 		return m.renewSelected()
