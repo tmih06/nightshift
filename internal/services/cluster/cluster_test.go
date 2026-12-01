@@ -19,6 +19,8 @@ func TestCPUMillicores(t *testing.T) {
 		{"1", 1000},
 		{"2500000n", 2},
 		{"4857n", 0},
+		{"10150u", 10},
+		{"307u", 0},
 	}
 	for _, tc := range cases {
 		got, err := cpuMillicores(tc.in)

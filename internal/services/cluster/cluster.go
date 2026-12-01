@@ -635,6 +635,8 @@ func cpuMillicores(q string) (int64, error) {
 		s, mult = strings.TrimSuffix(s, "m"), 1
 	case strings.HasSuffix(s, "n"):
 		s, mult, div = strings.TrimSuffix(s, "n"), 1, 1_000_000
+	case strings.HasSuffix(s, "u"):
+		s, mult, div = strings.TrimSuffix(s, "u"), 1, 1_000
 	}
 	v, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
