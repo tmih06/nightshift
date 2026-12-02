@@ -54,12 +54,12 @@ cluster a server acts on, so a frontend can label them. Nothing in the API
 assumes there is only one.
 
 State the services keep is small and rebuilt from the cluster: the fleet is
-read from Kubernetes on every request, volumes and accounts live in the
-cluster, and a checkout in progress is a Kubernetes volume and sandbox whether
-or not any server remembers it. What a server holds in memory is only the
-progress of running checkouts and its connections into sandboxes (a run's record
-is kept on its volume). So run one
-replica per cluster; a restart loses nothing but the progress display.
+read from Kubernetes on every request, volumes, runs (`Worker` custom
+resources), and accounts live in the cluster, and a checkout in progress is a
+Kubernetes volume and sandbox whether or not any server remembers it. What a
+server holds in memory is only the progress of running checkouts and its
+connections into sandboxes. So run one replica per cluster; a restart loses
+nothing but the progress display.
 
 ## Reaching the services
 
@@ -203,7 +203,11 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   `Worker` objects. A `coordination.k8s.io` Lease
   (`nightshift-worker-controller`) elects one active controller at a time, so a
   restarted or newly elected leader reconciles every non-terminal Worker from
-  the Kubernetes objects alone.
+  the Kubernetes objects alone. Before upgrading a cluster that has
+  pre-existing PVC-annotation runs to `Worker` CR mode, drain or delete those
+  runs via `/v1/runs` and confirm with
+  `kubectl -n nightshift get pvc -l nightshift.dev/run` that none remain
+  unmanaged.
 - **Limits.** Three runs are set up at a time and the rest wait as `queued`.
   Working runs share a bounded, rate-limited status reader; idle `waiting`
   workers run no status execs until a new message arrives.

@@ -387,8 +387,11 @@ other and the services keep no connection to the sandbox open. A
 controller reconciles Workers at a time; in-cluster it reads and writes Workers
 and the Lease over HTTPS with zero `kubectl` processes, shares rate-limited
 status execs while a worker is active, and runs zero status execs while a
-resident worker is idle in `waiting`. See `docs/api.md` for the contract and
-its limits.
+resident worker is idle in `waiting`. Clusters upgrading from pre-existing
+PVC-annotation runs should drain or delete those plain runs via `/v1/runs`
+before upgrading `nightshiftd` and verify with
+`kubectl -n nightshift get pvc -l nightshift.dev/run` that none remain
+unmanaged. See `docs/api.md` for the contract and its limits.
 
 ## Operating the cluster
 

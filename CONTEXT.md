@@ -93,7 +93,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `runs` reconciles `workers.nightshift.dev` resources under a
   `coordination.k8s.io` Lease for both one-turn runs and multi-turn resident
   `ompig-slim` workers (the `/v1/runs` and `/v1/runs/{id}/messages` endpoints;
-  see `docs/api.md`),
+  see `docs/api.md`). Clusters upgrading from pre-existing PVC-annotation runs
+  must drain or delete those plain runs via `/v1/runs` before upgrading
+  `nightshiftd` to `Worker` CR mode, and verify none remain unmanaged with
+  `kubectl -n nightshift get pvc -l nightshift.dev/run`,
   `server` is the HTTP layer that implements the contract over interfaces,
   `live` answers it from the cluster, `daemon` runs it, `auth` is the library
   behind `cmd/nightshift-auth` (one file per agent's sign-in under
