@@ -163,14 +163,40 @@ func (c *KubeClient) CreateWorker(ctx context.Context, w Worker) (Worker, bool, 
 	if err != nil || !ok {
 		return Worker{}, ok, err
 	}
-	if initStatus.State != "" && created.Status.State == "" {
-		updated, err := c.UpdateWorkerStatus(ctx, created.Metadata.Name, initStatus)
-		if err != nil {
-			return created, true, fmt.Errorf("initialize status of %s: %w", created.Metadata.Name, err)
-		}
+	if initStatus.State == "" || created.Status.State != "" {
+		return created, true, nil
+	}
+	updated, err := c.initWorkerStatus(ctx, created, initStatus)
+	if err == nil {
 		return updated, true, nil
 	}
-	return created, true, nil
+	if IsConflict(err) {
+		if fresh, getErr := c.GetWorker(ctx, created.Metadata.Name); getErr == nil {
+			return fresh, true, nil
+		}
+	}
+	return created, true, fmt.Errorf("initialize status of %s: %w", created.Metadata.Name, err)
+}
+
+// initWorkerStatus writes the initial /status using created's resourceVersion
+// so it cannot clobber a concurrent controller transition.
+func (c *KubeClient) initWorkerStatus(ctx context.Context, created Worker, st WorkerStatus) (Worker, error) {
+	if c.api != nil && created.Metadata.ResourceVersion != "" {
+		putObj := created
+		putObj.APIVersion = WorkerAPIVersion
+		putObj.Kind = WorkerKind
+		putObj.Metadata.Namespace = Namespace
+		putObj.Status = st
+		status, raw, err := c.api.request(ctx, http.MethodPut, workerItemPath(created.Metadata.Name)+"/status", contentTypeJSON, putObj)
+		if err != nil {
+			return Worker{}, err
+		}
+		if status >= 300 {
+			return Worker{}, newStatusError("initialize worker status "+created.Metadata.Name, status, raw)
+		}
+		return decodeWorker(created.Metadata.Name, raw)
+	}
+	return c.UpdateWorkerStatus(ctx, created.Metadata.Name, st)
 }
 
 func (c *KubeClient) postWorker(ctx context.Context, w Worker) (Worker, bool, error) {

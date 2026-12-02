@@ -550,12 +550,6 @@ func (m *Manager) hasActiveEntries() bool {
 // List returns every run, newest first, without output. Non-empty externalRef
 // keeps only runs carrying that reference.
 func (m *Manager) List(externalRef string) ([]v1.Run, error) {
-	return m.ListFiltered(externalRef, "")
-}
-
-// ListFiltered returns runs filtered by externalRef and parent, newest first,
-// without output.
-func (m *Manager) ListFiltered(externalRef, parent string) ([]v1.Run, error) {
 	if m.legacy {
 		if err := m.loadLegacy(); err != nil {
 			return nil, err
@@ -566,7 +560,7 @@ func (m *Manager) ListFiltered(externalRef, parent string) ([]v1.Run, error) {
 			items = append(items, e.worker)
 		}
 		m.mu.Unlock()
-		return filterAndSortRuns(items, externalRef, parent), nil
+		return filterAndSortRuns(items, externalRef), nil
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 	defer cancel()
@@ -574,17 +568,14 @@ func (m *Manager) ListFiltered(externalRef, parent string) ([]v1.Run, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list workers: %w", err)
 	}
-	return filterAndSortRuns(items, externalRef, parent), nil
+	return filterAndSortRuns(items, externalRef), nil
 }
 
-func filterAndSortRuns(items []cluster.Worker, externalRef, parent string) []v1.Run {
+func filterAndSortRuns(items []cluster.Worker, externalRef string) []v1.Run {
 	out := make([]v1.Run, 0, len(items))
 	for i := range items {
 		r := workerToRun(items[i])
 		if externalRef != "" && r.ExternalRef != externalRef {
-			continue
-		}
-		if parent != "" && r.Parent != parent {
 			continue
 		}
 		r.Output = ""

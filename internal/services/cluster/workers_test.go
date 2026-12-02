@@ -112,17 +112,34 @@ func (f *fakeAPIServer) serveWorkerItem(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	if hasSub && sub == "status" && r.Method == http.MethodPatch {
-		var ops []struct {
-			Op    string       `json:"op"`
-			Path  string       `json:"path"`
-			Value WorkerStatus `json:"value"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&ops); err != nil || len(ops) != 1 || ops[0].Path != "/status" {
-			w.WriteHeader(http.StatusBadRequest)
+	if hasSub && sub == "status" {
+		switch r.Method {
+		case http.MethodPatch:
+			var ops []struct {
+				Op    string       `json:"op"`
+				Path  string       `json:"path"`
+				Value WorkerStatus `json:"value"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&ops); err != nil || len(ops) != 1 || ops[0].Path != "/status" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			cur.Status = ops[0].Value
+		case http.MethodPut:
+			var next Worker
+			if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if next.Metadata.ResourceVersion != cur.Metadata.ResourceVersion {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			cur.Status = next.Status
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		cur.Status = ops[0].Value
 		cur.Metadata.ResourceVersion = f.nextRV()
 		f.workers[name] = cur
 		writeTestJSON(w, cur)

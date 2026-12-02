@@ -593,10 +593,9 @@ func TestResidentWorkerLifecycleAndMultiTurn(t *testing.T) {
 		t.Fatalf("turn 1 waiting run = %+v", got)
 	}
 
-	// Filter by parent works.
-	list, err := m.ListFiltered("", "lead-42")
-	if err != nil || len(list) != 1 || list[0].ID != run.ID {
-		t.Errorf("ListFiltered(lead-42) = %+v, %v", list, err)
+	list, err := m.List("")
+	if err != nil || len(list) != 1 || list[0].ID != run.ID || list[0].Parent != "lead-42" {
+		t.Errorf("List() = %+v, %v", list, err)
 	}
 
 	// Send message 1 (deduped). While durable status still reports last_seq=0,

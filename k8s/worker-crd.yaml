@@ -91,7 +91,6 @@ spec:
               properties:
                 seq:
                   type: integer
-                  format: int64
                 id:
                   type: string
                 text:
@@ -164,7 +163,5 @@ spec:
                 format: date-time
               deliveredSeq:
                 type: integer
-                format: int64
               eventsOffset:
                 type: integer
-                format: int64
