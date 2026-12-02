@@ -126,6 +126,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `docs/session-manager.md` describes session behavior.
   `docs/sandbox-egress-and-secrets.md` surveys open-source network egress
   control and credential-isolation proxies for coding agent sandboxes.
+  `docs/lead-and-workers.md` surveys MCP, A2A, and ACP and proposes how a
+  lead agent orchestrates worker agents through Nightshift.
 - `scripts/quality/`, `.golangci.yml`, and `.semgrep/` are the quality gate,
   run with `make gate` locally, by the agent Stop hook in
   `.agents/settings.json`, and in `.github/workflows/quality-gate.yml`.
