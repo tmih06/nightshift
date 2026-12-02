@@ -85,13 +85,15 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   halves apart: a frontend may not import the services, the services may not
   import a frontend, and the HTTP layer may not import the cluster.
 - The services: `internal/services/cluster` reads and changes the fleet with
-  `kubectl`, `session` owns the Herdr terminal sessions, `accounts` is the
+  `kubectl` (and talks directly to the in-cluster Kubernetes API over HTTPS for
+  `Worker` resources and controller `Lease`s), `session` owns the Herdr terminal sessions, `accounts` is the
   coding-agent accounts' data layer (nightshift-auth client, port-forwards,
   proxy usage), `checkout` is the pipeline that puts
   a pull request, issue, or branch on its own volume and a sandbox on it,
-  `runs` hands a task to a coding agent in such a sandbox and records how it
-  ended (the `/v1/runs` endpoints, for issue tracker adapters; see
-  `docs/api.md`),
+  `runs` reconciles `workers.nightshift.dev` resources under a
+  `coordination.k8s.io` Lease for both one-turn runs and multi-turn resident
+  `ompig-slim` workers (the `/v1/runs` and `/v1/runs/{id}/messages` endpoints;
+  see `docs/api.md`),
   `server` is the HTTP layer that implements the contract over interfaces,
   `live` answers it from the cluster, `daemon` runs it, `auth` is the library
   behind `cmd/nightshift-auth` (one file per agent's sign-in under

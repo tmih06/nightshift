@@ -121,7 +121,7 @@ replica per cluster; a restart loses nothing but the progress display.
 | Fleet | `GET /v1/fleet`, `/v1/fleet/watch`, `/v1/pods/{ns}/{name}/logs` | `internal/services/cluster`, through `live` |
 | Claims | `POST /v1/claims`, `GET` and `DELETE /v1/claims/{name}` | `internal/services/cluster` |
 | Checkouts | `POST /v1/checkouts`, `GET /v1/checkouts/{id}`, `/events`, `GET /v1/volumes`, `DELETE /v1/volumes/{name}`, `DELETE /v1/sandboxes/{name}` | `internal/services/checkout` |
-| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events` | `internal/services/runs` |
+| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `POST /v1/runs/{id}/messages` | `internal/services/runs` |
 | Terminals | `/v1/sandboxes/{name}/terminals`, `.../{address}/screen`, `.../input` | `internal/services/session` |
 | Accounts | `/v1/accounts` and its sub-resources | `internal/services/accounts` |
 
@@ -165,21 +165,32 @@ curl -H "Authorization: Bearer $NIGHTSHIFT_TOKEN" "$NIGHTSHIFT_API/v1/runs" -d '
 curl -N -H "Authorization: Bearer $NIGHTSHIFT_TOKEN" "$NIGHTSHIFT_API/v1/runs/$ID/events"
 ```
 
-Go adapters use `api/client`: `CreateRun`, `FollowRun`, `Runs`, `DeleteRun`.
+Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `DeleteRun`.
 
-- **States** are `queued`, `cloning`, `starting`, `working`, then `done` or
-  `failed`. `done` means the agent exited with status zero. Nothing checks
-  that it did the task, so an adapter that cares has to.
-- **The result** is `exitCode` and `output`, the last 16 KiB the agent
-  printed. The changes stay on the run's volume. The sandbox has no git
-  credential helper, so Nightshift does not push them or open a pull request.
+- **States** are `queued`, `cloning`, `starting`, `working`, `waiting`, `moving`,
+  then `done` or `failed`. `done` means the agent exited with status zero.
+  `waiting` means a resident worker finished its turn and is idle until a
+  message arrives (with `question` set when it needs an answer, or empty when
+  it reported and is ready for the next instruction).
+- **Resident workers.** Setting `resident: true` on an `ompig-slim` pool starts
+  a multi-turn durable worker backed by a `Worker` custom resource
+  (`workers.nightshift.dev`). `POST /v1/runs/{id}/messages` (`{text, id?}`)
+  appends a sequenced message to the worker's inbox; repeating the same `id`
+  returns the existing message with its original `seq`. Optional `parent` and
+  `name` fields give a worker a deterministic DNS-1123 name and let callers
+  filter `GET /v1/runs?parent=...`.
+- **The result** is `exitCode` and `output` (the last 16 KiB printed) for
+  finished runs, plus `turn`, `question`, `report`, `progress`, `branch`,
+  `diffStat`, and `node` for resident workers. The changes stay on the run's
+  volume. The sandbox has no git credential helper, so Nightshift does not push
+  them or open a pull request.
 - **Cleaning up** is the caller's job. The sandbox keeps running, and the
-  volume keeps its disk, until `DELETE /v1/runs/{id}`, which destroys both.
-  The TUI's Pods tab shows a run's sandbox, and its shell shows the agent
-  working.
-- **Asking twice** is safe with an `idempotencyKey`: it names the run's volume,
-  so the same key returns the same run until that run is deleted. Use a new key
-  to try the same ticket again.
+  volume keeps its disk, until `DELETE /v1/runs/{id}`, which destroys the
+  sandbox, volume, and `Worker` object. The TUI's Pods tab shows a run's
+  sandbox, and its shell shows the agent working.
+- **Asking twice** is safe with an `idempotencyKey` (or `parent` + `name`): it
+  names the Worker object, so the same identity returns the same run until it
+  is deleted. A different request under the same identity returns `conflict`.
 - **Approvals are off.** The agent runs with its skip-permissions flag, as
   nobody is there to answer, so the sandbox is what contains it. A prompt built
   from a ticket is untrusted text: an adapter decides whose tickets may start
@@ -188,11 +199,14 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `Runs`, `DeleteRun`.
   network only through the egress proxy. A host other than GitHub needs a rule
   in `k8s/egress.yaml`, or the clone fails with a 403. Private repositories on
   such a host also need their credential handling added; only GitHub has it.
-- **A restart** keeps every run, as its record is on its volume. A working
-  agent is picked up again. A run cut off before its agent started is marked
-  `failed`, because the prompt is not stored.
+- **A restart or failover** keeps every run and resident worker in Kubernetes
+  `Worker` objects. A `coordination.k8s.io` Lease
+  (`nightshift-worker-controller`) elects one active controller at a time, so a
+  restarted or newly elected leader reconciles every non-terminal Worker from
+  the Kubernetes objects alone.
 - **Limits.** Three runs are set up at a time and the rest wait as `queued`.
-  Working runs are not capped; the cluster's capacity is the limit.
+  Working runs share a bounded, rate-limited status reader; idle `waiting`
+  workers run no status execs until a new message arrives.
 
 ## Terminals
 

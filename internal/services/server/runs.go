@@ -21,6 +21,7 @@ func (s *Server) runRoutes() []route {
 		{method: http.MethodGet, pattern: "/v1/runs/{id}", handle: s.getRun},
 		{method: http.MethodDelete, pattern: "/v1/runs/{id}", handle: s.deleteRun},
 		{method: http.MethodGet, pattern: "/v1/runs/{id}/events", handle: s.watchRun},
+		{method: http.MethodPost, pattern: "/v1/runs/{id}/messages", handle: s.messageRun},
 	}
 }
 
@@ -49,9 +50,19 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := runs.List(r.URL.Query().Get("externalRef"))
+	q := r.URL.Query()
+	list, err := runs.List(q.Get("externalRef"))
 	if err != nil {
 		return fmt.Errorf("list runs: %w", err)
+	}
+	if parent := q.Get("parent"); parent != "" {
+		filtered := make([]v1.Run, 0, len(list))
+		for i := range list {
+			if list[i].Parent == parent {
+				filtered = append(filtered, list[i])
+			}
+		}
+		list = filtered
 	}
 	if list == nil {
 		list = []v1.Run{}
@@ -82,6 +93,26 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("delete run: %w", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) messageRun(w http.ResponseWriter, r *http.Request) error {
+	runs, err := need(s.cfg.Runs, "runs")
+	if err != nil {
+		return err
+	}
+	var req v1.RunMessageRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	if why := req.Problem(); why != "" {
+		return invalid(why)
+	}
+	msg, err := runs.Message(r.PathValue("id"), req)
+	if err != nil {
+		return fmt.Errorf("message run: %w", err)
+	}
+	writeJSON(w, http.StatusAccepted, msg)
 	return nil
 }
 

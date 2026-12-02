@@ -1,0 +1,372 @@
+package runs
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/services/checkout"
+	"github.com/tmih06/nightshift/internal/services/cluster"
+)
+
+const (
+	ompigSlimCommand = "ompig-slim"
+	workdeskSubdir   = "workdesk"
+
+	residentStatusMarker = "---STATUS---"
+	residentBranchMarker = "---BRANCH---"
+	residentDiffMarker   = "---DIFFSTAT---"
+)
+
+// deliverScript appends JSONL control messages to the resident worker's control
+// file inside the sandbox in one short-lived exec.
+const deliverScript = `d="$HOME/.nightshift/` + workdeskSubdir + `"
+mkdir -p "$d" && cat >> "$d/control.jsonl"`
+
+// residentAgentScript starts ompig-slim in resident durable mode, or resumes an
+// existing workdesk if the sandbox restarted on the same volume.
+func residentAgentScript(dir, id, model string) string {
+	qDir := checkout.Quote(dir)
+	qID := checkout.Quote(id)
+	qModel := checkout.Quote(model)
+	return strings.Join([]string{
+		"#!/usr/bin/env bash",
+		"set -u",
+		"d=" + stateDir,
+		`w="$d/` + workdeskSubdir + `"`,
+		`mkdir -p "$w"`,
+		`finish() { rc=$?; [ -f "$d/exit" ] || { echo "$rc" > "$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"; }; }`,
+		"trap finish EXIT",
+		"trap 'exit 129' HUP",
+		"trap 'exit 130' INT",
+		"trap 'exit 143' TERM",
+		"cd " + qDir + " || exit 1",
+		`p=$(cat "$d/` + promptFile + `")`,
+		`: > "$d/log"`,
+		`if [ -f "$w/job.json" ]; then`,
+		`  ompig-slim durable resume --resident --state "$w" --cwd ` + qDir +
+			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl"` +
+			` < /dev/null >> "$d/log" 2>&1 &`,
+		"else",
+		`  ompig-slim durable run --resident --state "$w" --cwd ` + qDir +
+			` --model ` + qModel + ` --request-id ` + qID +
+			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl" "$p"` +
+			` < /dev/null >> "$d/log" 2>&1 &`,
+		"fi",
+		"agent=$!",
+		`tail -n +1 -f --pid="$agent" "$d/log"`,
+		`wait "$agent"`,
+		"exit $?",
+		"",
+	}, "\n")
+}
+
+// residentStatusScript reads either the exit status or live durable status,
+// branch, and diff summary in one exec.
+func residentStatusScript(dir string) string {
+	qDir := checkout.Quote(dir)
+	return strings.Join([]string{
+		`d="$HOME/.nightshift"`,
+		`w="$d/` + workdeskSubdir + `"`,
+		`if [ -f "$d/exit" ]; then`,
+		`  printf 'EXIT:%s\n' "$(cat "$d/exit")"`,
+		`  tail -c 16384 "$d/log" 2>/dev/null`,
+		`  exit 0`,
+		`fi`,
+		`if [ ! -f "$d/run.sh" ]; then echo 'GONE'; exit 0; fi`,
+		`echo 'ALIVE'`,
+		`echo '` + residentStatusMarker + `'`,
+		`ompig-slim durable status --state "$w" --events-file "$w/events.jsonl" 2>/dev/null || true`,
+		`echo ''`,
+		`echo '` + residentBranchMarker + `'`,
+		`git -C ` + qDir + ` rev-parse --abbrev-ref HEAD 2>/dev/null || true`,
+		`echo '` + residentDiffMarker + `'`,
+		`git -C ` + qDir + ` diff --stat 2>/dev/null || true`,
+	}, "\n")
+}
+
+// controlLine is one JSONL record written to ompig-slim's control.jsonl.
+type controlLine struct {
+	Seq     int64  `json:"seq"`
+	ID      string `json:"id,omitempty"`
+	Content string `json:"content"`
+}
+
+func encodeControlMessages(msgs []cluster.WorkerInboxMessage) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for _, msg := range msgs {
+		if err := enc.Encode(controlLine{Seq: msg.Seq, ID: msg.ID, Content: msg.Text}); err != nil {
+			return nil, fmt.Errorf("encode control message %d: %w", msg.Seq, err)
+		}
+	}
+	return buf.Bytes(), nil
+}
+
+// residentStatus is the parsed reply of residentStatusScript.
+type residentStatus struct {
+	exited       bool
+	code         int
+	gone         bool
+	output       string
+	waiting      bool
+	turn         int
+	question     string
+	report       string
+	progress     *v1.RunProgress
+	branch       string
+	diffStat     string
+	lastSeq      int64
+	eventsOffset int64
+	errMsg       string
+}
+
+type durableStatusWire struct {
+	Turn         int                  `json:"turn"`
+	Waiting      bool                 `json:"waiting"`
+	Question     string               `json:"question"`
+	Report       string               `json:"report"`
+	FinalAnswer  string               `json:"final_answer"`
+	Progress     *durableProgressWire `json:"progress"`
+	LastSeq      int64                `json:"last_seq"`
+	LastSeqCamel int64                `json:"lastSeq"`
+	EventsOffset int64                `json:"events_offset"`
+	EventsCamel  int64                `json:"eventsOffset"`
+	Error        string               `json:"error"`
+}
+
+type durableProgressWire struct {
+	Revision         int      `json:"revision"`
+	Criteria         []string `json:"criteria"`
+	CompletedWork    []string `json:"completedWork"`
+	CompletedWorkSnk []string `json:"completed_work"`
+	CurrentStep      string   `json:"currentStep"`
+	CurrentStepSnk   string   `json:"current_step"`
+	Constraints      []string `json:"constraints"`
+	Decisions        []string `json:"decisions"`
+	Blockers         []string `json:"blockers"`
+	NextAction       string   `json:"nextAction"`
+	NextActionSnk    string   `json:"next_action"`
+}
+
+func (p *durableProgressWire) toRunProgress() *v1.RunProgress {
+	if p == nil {
+		return nil
+	}
+	completed := p.CompletedWork
+	if len(completed) == 0 {
+		completed = p.CompletedWorkSnk
+	}
+	step := p.CurrentStep
+	if step == "" {
+		step = p.CurrentStepSnk
+	}
+	next := p.NextAction
+	if next == "" {
+		next = p.NextActionSnk
+	}
+	return &v1.RunProgress{
+		Revision:      p.Revision,
+		Criteria:      p.Criteria,
+		CompletedWork: completed,
+		CurrentStep:   step,
+		Constraints:   p.Constraints,
+		Decisions:     p.Decisions,
+		Blockers:      p.Blockers,
+		NextAction:    next,
+	}
+}
+
+func parseResidentStatus(out []byte) (residentStatus, error) {
+	text := strings.ToValidUTF8(string(out), "")
+	first, rest, _ := strings.Cut(text, "\n")
+	switch {
+	case first == "GONE":
+		return residentStatus{gone: true}, nil
+	case strings.HasPrefix(first, "EXIT:"):
+		code, err := strconv.Atoi(strings.TrimPrefix(first, "EXIT:"))
+		if err != nil {
+			return residentStatus{}, fmt.Errorf("invalid resident exit status %q: %w", first, err)
+		}
+		return residentStatus{exited: true, code: code, output: rest}, nil
+	case first != "ALIVE":
+		return residentStatus{}, fmt.Errorf("unexpected resident status header %q", first)
+	}
+	return parseAliveResident(rest)
+}
+
+func parseAliveResident(body string) (residentStatus, error) {
+	statusJSON, afterStatus, ok := splitSection(body, residentStatusMarker, residentBranchMarker)
+	if !ok {
+		return residentStatus{}, nil
+	}
+	branchRaw, diffRaw, hasDiff := strings.Cut(afterStatus, residentDiffMarker)
+	var st residentStatus
+	st.branch = strings.TrimSpace(branchRaw)
+	if hasDiff {
+		st.diffStat = strings.TrimSpace(diffRaw)
+	}
+	statusJSON = strings.TrimSpace(statusJSON)
+	if statusJSON == "" {
+		return st, nil
+	}
+	var wire durableStatusWire
+	if err := json.Unmarshal([]byte(statusJSON), &wire); err != nil {
+		return residentStatus{}, fmt.Errorf("parse durable status: %w", err)
+	}
+	applyDurableWire(&st, wire)
+	return st, nil
+}
+
+func splitSection(body, startMarker, endMarker string) (section, rest string, ok bool) {
+	_, afterStart, found := strings.Cut(body, startMarker)
+	if !found {
+		return "", "", false
+	}
+	section, rest, _ = strings.Cut(afterStart, endMarker)
+	return section, rest, true
+}
+
+func applyDurableWire(st *residentStatus, wire durableStatusWire) {
+	st.turn = wire.Turn
+	st.waiting = wire.Waiting
+	st.question = wire.Question
+	st.report = wire.Report
+	if st.report == "" {
+		st.report = wire.FinalAnswer
+	}
+	st.progress = wire.Progress.toRunProgress()
+	st.lastSeq = max(wire.LastSeq, wire.LastSeqCamel)
+	st.eventsOffset = max(wire.EventsOffset, wire.EventsCamel)
+	st.errMsg = wire.Error
+}
+
+// statusReader shares one in-flight durable status exec per worker and
+// rate-limits repeated reads within a minimum interval.
+type statusReader struct {
+	exec        func(pod string, stdin []byte, args ...string) ([]byte, error)
+	look        chan struct{}
+	minInterval func() time.Duration
+
+	mu       sync.Mutex
+	inFlight map[string]*statusCall
+	cached   map[string]cachedStatus
+}
+
+type statusCall struct {
+	done chan struct{}
+	res  residentStatus
+	err  error
+}
+
+type cachedStatus struct {
+	at  time.Time
+	res residentStatus
+}
+
+func newStatusReader(execFn func(string, []byte, ...string) ([]byte, error), look chan struct{}, interval func() time.Duration) *statusReader {
+	return &statusReader{
+		exec:        execFn,
+		look:        look,
+		minInterval: interval,
+		inFlight:    map[string]*statusCall{},
+		cached:      map[string]cachedStatus{},
+	}
+}
+
+func (r *statusReader) Invalidate(id string) {
+	r.mu.Lock()
+	delete(r.cached, id)
+	r.mu.Unlock()
+}
+
+func (r *statusReader) Forget(id string) {
+	r.mu.Lock()
+	delete(r.cached, id)
+	r.mu.Unlock()
+}
+
+func (r *statusReader) Read(ctx context.Context, id, sandbox, dir string) (residentStatus, error) {
+	if st, call, hit := r.lookup(id); hit {
+		return st, nil
+	} else if call != nil {
+		return waitStatusCall(ctx, call)
+	}
+	call := &statusCall{done: make(chan struct{})}
+	r.mu.Lock()
+	if existing, ok := r.inFlight[id]; ok {
+		r.mu.Unlock()
+		return waitStatusCall(ctx, existing)
+	}
+	r.inFlight[id] = call
+	r.mu.Unlock()
+
+	res, err := r.runExec(ctx, sandbox, dir)
+	call.res, call.err = res, err
+	close(call.done)
+
+	r.mu.Lock()
+	delete(r.inFlight, id)
+	if err == nil {
+		r.cached[id] = cachedStatus{at: time.Now(), res: res}
+	}
+	r.mu.Unlock()
+	return res, err
+}
+
+func (r *statusReader) lookup(id string) (residentStatus, *statusCall, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if call, ok := r.inFlight[id]; ok {
+		return residentStatus{}, call, false
+	}
+	if c, ok := r.cached[id]; ok && time.Since(c.at) < r.minInterval() {
+		return c.res, nil, true
+	}
+	return residentStatus{}, nil, false
+}
+
+func waitStatusCall(ctx context.Context, call *statusCall) (residentStatus, error) {
+	select {
+	case <-call.done:
+		return call.res, call.err
+	case <-ctx.Done():
+		return residentStatus{}, fmt.Errorf("wait for status read: %w", ctx.Err())
+	}
+}
+
+func (r *statusReader) runExec(ctx context.Context, sandbox, dir string) (residentStatus, error) {
+	select {
+	case r.look <- struct{}{}:
+	case <-ctx.Done():
+		return residentStatus{}, fmt.Errorf("acquire status slot: %w", ctx.Err())
+	}
+	defer func() { <-r.look }()
+	out, err := r.exec(sandbox, nil, "sh", "-c", residentStatusScript(dir))
+	if err != nil {
+		return residentStatus{}, fmt.Errorf("exec durable status: %w", err)
+	}
+	return parseResidentStatus(out)
+}
+
+func residentLaunchModel(pool, template, requested string) (string, error) {
+	h := checkout.ForPool(pool, template, "")
+	if h.Command != ompigSlimCommand {
+		return "", &checkout.InvalidError{Reason: "resident workers require an ompig-slim pool"}
+	}
+	model := strings.TrimSpace(requested)
+	if model == "" && len(h.Models) > 0 {
+		model = h.Models[0].ID
+	}
+	if model == "" {
+		return "", &checkout.InvalidError{Reason: "resident ompig-slim worker requires a model"}
+	}
+	return model, nil
+}

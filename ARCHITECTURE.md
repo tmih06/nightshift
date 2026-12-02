@@ -361,29 +361,34 @@ being worthless off the proxy path, not on network restriction. Tightening
 templates to proxy-only egress is possible through the template
 `networkPolicy` field but will break any tool the proxy rules do not cover.
 
-## Runs
+## Runs and workers
 
-A run is a task given to a coding agent through `/v1/runs`. It is how work from
-outside, such as an issue tracker's tickets, reaches the fleet: an adapter per
-tracker calls the API, and the services never learn which tracker it is.
+A run hands a task to a coding agent through `/v1/runs`. Plain runs are
+one-turn `Worker` custom resources (`workers.nightshift.dev`, defined in
+`k8s/worker-crd.yaml`); resident `ompig-slim` workers stay alive across turns
+and accept follow-up instructions on `POST /v1/runs/{id}/messages`.
 
 ```mermaid
 flowchart LR
-  Adapter[Adapter] -->|POST /v1/runs| Runs[internal/services/runs]
-  Runs --> PVC[Volume run-..., holding the run's record]
+  Caller[Adapter or Lead] -->|POST /v1/runs and messages| API[nightshiftd]
+  API <-->|HTTPS Worker CRs| KAPI[(Kubernetes API)]
+  Ctl[Lease-elected Worker controller] <--> KAPI
+  Ctl --> PVC[Volume for clone]
   Job[Clone Job] -->|any https git host the proxy allows| PVC
-  Runs --> Sandbox[Sandbox from the pool's template]
+  Ctl --> Sandbox[Sandbox from the pool's template]
   PVC --> Sandbox
-  Sandbox -->|exit status and output| Runs
+  Sandbox -->|one-shot status exec| Ctl
 ```
 
-It reuses the checkout's clone Job and volume sandbox. The agent runs in its
-non-interactive mode from a script that `hc run` starts in a new terminal, so it
-shows in the Pods tab like any other, and the services keep no connection to the
-sandbox open. The script leaves the exit status in a file,
-which the services poll with `kubectl exec`. The run's record is an annotation
-on its volume, so a restarted server finds it again and needs no new
-permission. See `docs/api.md` for the contract and its limits.
+It reuses the checkout's clone Job and volume sandbox. The agent starts through
+one-shot `hc run --bg` in a new terminal, so it shows in the Pods tab like any
+other and the services keep no connection to the sandbox open. A
+`coordination.k8s.io` Lease (`nightshift-worker-controller`) ensures only one
+controller reconciles Workers at a time; in-cluster it reads and writes Workers
+and the Lease over HTTPS with zero `kubectl` processes, shares rate-limited
+status execs while a worker is active, and runs zero status execs while a
+resident worker is idle in `waiting`. See `docs/api.md` for the contract and
+its limits.
 
 ## Operating the cluster
 
