@@ -372,6 +372,14 @@ func (m *Manager) applyResidentStatus(wctx context.Context, e *entry, w cluster.
 		})
 		return true
 	}
+	if st.status == "unanswered" {
+		why := st.errMsg
+		if why == "" {
+			why = "the resident worker ended unanswered"
+		}
+		m.fail(wctx, e, why)
+		return true
+	}
 	node := m.resolveNode(w.Status.Node, w.Status.Sandbox)
 	if st.waiting && st.lastSeq >= w.Status.DeliveredSeq {
 		if fresh, ok := m.fetchWorker(wctx, w.Metadata.Name); ok && hasUndelivered(fresh) {

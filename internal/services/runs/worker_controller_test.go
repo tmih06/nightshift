@@ -740,6 +740,43 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	if !strings.Contains(second, "durable|resume|--resident|") {
 		t.Errorf("second boot args = %q, want durable resume --resident", second)
 	}
+	if strings.Contains(second, "|--cwd|") {
+		t.Errorf("durable resume must not pass --cwd, got %q", second)
+	}
+}
+
+func TestParseResidentStatusMatchesOmpigSlimWireFormat(t *testing.T) {
+	raw := "ALIVE\n" +
+		residentStatusMarker + "\n" +
+		`{"request_id":"wk-1","status":"done","answer":"recalled COBALT-7491","progress":{"present":true,"checkpoint":{"assignmentRequestId":"wk-1","revision":2,"criteria":["done"],"completedWork":["step1"],"currentStep":"verify","constraints":[],"decisions":[],"blockers":[],"nextAction":"report"}},"turn":2,"waiting":true,"question":"","last_seq":1,"events_offset":485}` + "\n" +
+		residentBranchMarker + "\n" +
+		"nightshift/wk-1\n" +
+		residentDiffMarker + "\n" +
+		" 1 file changed, 3 insertions(+)\n"
+	st, err := parseResidentStatus([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.report != "recalled COBALT-7491" || st.turn != 2 || !st.waiting || st.lastSeq != 1 || st.eventsOffset != 485 {
+		t.Errorf("parsed status = %+v", st)
+	}
+	if st.progress == nil || st.progress.Revision != 2 || st.progress.CurrentStep != "verify" {
+		t.Errorf("parsed progress = %+v", st.progress)
+	}
+	if st.branch != "nightshift/wk-1" || st.diffStat != "1 file changed, 3 insertions(+)" {
+		t.Errorf("parsed git fields = branch:%q diff:%q", st.branch, st.diffStat)
+	}
+
+	unanswered := "ALIVE\n" + residentStatusMarker + "\n" +
+		`{"request_id":"wk-1","status":"unanswered","reason":"model_error","progress":{"present":false},"turn":1,"waiting":false,"question":"","last_seq":0,"events_offset":0}` + "\n" +
+		residentBranchMarker + "\nmain\n" + residentDiffMarker + "\n"
+	st2, err := parseResidentStatus([]byte(unanswered))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.status != "unanswered" || st2.errMsg != "model_error" || st2.progress != nil {
+		t.Errorf("parsed unanswered = %+v", st2)
+	}
 }
 
 func TestStaleSnapshotNeverRevertsWorkerStatus(t *testing.T) {

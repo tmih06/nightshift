@@ -50,7 +50,7 @@ func residentAgentScript(dir, id, model string) string {
 		`p=$(cat "$d/` + promptFile + `")`,
 		`: > "$d/log"`,
 		`if [ -f "$w/job.json" ]; then`,
-		`  ompig-slim durable resume --resident --state "$w" --cwd ` + qDir +
+		`  ompig-slim durable resume --resident --state "$w"` +
 			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl"` +
 			` < /dev/null >> "$d/log" 2>&1 &`,
 		"else",
@@ -116,6 +116,7 @@ type residentStatus struct {
 	code         int
 	gone         bool
 	output       string
+	status       string
 	waiting      bool
 	turn         int
 	question     string
@@ -129,9 +130,11 @@ type residentStatus struct {
 }
 
 type durableStatusWire struct {
+	Status       string               `json:"status"`
 	Turn         int                  `json:"turn"`
 	Waiting      bool                 `json:"waiting"`
 	Question     string               `json:"question"`
+	Answer       string               `json:"answer"`
 	Report       string               `json:"report"`
 	FinalAnswer  string               `json:"final_answer"`
 	Progress     *durableProgressWire `json:"progress"`
@@ -139,49 +142,76 @@ type durableStatusWire struct {
 	LastSeqCamel int64                `json:"lastSeq"`
 	EventsOffset int64                `json:"events_offset"`
 	EventsCamel  int64                `json:"eventsOffset"`
+	Reason       string               `json:"reason"`
 	Error        string               `json:"error"`
 }
 
 type durableProgressWire struct {
-	Revision         int      `json:"revision"`
-	Criteria         []string `json:"criteria"`
-	CompletedWork    []string `json:"completedWork"`
-	CompletedWorkSnk []string `json:"completed_work"`
-	CurrentStep      string   `json:"currentStep"`
-	CurrentStepSnk   string   `json:"current_step"`
-	Constraints      []string `json:"constraints"`
-	Decisions        []string `json:"decisions"`
-	Blockers         []string `json:"blockers"`
-	NextAction       string   `json:"nextAction"`
-	NextActionSnk    string   `json:"next_action"`
+	Present          bool                 `json:"present"`
+	Checkpoint       *durableProgressWire `json:"checkpoint"`
+	Revision         int                  `json:"revision"`
+	Criteria         []string             `json:"criteria"`
+	CompletedWork    []string             `json:"completedWork"`
+	CompletedWorkSnk []string             `json:"completed_work"`
+	CurrentStep      string               `json:"currentStep"`
+	CurrentStepSnk   string               `json:"current_step"`
+	Constraints      []string             `json:"constraints"`
+	Decisions        []string             `json:"decisions"`
+	Blockers         []string             `json:"blockers"`
+	NextAction       string               `json:"nextAction"`
+	NextActionSnk    string               `json:"next_action"`
 }
 
 func (p *durableProgressWire) toRunProgress() *v1.RunProgress {
 	if p == nil {
 		return nil
 	}
-	completed := p.CompletedWork
-	if len(completed) == 0 {
-		completed = p.CompletedWorkSnk
+	if p.Checkpoint != nil {
+		if !p.Present {
+			return nil
+		}
+		return p.Checkpoint.toRunProgress()
 	}
-	step := p.CurrentStep
-	if step == "" {
-		step = p.CurrentStepSnk
-	}
-	next := p.NextAction
-	if next == "" {
-		next = p.NextActionSnk
-	}
-	return &v1.RunProgress{
+	rp := &v1.RunProgress{
 		Revision:      p.Revision,
 		Criteria:      p.Criteria,
-		CompletedWork: completed,
-		CurrentStep:   step,
+		CompletedWork: firstSlice(p.CompletedWork, p.CompletedWorkSnk),
+		CurrentStep:   firstString(p.CurrentStep, p.CurrentStepSnk),
 		Constraints:   p.Constraints,
 		Decisions:     p.Decisions,
 		Blockers:      p.Blockers,
-		NextAction:    next,
+		NextAction:    firstString(p.NextAction, p.NextActionSnk),
 	}
+	if isProgressEmpty(rp) {
+		return nil
+	}
+	return rp
+}
+
+func firstSlice(a, b []string) []string {
+	if len(a) > 0 {
+		return a
+	}
+	return b
+}
+
+func firstString(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func isProgressEmpty(rp *v1.RunProgress) bool {
+	if rp.Revision != 0 || rp.CurrentStep != "" || rp.NextAction != "" {
+		return false
+	}
+	for _, list := range [][]string{rp.Criteria, rp.CompletedWork, rp.Constraints, rp.Decisions, rp.Blockers} {
+		if len(list) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func parseResidentStatus(out []byte) (residentStatus, error) {
@@ -235,17 +265,24 @@ func splitSection(body, startMarker, endMarker string) (section, rest string, ok
 }
 
 func applyDurableWire(st *residentStatus, wire durableStatusWire) {
+	st.status = wire.Status
 	st.turn = wire.Turn
 	st.waiting = wire.Waiting
 	st.question = wire.Question
-	st.report = wire.Report
+	st.report = wire.Answer
+	if st.report == "" {
+		st.report = wire.Report
+	}
 	if st.report == "" {
 		st.report = wire.FinalAnswer
 	}
 	st.progress = wire.Progress.toRunProgress()
 	st.lastSeq = max(wire.LastSeq, wire.LastSeqCamel)
 	st.eventsOffset = max(wire.EventsOffset, wire.EventsCamel)
-	st.errMsg = wire.Error
+	st.errMsg = wire.Reason
+	if st.errMsg == "" {
+		st.errMsg = wire.Error
+	}
 }
 
 // statusReader shares one in-flight durable status exec per worker and
