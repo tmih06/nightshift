@@ -25,8 +25,8 @@ type WorkerStore interface {
 	List(ctx context.Context) ([]cluster.Worker, error)
 	Get(ctx context.Context, name string) (cluster.Worker, error)
 	Create(ctx context.Context, w cluster.Worker) (cluster.Worker, bool, error)
-	PatchInbox(ctx context.Context, name, resourceVersion string, inbox []cluster.WorkerInboxMessage) (cluster.Worker, error)
-	UpdateStatus(ctx context.Context, name string, status cluster.WorkerStatus) (cluster.Worker, error)
+	PatchInbox(ctx context.Context, name, resourceVersion string, inbox []cluster.WorkerInboxMessage, seen []cluster.WorkerMessageReceipt) (cluster.Worker, error)
+	UpdateStatus(ctx context.Context, name, resourceVersion string, status cluster.WorkerStatus) (cluster.Worker, error)
 	Delete(ctx context.Context, name string) error
 }
 
@@ -121,16 +121,21 @@ func (s *clusterWorkerStore) Create(ctx context.Context, w cluster.Worker) (clus
 	return created, ok, nil
 }
 
-func (s *clusterWorkerStore) PatchInbox(ctx context.Context, name, resourceVersion string, inbox []cluster.WorkerInboxMessage) (cluster.Worker, error) {
-	w, err := s.kc.PatchWorkerInbox(ctx, name, resourceVersion, inbox)
+func (s *clusterWorkerStore) PatchInbox(
+	ctx context.Context,
+	name, resourceVersion string,
+	inbox []cluster.WorkerInboxMessage,
+	seen []cluster.WorkerMessageReceipt,
+) (cluster.Worker, error) {
+	w, err := s.kc.PatchWorkerInbox(ctx, name, resourceVersion, inbox, seen)
 	if err != nil {
 		return cluster.Worker{}, fmt.Errorf("patch inbox of %s: %w", name, err)
 	}
 	return w, nil
 }
 
-func (s *clusterWorkerStore) UpdateStatus(ctx context.Context, name string, status cluster.WorkerStatus) (cluster.Worker, error) {
-	w, err := s.kc.UpdateWorkerStatus(ctx, name, status)
+func (s *clusterWorkerStore) UpdateStatus(ctx context.Context, name, resourceVersion string, status cluster.WorkerStatus) (cluster.Worker, error) {
+	w, err := s.kc.UpdateWorkerStatus(ctx, name, resourceVersion, status)
 	if err != nil {
 		return cluster.Worker{}, fmt.Errorf("update status of %s: %w", name, err)
 	}
@@ -203,6 +208,7 @@ func (s *legacyWorkerStore) List(_ context.Context) ([]cluster.Worker, error) {
 		if existing, ok := s.workers[name]; ok && existing.Spec.Prompt != "" {
 			w.Spec.Prompt = existing.Spec.Prompt
 			w.Inbox = existing.Inbox
+			w.SeenMessages = existing.SeenMessages
 		}
 		s.workers[name] = w
 		out = append(out, w)
@@ -240,7 +246,12 @@ func (s *legacyWorkerStore) Create(_ context.Context, w cluster.Worker) (cluster
 	return w, true, nil
 }
 
-func (s *legacyWorkerStore) PatchInbox(_ context.Context, name, _ string, inbox []cluster.WorkerInboxMessage) (cluster.Worker, error) {
+func (s *legacyWorkerStore) PatchInbox(
+	_ context.Context,
+	name, _ string,
+	inbox []cluster.WorkerInboxMessage,
+	seen []cluster.WorkerMessageReceipt,
+) (cluster.Worker, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w, ok := s.workers[name]
@@ -248,11 +259,12 @@ func (s *legacyWorkerStore) PatchInbox(_ context.Context, name, _ string, inbox 
 		return cluster.Worker{}, errors.New("(NotFound)")
 	}
 	w.Inbox = append([]cluster.WorkerInboxMessage(nil), inbox...)
+	w.SeenMessages = append([]cluster.WorkerMessageReceipt(nil), seen...)
 	s.workers[name] = w
 	return w, nil
 }
 
-func (s *legacyWorkerStore) UpdateStatus(_ context.Context, name string, st cluster.WorkerStatus) (cluster.Worker, error) {
+func (s *legacyWorkerStore) UpdateStatus(_ context.Context, name, _ string, st cluster.WorkerStatus) (cluster.Worker, error) {
 	s.mu.Lock()
 	w, ok := s.workers[name]
 	if !ok {

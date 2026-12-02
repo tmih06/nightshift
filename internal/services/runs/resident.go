@@ -25,9 +25,15 @@ const (
 )
 
 // deliverScript appends JSONL control messages to the resident worker's control
-// file inside the sandbox in one short-lived exec.
-const deliverScript = `d="$HOME/.nightshift/` + workdeskSubdir + `"
-mkdir -p "$d" && cat >> "$d/control.jsonl"`
+// file inside the sandbox in one short-lived exec. If an interrupted write left
+// a partial line without a trailing newline, it isolates that fragment first so
+// the retried JSONL line parses cleanly.
+const deliverScript = `set -e
+d="$HOME/.nightshift/` + workdeskSubdir + `"
+f="$d/control.jsonl"
+mkdir -p "$d"
+if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l)" -eq 0 ]; then printf '\n' >> "$f"; fi
+cat >> "$f"`
 
 // residentAgentScript starts ompig-slim in resident durable mode, or resumes an
 // existing workdesk if the sandbox restarted on the same volume.
@@ -56,7 +62,7 @@ func residentAgentScript(dir, id, model string) string {
 		"else",
 		`  ompig-slim durable run --resident --state "$w" --cwd ` + qDir +
 			` --model ` + qModel + ` --request-id ` + qID +
-			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl" "$p"` +
+			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl" -- "$p"` +
 			` < /dev/null >> "$d/log" 2>&1 &`,
 		"fi",
 		"agent=$!",
@@ -237,7 +243,7 @@ func parseAliveResident(body string) (residentStatus, error) {
 	if !ok {
 		return residentStatus{}, nil
 	}
-	branchRaw, diffRaw, hasDiff := strings.Cut(afterStatus, residentDiffMarker)
+	branchRaw, diffRaw, hasDiff := splitMarkerLine(afterStatus, residentDiffMarker)
 	var st residentStatus
 	st.branch = strings.TrimSpace(branchRaw)
 	if hasDiff {
@@ -256,12 +262,38 @@ func parseAliveResident(body string) (residentStatus, error) {
 }
 
 func splitSection(body, startMarker, endMarker string) (section, rest string, ok bool) {
-	_, afterStart, found := strings.Cut(body, startMarker)
+	_, afterStart, found := splitMarkerLine(body, startMarker)
 	if !found {
 		return "", "", false
 	}
-	section, rest, _ = strings.Cut(afterStart, endMarker)
+	section, rest, _ = splitMarkerLine(afterStart, endMarker)
 	return section, rest, true
+}
+
+// splitMarkerLine splits text on the first standalone line matching marker,
+// ignoring occurrences embedded inside JSON payloads or other text.
+func splitMarkerLine(text, marker string) (before, after string, found bool) {
+	pos := 0
+	for pos <= len(text) {
+		end := strings.IndexByte(text[pos:], '\n')
+		var line string
+		var next int
+		if end < 0 {
+			line = text[pos:]
+			next = len(text)
+		} else {
+			line = text[pos : pos+end]
+			next = pos + end + 1
+		}
+		if strings.TrimSuffix(line, "\r") == marker {
+			return text[:pos], text[next:], true
+		}
+		if end < 0 {
+			break
+		}
+		pos = next
+	}
+	return text, "", false
 }
 
 func applyDurableWire(st *residentStatus, wire durableStatusWire) {
@@ -320,28 +352,29 @@ func newStatusReader(execFn func(string, []byte, ...string) ([]byte, error), loo
 
 func (r *statusReader) Invalidate(id string) {
 	r.mu.Lock()
+	delete(r.inFlight, id)
 	delete(r.cached, id)
 	r.mu.Unlock()
 }
 
 func (r *statusReader) Forget(id string) {
 	r.mu.Lock()
+	delete(r.inFlight, id)
 	delete(r.cached, id)
 	r.mu.Unlock()
 }
 
 func (r *statusReader) Read(ctx context.Context, id, sandbox, dir string) (residentStatus, error) {
-	if st, call, hit := r.lookup(id); hit {
-		return st, nil
-	} else if call != nil {
-		return waitStatusCall(ctx, call)
-	}
-	call := &statusCall{done: make(chan struct{})}
 	r.mu.Lock()
 	if existing, ok := r.inFlight[id]; ok {
 		r.mu.Unlock()
 		return waitStatusCall(ctx, existing)
 	}
+	if c, ok := r.cached[id]; ok && time.Since(c.at) < r.minInterval() {
+		r.mu.Unlock()
+		return c.res, nil
+	}
+	call := &statusCall{done: make(chan struct{})}
 	r.inFlight[id] = call
 	r.mu.Unlock()
 
@@ -350,24 +383,14 @@ func (r *statusReader) Read(ctx context.Context, id, sandbox, dir string) (resid
 	close(call.done)
 
 	r.mu.Lock()
-	delete(r.inFlight, id)
-	if err == nil {
-		r.cached[id] = cachedStatus{at: time.Now(), res: res}
+	if r.inFlight[id] == call {
+		delete(r.inFlight, id)
+		if err == nil {
+			r.cached[id] = cachedStatus{at: time.Now(), res: res}
+		}
 	}
 	r.mu.Unlock()
 	return res, err
-}
-
-func (r *statusReader) lookup(id string) (residentStatus, *statusCall, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if call, ok := r.inFlight[id]; ok {
-		return residentStatus{}, call, false
-	}
-	if c, ok := r.cached[id]; ok && time.Since(c.at) < r.minInterval() {
-		return c.res, nil, true
-	}
-	return residentStatus{}, nil, false
 }
 
 func waitStatusCall(ctx context.Context, call *statusCall) (residentStatus, error) {

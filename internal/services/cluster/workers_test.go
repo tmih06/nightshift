@@ -1,10 +1,12 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,11 +17,13 @@ import (
 )
 
 type fakeAPIServer struct {
-	mu      sync.Mutex
-	rv      int
-	workers map[string]Worker
-	leases  map[string]k8sLease
-	nodes   map[string]string
+	mu           sync.Mutex
+	rv           int
+	workers      map[string]Worker
+	leases       map[string]k8sLease
+	nodes        map[string]string
+	pageLimit    int // when > 0, overrides query limit for pagination tests
+	oversizedGet bool
 }
 
 func newFakeAPIServer(t *testing.T) (*fakeAPIServer, *KubeClient) {
@@ -80,11 +84,43 @@ func writeTestJSON(w http.ResponseWriter, v any) {
 func (f *fakeAPIServer) serveWorkersCollection(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		items := make([]Worker, 0, len(f.workers))
+		if f.oversizedGet {
+			if _, err := w.Write(bytes.Repeat([]byte("a"), maxAPIReply+1)); err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+			return
+		}
+		names := make([]string, 0, len(f.workers))
 		for k := range f.workers {
+			names = append(names, k)
+		}
+		slices.Sort(names)
+		start := 0
+		if cont := r.URL.Query().Get("continue"); cont != "" {
+			if idx, err := strconv.Atoi(cont); err == nil && idx >= 0 && idx <= len(names) {
+				start = idx
+			}
+		}
+		limit := len(names)
+		if q := r.URL.Query().Get("limit"); q != "" {
+			if n, err := strconv.Atoi(q); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		if f.pageLimit > 0 && f.pageLimit < limit {
+			limit = f.pageLimit
+		}
+		end := min(start+limit, len(names))
+		items := make([]Worker, 0, end-start)
+		for _, k := range names[start:end] {
 			items = append(items, f.workers[k])
 		}
-		writeTestJSON(w, workerList{Items: items})
+		var list workerList
+		list.Items = items
+		if end < len(names) {
+			list.Metadata.Continue = strconv.Itoa(end)
+		}
+		writeTestJSON(w, list)
 	case http.MethodPost:
 		var wk Worker
 		if err := json.NewDecoder(r.Body).Decode(&wk); err != nil {
@@ -153,7 +189,8 @@ func (f *fakeAPIServer) serveWorkerItem(w http.ResponseWriter, r *http.Request) 
 			Metadata struct {
 				ResourceVersion string `json:"resourceVersion"`
 			} `json:"metadata"`
-			Inbox []WorkerInboxMessage `json:"inbox"`
+			Inbox        []WorkerInboxMessage   `json:"inbox"`
+			SeenMessages []WorkerMessageReceipt `json:"seenMessages"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -164,6 +201,9 @@ func (f *fakeAPIServer) serveWorkerItem(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		cur.Inbox = patch.Inbox
+		if patch.SeenMessages != nil {
+			cur.SeenMessages = patch.SeenMessages
+		}
 		cur.Metadata.ResourceVersion = f.nextRV()
 		f.workers[name] = cur
 		writeTestJSON(w, cur)
@@ -261,22 +301,28 @@ func TestKubeClientWorkersCRUDAndOptimisticConcurrency(t *testing.T) {
 
 	// Patch inbox with current RV succeeds; stale RV returns Conflict.
 	msg := WorkerInboxMessage{Seq: 1, ID: "m1", Text: "hello", CreatedAt: now}
-	patched, err := kc.PatchWorkerInbox(ctx, "wk-1", created.Metadata.ResourceVersion, []WorkerInboxMessage{msg})
-	if err != nil || len(patched.Inbox) != 1 || patched.Inbox[0].Seq != 1 {
-		t.Fatalf("PatchWorkerInbox = %+v, %v", patched.Inbox, err)
+	seen := []WorkerMessageReceipt{{ID: "old-0", Seq: 0, CreatedAt: now}}
+	patched, err := kc.PatchWorkerInbox(ctx, "wk-1", created.Metadata.ResourceVersion, []WorkerInboxMessage{msg}, seen)
+	if err != nil || len(patched.Inbox) != 1 || patched.Inbox[0].Seq != 1 || len(patched.SeenMessages) != 1 {
+		t.Fatalf("PatchWorkerInbox = inbox:%+v seen:%+v, %v", patched.Inbox, patched.SeenMessages, err)
 	}
-	if _, err := kc.PatchWorkerInbox(ctx, "wk-1", created.Metadata.ResourceVersion, []WorkerInboxMessage{msg}); !IsConflict(err) {
+	if _, err := kc.PatchWorkerInbox(ctx, "wk-1", created.Metadata.ResourceVersion, []WorkerInboxMessage{msg}, nil); !IsConflict(err) {
 		t.Errorf("stale PatchWorkerInbox err = %v, want conflict", err)
 	}
 
-	// UpdateWorkerStatus replaces entire /status, clearing previous Question.
-	st := created.Status
+	// UpdateWorkerStatus enforces resourceVersion CAS and replaces entire /status.
+	st := patched.Status
 	st.State, st.Question = v1.RunWaiting, "need input?"
-	if _, err := kc.UpdateWorkerStatus(ctx, "wk-1", st); err != nil {
+	if _, err := kc.UpdateWorkerStatus(ctx, "wk-1", created.Metadata.ResourceVersion, st); !IsConflict(err) {
+		t.Errorf("stale UpdateWorkerStatus err = %v, want conflict", err)
+	}
+	waiting, err := kc.UpdateWorkerStatus(ctx, "wk-1", patched.Metadata.ResourceVersion, st)
+	if err != nil {
 		t.Fatal(err)
 	}
+	st = waiting.Status
 	st.State, st.Question = v1.RunWorking, ""
-	updated, err := kc.UpdateWorkerStatus(ctx, "wk-1", st)
+	updated, err := kc.UpdateWorkerStatus(ctx, "wk-1", waiting.Metadata.ResourceVersion, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,5 +401,40 @@ func TestKubeClientLeaseAcquireRenewTakeoverAndRelease(t *testing.T) {
 	held, err = kc.AcquireOrRenewLease(ctx, leaseName, "pod-a", 15*time.Second)
 	if err != nil || !held {
 		t.Fatalf("pod-a acquire after release = %v, %v", held, err)
+	}
+}
+
+func TestKubeClientListWorkersPaginatesContinueTokens(t *testing.T) {
+	f, kc := newFakeAPIServer(t)
+	f.mu.Lock()
+	f.pageLimit = 2
+	for i := range 5 {
+		name := "wk-" + strconv.Itoa(i)
+		w := Worker{Metadata: WorkerMetadata{Name: name}}
+		if i == 2 {
+			w.Metadata.DeletionTimestamp = "2026-12-02T00:00:00Z"
+		}
+		f.workers[name] = w
+	}
+	f.mu.Unlock()
+
+	got, err := kc.ListWorkers(context.Background())
+	if err != nil {
+		t.Fatalf("ListWorkers paginated: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("ListWorkers len = %d, want 4 active workers across 3 pages", len(got))
+	}
+}
+
+func TestKubeClientRejectsOversizedAPIReply(t *testing.T) {
+	f, kc := newFakeAPIServer(t)
+	f.mu.Lock()
+	f.oversizedGet = true
+	f.mu.Unlock()
+
+	_, err := kc.ListWorkers(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("ListWorkers oversized err = %v, want explicit size limit error", err)
 	}
 }

@@ -98,6 +98,22 @@ spec:
                 createdAt:
                   type: string
                   format: date-time
+          seenMessages:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - seq
+              - createdAt
+              properties:
+                id:
+                  type: string
+                seq:
+                  type: integer
+                createdAt:
+                  type: string
+                  format: date-time
           status:
             type: object
             properties:
@@ -159,6 +175,9 @@ spec:
                 type: string
                 format: date-time
               startedAt:
+                type: string
+                format: date-time
+              turnStartedAt:
                 type: string
                 format: date-time
               deliveredSeq:

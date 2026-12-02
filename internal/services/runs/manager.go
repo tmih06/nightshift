@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -39,6 +40,7 @@ const (
 	releaseTimeout       = 2 * time.Second
 
 	maxInboxMessages = 100
+	maxSeenMessages  = 1000
 	maxInboxRetries  = 8
 )
 
@@ -183,7 +185,7 @@ func (m *Manager) runAsLeader() {
 	leadCtx, leadCancel := context.WithCancel(m.ctx)
 	var leadWG sync.WaitGroup
 	m.isLeader.Store(true)
-	leadWG.Go(func() { m.reconcileLoop(leadCtx) })
+	leadWG.Go(func() { m.reconcileLoop(leadCtx, &leadWG) })
 	defer func() {
 		m.isLeader.Store(false)
 		leadCancel()
@@ -193,6 +195,9 @@ func (m *Manager) runAsLeader() {
 			log.Debug("could not release worker controller lease", "err", err)
 		}
 		relCancel()
+		if m.ctx.Err() == nil && m.hasActiveEntries() {
+			m.ensureWatcherSync()
+		}
 	}()
 	for pause(m.ctx, m.leaseRenew) {
 		held, err := m.lease.AcquireOrRenew(m.ctx, workerLeaseName, m.holder, m.leaseDuration)
@@ -209,16 +214,17 @@ func (m *Manager) runAsLeader() {
 	}
 }
 
-func (m *Manager) reconcileLoop(leadCtx context.Context) {
+func (m *Manager) reconcileLoop(leadCtx context.Context, wg *sync.WaitGroup) {
 	for {
-		m.reconcileOnce(leadCtx)
+		m.reconcileOnce(leadCtx, wg)
 		if !waitPollOrInbox(leadCtx, m.poll, m.kick) {
 			return
 		}
 	}
 }
 
-func (m *Manager) reconcileOnce(leadCtx context.Context) {
+func (m *Manager) reconcileOnce(leadCtx context.Context, wg *sync.WaitGroup) {
+	before := m.snapshotEntries()
 	items, err := m.workers.List(leadCtx)
 	if err != nil {
 		if leadCtx.Err() == nil {
@@ -231,10 +237,10 @@ func (m *Manager) reconcileOnce(leadCtx context.Context) {
 		seen[items[i].Metadata.Name] = true
 		e := m.syncEntry(items[i])
 		if shouldReconcile(items[i]) {
-			m.scheduleWorker(leadCtx, e)
+			m.scheduleWorker(leadCtx, wg, e)
 		}
 	}
-	m.pruneDeleted(seen)
+	m.pruneDeleted(before, seen)
 }
 
 func shouldReconcile(w cluster.Worker) bool {
@@ -248,7 +254,7 @@ func shouldReconcile(w cluster.Worker) bool {
 	}
 }
 
-func (m *Manager) scheduleWorker(leadCtx context.Context, e *entry) {
+func (m *Manager) scheduleWorker(leadCtx context.Context, wg *sync.WaitGroup, e *entry) {
 	id := e.id
 	m.mu.Lock()
 	if m.active[id] {
@@ -261,7 +267,7 @@ func (m *Manager) scheduleWorker(leadCtx context.Context, e *entry) {
 	}
 	m.active[id] = true
 	m.mu.Unlock()
-	m.wg.Go(func() { m.reconcileWorker(leadCtx, id) })
+	wg.Go(func() { m.reconcileWorker(leadCtx, id) })
 }
 
 func (m *Manager) releaseActive(id string) {
@@ -293,7 +299,7 @@ func (m *Manager) loadLegacyLocked() error {
 	for i := range items {
 		e := m.syncEntry(items[i])
 		if shouldReconcile(items[i]) {
-			m.scheduleWorker(m.ctx, e)
+			m.scheduleWorker(m.ctx, &m.wg, e)
 		}
 	}
 	m.loaded.Store(true)
@@ -337,7 +343,7 @@ func (m *Manager) createLegacy(req v1.RunRequest) (v1.Run, error) {
 		return v1.Run{}, &checkout.ConflictError{Reason: "run " + w.Metadata.Name + " is still being deleted; try again"}
 	}
 	e := m.syncEntry(created)
-	m.scheduleWorker(m.ctx, e)
+	m.scheduleWorker(m.ctx, &m.wg, e)
 	return workerToRun(created), nil
 }
 
@@ -346,11 +352,20 @@ func (m *Manager) createWorker(req v1.RunRequest) (v1.Run, error) {
 	if err != nil {
 		return v1.Run{}, err
 	}
+	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
+	defer cancel()
+	if hasDeterministicIdentity(req) {
+		existing, getErr := m.workers.Get(ctx, w.Metadata.Name)
+		if getErr == nil {
+			return m.matchExistingWorker(existing, w)
+		}
+		if !cluster.IsNotFound(getErr) {
+			return v1.Run{}, fmt.Errorf("read existing worker %s: %w", w.Metadata.Name, getErr)
+		}
+	}
 	if _, err := m.taskForSpec(w.Spec); err != nil {
 		return v1.Run{}, err
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
-	defer cancel()
 	created, ok, err := m.workers.Create(ctx, w)
 	if err != nil {
 		return v1.Run{}, fmt.Errorf("create worker %s: %w", w.Metadata.Name, err)
@@ -363,6 +378,10 @@ func (m *Manager) createWorker(req v1.RunRequest) (v1.Run, error) {
 	return workerToRun(created), nil
 }
 
+func hasDeterministicIdentity(req v1.RunRequest) bool {
+	return (req.Parent != "" && req.Name != "") || req.IdempotencyKey != ""
+}
+
 func (m *Manager) resolveExistingWorker(ctx context.Context, want cluster.Worker) (v1.Run, error) {
 	existing, err := m.workers.Get(ctx, want.Metadata.Name)
 	if err != nil {
@@ -371,6 +390,10 @@ func (m *Manager) resolveExistingWorker(ctx context.Context, want cluster.Worker
 		}
 		return v1.Run{}, fmt.Errorf("read existing worker %s: %w", want.Metadata.Name, err)
 	}
+	return m.matchExistingWorker(existing, want)
+}
+
+func (m *Manager) matchExistingWorker(existing, want cluster.Worker) (v1.Run, error) {
 	if existing.Spec.Digest != want.Spec.Digest {
 		return v1.Run{}, &checkout.ConflictError{Reason: "this idempotencyKey belongs to a different request"}
 	}
@@ -409,72 +432,136 @@ func (m *Manager) Message(id string, req v1.RunMessageRequest) (v1.RunMessage, e
 
 func (m *Manager) appendMessageWithRetry(ctx context.Context, id string, req v1.RunMessageRequest) (v1.RunMessage, error) {
 	for range maxInboxRetries {
-		w, err := m.workers.Get(ctx, id)
-		if err != nil {
-			if cluster.IsNotFound(err) {
-				return v1.RunMessage{}, checkout.ErrNoRun
-			}
-			return v1.RunMessage{}, fmt.Errorf("read worker %s: %w", id, err)
+		msg, retry, err := m.appendMessageOnce(ctx, id, req)
+		if !retry {
+			return msg, err
 		}
-		if err := messageAllowed(w); err != nil {
-			return v1.RunMessage{}, err
-		}
-		if existing, ok := findInboxByID(w.Inbox, req.ID); ok {
-			return inboxToRunMessage(existing), nil
-		}
-		nextMsg, nextInbox := buildNextInbox(w, req)
-		updated, err := m.workers.PatchInbox(ctx, id, w.Metadata.ResourceVersion, nextInbox)
-		if err != nil {
-			if cluster.IsConflict(err) {
-				continue
-			}
-			return v1.RunMessage{}, fmt.Errorf("append message to %s: %w", id, err)
-		}
-		e := m.syncEntry(updated)
-		signalChannel(e.inboxCh)
-		signalChannel(m.kick)
-		return inboxToRunMessage(nextMsg), nil
 	}
 	return v1.RunMessage{}, &checkout.ConflictError{Reason: "concurrent inbox updates; retry the message"}
 }
 
-func messageAllowed(w cluster.Worker) error {
+func (m *Manager) appendMessageOnce(ctx context.Context, id string, req v1.RunMessageRequest) (msg v1.RunMessage, retry bool, err error) {
+	w, err := m.workers.Get(ctx, id)
+	if err != nil {
+		if cluster.IsNotFound(err) {
+			return v1.RunMessage{}, false, checkout.ErrNoRun
+		}
+		return v1.RunMessage{}, false, fmt.Errorf("read worker %s: %w", id, err)
+	}
 	if !w.Spec.Resident {
-		return &checkout.InvalidError{Reason: "only resident workers accept messages"}
+		return v1.RunMessage{}, false, &checkout.InvalidError{Reason: "only resident workers accept messages"}
+	}
+	if existing, ok := findExistingMessage(w, req.ID); ok {
+		return existing, false, nil
 	}
 	if w.Status.State == v1.RunDone || w.Status.State == v1.RunFailed {
-		return &checkout.ConflictError{Reason: "worker " + w.Metadata.Name + " has already finished"}
+		return v1.RunMessage{}, false, &checkout.ConflictError{Reason: "worker " + w.Metadata.Name + " has already finished"}
 	}
-	return nil
+	nextMsg, nextInbox, nextSeen, err := buildNextInbox(w, req)
+	if err != nil {
+		return v1.RunMessage{}, false, err
+	}
+	updated, err := m.workers.PatchInbox(ctx, id, w.Metadata.ResourceVersion, nextInbox, nextSeen)
+	if err != nil {
+		if cluster.IsConflict(err) {
+			return v1.RunMessage{}, true, nil
+		}
+		return v1.RunMessage{}, false, fmt.Errorf("append message to %s: %w", id, err)
+	}
+	e := m.syncEntry(updated)
+	signalChannel(e.inboxCh)
+	signalChannel(m.kick)
+	return inboxToRunMessage(nextMsg), false, nil
 }
 
-func findInboxByID(inbox []cluster.WorkerInboxMessage, id string) (cluster.WorkerInboxMessage, bool) {
+func findExistingMessage(w cluster.Worker, id string) (v1.RunMessage, bool) {
 	if id == "" {
-		return cluster.WorkerInboxMessage{}, false
+		return v1.RunMessage{}, false
 	}
-	for _, msg := range inbox {
+	for _, msg := range w.Inbox {
 		if msg.ID == id {
-			return msg, true
+			return inboxToRunMessage(msg), true
 		}
 	}
-	return cluster.WorkerInboxMessage{}, false
+	for _, rcpt := range w.SeenMessages {
+		if rcpt.ID == id {
+			return v1.RunMessage{Seq: rcpt.Seq, ID: rcpt.ID, CreatedAt: rcpt.CreatedAt}, true
+		}
+	}
+	return v1.RunMessage{}, false
 }
 
-func buildNextInbox(w cluster.Worker, req v1.RunMessageRequest) (msg cluster.WorkerInboxMessage, inbox []cluster.WorkerInboxMessage) {
-	nextSeq := max(maxInboxSeq(w.Inbox), w.Status.DeliveredSeq) + 1
+func buildNextInbox(w cluster.Worker, req v1.RunMessageRequest) (
+	msg cluster.WorkerInboxMessage,
+	inbox []cluster.WorkerInboxMessage,
+	seen []cluster.WorkerMessageReceipt,
+	err error,
+) {
+	delivered, undelivered := splitInboxByDelivery(w.Inbox, w.Status.DeliveredSeq)
+	if len(undelivered) >= maxInboxMessages {
+		return cluster.WorkerInboxMessage{}, nil, nil, &checkout.ConflictError{
+			Reason: "worker inbox is full; wait for pending messages to be delivered",
+		}
+	}
+	nextSeq := max(maxInboxSeq(w.Inbox), maxSeenSeq(w.SeenMessages), w.Status.DeliveredSeq) + 1
 	msg = cluster.WorkerInboxMessage{
 		Seq:       nextSeq,
 		ID:        req.ID,
 		Text:      req.Text,
 		CreatedAt: time.Now().UTC(),
 	}
-	inbox = make([]cluster.WorkerInboxMessage, 0, len(w.Inbox)+1)
-	inbox = append(inbox, w.Inbox...)
-	inbox = append(inbox, msg)
-	if len(inbox) > maxInboxMessages {
-		inbox = inbox[len(inbox)-maxInboxMessages:]
+	undelivered = append(undelivered, msg)
+	delivered, seen = trimDeliveredInbox(delivered, w.SeenMessages, maxInboxMessages-len(undelivered))
+	inbox = make([]cluster.WorkerInboxMessage, 0, len(delivered)+len(undelivered))
+	inbox = append(inbox, delivered...)
+	inbox = append(inbox, undelivered...)
+	return msg, inbox, seen, nil
+}
+
+func splitInboxByDelivery(inbox []cluster.WorkerInboxMessage, deliveredSeq int64) (delivered, undelivered []cluster.WorkerInboxMessage) {
+	for _, m := range inbox {
+		if m.Seq <= deliveredSeq {
+			delivered = append(delivered, m)
+		} else {
+			undelivered = append(undelivered, m)
+		}
 	}
-	return msg, inbox
+	return delivered, undelivered
+}
+
+func trimDeliveredInbox(
+	delivered []cluster.WorkerInboxMessage,
+	existingSeen []cluster.WorkerMessageReceipt,
+	keep int,
+) ([]cluster.WorkerInboxMessage, []cluster.WorkerMessageReceipt) {
+	seen := append([]cluster.WorkerMessageReceipt(nil), existingSeen...)
+	if len(delivered) > keep {
+		drop := len(delivered) - keep
+		for _, old := range delivered[:drop] {
+			if old.ID != "" {
+				seen = append(seen, cluster.WorkerMessageReceipt{
+					ID:        old.ID,
+					Seq:       old.Seq,
+					CreatedAt: old.CreatedAt,
+				})
+			}
+		}
+		delivered = delivered[drop:]
+	}
+	if len(seen) > maxSeenMessages {
+		seen = seen[len(seen)-maxSeenMessages:]
+	}
+	return delivered, seen
+}
+
+func maxSeenSeq(seen []cluster.WorkerMessageReceipt) int64 {
+	var best int64
+	for _, rcpt := range seen {
+		if rcpt.Seq > best {
+			best = rcpt.Seq
+		}
+	}
+	return best
 }
 
 // Watch returns the run's current state and a channel that closes when it changes.
@@ -520,6 +607,7 @@ func (m *Manager) ensureWatcherSync() {
 			if m.isLeader.Load() || !m.hasActiveEntries() {
 				continue
 			}
+			before := m.snapshotEntries()
 			ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 			items, err := m.workers.List(ctx)
 			cancel()
@@ -531,7 +619,7 @@ func (m *Manager) ensureWatcherSync() {
 				seen[items[i].Metadata.Name] = true
 				m.syncEntry(items[i])
 			}
-			m.pruneDeleted(seen)
+			m.pruneDeleted(before, seen)
 		}
 	})
 }
@@ -730,30 +818,49 @@ func workerStateChanged(old, cur cluster.Worker) bool {
 	return !reflect.DeepEqual(old.Status, cur.Status) || len(old.Inbox) != len(cur.Inbox)
 }
 
-func (m *Manager) pruneDeleted(seen map[string]bool) {
+func (m *Manager) snapshotEntries() map[string]*entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id, e := range m.runs {
-		if !seen[id] {
-			e.cancel()
-			delete(m.runs, id)
-			close(e.changed)
+	snap := make(map[string]*entry, len(m.runs))
+	maps.Copy(snap, m.runs)
+	return snap
+}
+
+func (m *Manager) pruneDeleted(before map[string]*entry, seen map[string]bool) {
+	var pruned []string
+	m.mu.Lock()
+	for id, orig := range before {
+		if seen[id] {
+			continue
 		}
+		cur, ok := m.runs[id]
+		if !ok || cur != orig {
+			continue
+		}
+		cur.cancel()
+		delete(m.runs, id)
+		close(cur.changed)
+		pruned = append(pruned, id)
+	}
+	m.mu.Unlock()
+	for _, id := range pruned {
+		m.reader.Forget(id)
 	}
 }
 
-func (m *Manager) update(ctx context.Context, e *entry, change func(*cluster.WorkerStatus)) {
+func (m *Manager) update(ctx context.Context, e *entry, change func(*cluster.WorkerStatus)) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	m.updateLocked(ctx, e, change)
+	return m.updateLocked(ctx, e, change)
 }
 
-func (m *Manager) updateLocked(ctx context.Context, e *entry, change func(*cluster.WorkerStatus)) {
-	if e.ctx.Err() != nil {
-		return
+func (m *Manager) updateLocked(ctx context.Context, e *entry, change func(*cluster.WorkerStatus)) error {
+	if err := e.ctx.Err(); err != nil {
+		return fmt.Errorf("worker %s stopped: %w", e.id, err)
 	}
 	m.mu.Lock()
 	st := e.worker.Status
+	rv := e.worker.Metadata.ResourceVersion
 	m.mu.Unlock()
 
 	change(&st)
@@ -761,28 +868,40 @@ func (m *Manager) updateLocked(ctx context.Context, e *entry, change func(*clust
 
 	writeCtx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	updated, err := m.workers.UpdateStatus(writeCtx, e.id, st)
+	updated, err := m.workers.UpdateStatus(writeCtx, e.id, rv, st)
 	if err != nil {
 		log.Warn("could not record worker status", "run", e.id, "state", st.State, "err", err)
+		if cluster.IsConflict(err) {
+			if fresh, getErr := m.workers.Get(writeCtx, e.id); getErr == nil {
+				m.syncEntry(fresh)
+			}
+		}
+		return fmt.Errorf("update worker %s status: %w", e.id, err)
 	}
+	return m.commitUpdatedWorker(e, updated, st)
+}
 
+func (m *Manager) commitUpdatedWorker(e *entry, updated cluster.Worker, st cluster.WorkerStatus) error {
 	m.mu.Lock()
-	if e.ctx.Err() != nil {
-		m.mu.Unlock()
-		return
+	defer m.mu.Unlock()
+	if err := e.ctx.Err(); err != nil {
+		return fmt.Errorf("worker %s stopped: %w", e.id, err)
 	}
-	if err == nil && updated.Metadata.Name != "" && !isOlderVersion(e.worker.Metadata.ResourceVersion, updated.Metadata.ResourceVersion) {
+	if updated.Metadata.Name != "" {
+		if isOlderVersion(e.worker.Metadata.ResourceVersion, updated.Metadata.ResourceVersion) {
+			return nil
+		}
 		e.worker = updated
 	} else {
 		e.worker.Status = st
 	}
 	close(e.changed)
 	e.changed = make(chan struct{})
-	m.mu.Unlock()
+	return nil
 }
 
-func (m *Manager) fail(ctx context.Context, e *entry, why string) {
-	m.update(ctx, e, func(st *cluster.WorkerStatus) { st.State, st.Error = v1.RunFailed, why })
+func (m *Manager) fail(ctx context.Context, e *entry, why string) error {
+	return m.update(ctx, e, func(st *cluster.WorkerStatus) { st.State, st.Error = v1.RunFailed, why })
 }
 
 // Close stops leader election, driving, and watching, and waits until ctx ends.
@@ -807,6 +926,7 @@ func newWorkerObject(req v1.RunRequest) (cluster.Worker, error) {
 	if err != nil {
 		return cluster.Worker{}, err
 	}
+	req.TimeoutSeconds = cmp.Or(req.TimeoutSeconds, v1.DefaultRunSeconds)
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return cluster.Worker{}, fmt.Errorf("record the request: %w", err)
@@ -824,7 +944,7 @@ func newWorkerObject(req v1.RunRequest) (cluster.Worker, error) {
 			Model:          req.Model,
 			ExternalRef:    req.ExternalRef,
 			IdempotencyKey: req.IdempotencyKey,
-			TimeoutSeconds: cmp.Or(req.TimeoutSeconds, v1.DefaultRunSeconds),
+			TimeoutSeconds: req.TimeoutSeconds,
 			Resident:       req.Resident,
 			Digest:         hex.EncodeToString(digest[:]),
 		},

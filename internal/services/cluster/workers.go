@@ -53,74 +53,116 @@ type WorkerInboxMessage struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// WorkerMessageReceipt records a delivered message ID trimmed from inbox so
+// repeated posts with the same ID stay idempotent without keeping full text.
+type WorkerMessageReceipt struct {
+	ID        string    `json:"id"`
+	Seq       int64     `json:"seq"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // WorkerStatus is the controller-owned status subresource of a Worker.
 type WorkerStatus struct {
-	State        string          `json:"state,omitempty"`
-	Sandbox      string          `json:"sandbox,omitempty"`
-	Turn         int             `json:"turn,omitempty"`
-	Question     string          `json:"question,omitempty"`
-	Report       string          `json:"report,omitempty"`
-	Progress     *v1.RunProgress `json:"progress,omitempty"`
-	Branch       string          `json:"branch,omitempty"`
-	DiffStat     string          `json:"diffStat,omitempty"`
-	Node         string          `json:"node,omitempty"`
-	Error        string          `json:"error,omitempty"`
-	ExitCode     *int            `json:"exitCode,omitempty"`
-	Output       string          `json:"output,omitempty"`
-	CreatedAt    time.Time       `json:"createdAt,omitempty"`
-	UpdatedAt    time.Time       `json:"updatedAt,omitempty"`
-	StartedAt    *time.Time      `json:"startedAt,omitempty"`
-	DeliveredSeq int64           `json:"deliveredSeq,omitempty"`
-	EventsOffset int64           `json:"eventsOffset,omitempty"`
+	State         string          `json:"state,omitempty"`
+	Sandbox       string          `json:"sandbox,omitempty"`
+	Turn          int             `json:"turn,omitempty"`
+	Question      string          `json:"question,omitempty"`
+	Report        string          `json:"report,omitempty"`
+	Progress      *v1.RunProgress `json:"progress,omitempty"`
+	Branch        string          `json:"branch,omitempty"`
+	DiffStat      string          `json:"diffStat,omitempty"`
+	Node          string          `json:"node,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	ExitCode      *int            `json:"exitCode,omitempty"`
+	Output        string          `json:"output,omitempty"`
+	CreatedAt     time.Time       `json:"createdAt,omitempty"`
+	UpdatedAt     time.Time       `json:"updatedAt,omitempty"`
+	StartedAt     *time.Time      `json:"startedAt,omitempty"`
+	TurnStartedAt *time.Time      `json:"turnStartedAt,omitempty"`
+	DeliveredSeq  int64           `json:"deliveredSeq,omitempty"`
+	EventsOffset  int64           `json:"eventsOffset,omitempty"`
 }
 
 // Worker is a workers.nightshift.dev custom resource.
 type Worker struct {
-	APIVersion string               `json:"apiVersion,omitempty"`
-	Kind       string               `json:"kind,omitempty"`
-	Metadata   WorkerMetadata       `json:"metadata"`
-	Spec       WorkerSpec           `json:"spec"`
-	Inbox      []WorkerInboxMessage `json:"inbox,omitempty"`
-	Status     WorkerStatus         `json:"status,omitempty"`
+	APIVersion   string                 `json:"apiVersion,omitempty"`
+	Kind         string                 `json:"kind,omitempty"`
+	Metadata     WorkerMetadata         `json:"metadata"`
+	Spec         WorkerSpec             `json:"spec"`
+	Inbox        []WorkerInboxMessage   `json:"inbox,omitempty"`
+	SeenMessages []WorkerMessageReceipt `json:"seenMessages,omitempty"`
+	Status       WorkerStatus           `json:"status,omitempty"`
 }
 
 type workerList struct {
+	Metadata struct {
+		Continue string `json:"continue,omitempty"`
+	} `json:"metadata"`
 	Items []Worker `json:"items"`
 }
+
+const workerListPageLimit = 100
 
 // ListWorkers returns all active Worker resources in Nightshift's namespace.
 func (c *KubeClient) ListWorkers(ctx context.Context) ([]Worker, error) {
 	ctx, cancel := boundedCtx(ctx)
 	defer cancel()
-	raw, err := c.fetchWorkersRaw(ctx)
+	if c.api != nil {
+		return c.listWorkersAPI(ctx)
+	}
+	raw, err := kubectlIn(ctx, Namespace, nil, []string{kubectlGet, workerResource, "-o", kubectlJSON})
 	if err != nil {
 		return nil, err
 	}
-	var list workerList
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, fmt.Errorf("parse workers: %w", err)
+	list, err := decodeWorkerList(raw)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]Worker, 0, len(list.Items))
-	for i := range list.Items {
-		if list.Items[i].Metadata.DeletionTimestamp == "" {
-			out = append(out, list.Items[i])
-		}
-	}
-	return out, nil
+	return appendActiveWorkers(nil, list.Items), nil
 }
 
-func (c *KubeClient) fetchWorkersRaw(ctx context.Context) ([]byte, error) {
-	if c.api == nil {
-		return kubectlIn(ctx, Namespace, nil, []string{kubectlGet, workerResource, "-o", kubectlJSON})
+func (c *KubeClient) listWorkersAPI(ctx context.Context) ([]Worker, error) {
+	out := []Worker{}
+	cont := ""
+	for {
+		path := fmt.Sprintf("%s?limit=%d", workerAPIPath, workerListPageLimit)
+		if cont != "" {
+			path += "&continue=" + url.QueryEscape(cont)
+		}
+		status, raw, err := c.api.request(ctx, http.MethodGet, path, "", nil)
+		if err != nil {
+			return nil, err
+		}
+		if status >= 300 {
+			return nil, newStatusError("list workers", status, raw)
+		}
+		page, err := decodeWorkerList(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = appendActiveWorkers(out, page.Items)
+		if page.Metadata.Continue == "" {
+			return out, nil
+		}
+		cont = page.Metadata.Continue
 	}
-	status, raw, err := c.api.request(ctx, http.MethodGet, workerAPIPath, "", nil)
-	if err != nil {
-		return nil, err
+}
+
+func decodeWorkerList(raw []byte) (workerList, error) {
+	var list workerList
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return workerList{}, fmt.Errorf("parse workers: %w", err)
 	}
-	if status >= 300 {
-		return nil, newStatusError("list workers", status, raw)
+	return list, nil
+}
+
+func appendActiveWorkers(dst, items []Worker) []Worker {
+	for i := range items {
+		if items[i].Metadata.DeletionTimestamp == "" {
+			dst = append(dst, items[i])
+		}
 	}
-	return raw, nil
+	return dst
 }
 
 // GetWorker fetches one Worker by name.
@@ -166,7 +208,7 @@ func (c *KubeClient) CreateWorker(ctx context.Context, w Worker) (Worker, bool, 
 	if initStatus.State == "" || created.Status.State != "" {
 		return created, true, nil
 	}
-	updated, err := c.initWorkerStatus(ctx, created, initStatus)
+	updated, err := c.UpdateWorkerStatus(ctx, created.Metadata.Name, created.Metadata.ResourceVersion, initStatus)
 	if err == nil {
 		return updated, true, nil
 	}
@@ -176,27 +218,6 @@ func (c *KubeClient) CreateWorker(ctx context.Context, w Worker) (Worker, bool, 
 		}
 	}
 	return created, true, fmt.Errorf("initialize status of %s: %w", created.Metadata.Name, err)
-}
-
-// initWorkerStatus writes the initial /status using created's resourceVersion
-// so it cannot clobber a concurrent controller transition.
-func (c *KubeClient) initWorkerStatus(ctx context.Context, created Worker, st WorkerStatus) (Worker, error) {
-	if c.api != nil && created.Metadata.ResourceVersion != "" {
-		putObj := created
-		putObj.APIVersion = WorkerAPIVersion
-		putObj.Kind = WorkerKind
-		putObj.Metadata.Namespace = Namespace
-		putObj.Status = st
-		status, raw, err := c.api.request(ctx, http.MethodPut, workerItemPath(created.Metadata.Name)+"/status", contentTypeJSON, putObj)
-		if err != nil {
-			return Worker{}, err
-		}
-		if status >= 300 {
-			return Worker{}, newStatusError("initialize worker status "+created.Metadata.Name, status, raw)
-		}
-		return decodeWorker(created.Metadata.Name, raw)
-	}
-	return c.UpdateWorkerStatus(ctx, created.Metadata.Name, st)
 }
 
 func (c *KubeClient) postWorker(ctx context.Context, w Worker) (Worker, bool, error) {
@@ -229,12 +250,21 @@ func (c *KubeClient) postWorker(ctx context.Context, w Worker) (Worker, bool, er
 	return created, true, err
 }
 
-// PatchWorkerInbox replaces a Worker's inbox using optimistic concurrency on
-// resourceVersion so concurrent writers retry instead of overwriting each other.
-func (c *KubeClient) PatchWorkerInbox(ctx context.Context, name, resourceVersion string, inbox []WorkerInboxMessage) (Worker, error) {
+// PatchWorkerInbox replaces a Worker's inbox and trimmed message receipts using
+// optimistic concurrency on resourceVersion so concurrent writers retry instead
+// of overwriting each other.
+func (c *KubeClient) PatchWorkerInbox(
+	ctx context.Context,
+	name, resourceVersion string,
+	inbox []WorkerInboxMessage,
+	seen []WorkerMessageReceipt,
+) (Worker, error) {
 	ctx, cancel := boundedCtx(ctx)
 	defer cancel()
 	patch := map[string]any{"inbox": inbox}
+	if len(seen) > 0 {
+		patch["seenMessages"] = seen
+	}
 	if resourceVersion != "" {
 		patch["metadata"] = map[string]string{"resourceVersion": resourceVersion}
 	}
@@ -262,10 +292,53 @@ func (c *KubeClient) PatchWorkerInbox(ctx context.Context, name, resourceVersion
 }
 
 // UpdateWorkerStatus replaces the /status subresource of a Worker atomically,
-// clearing omitted optional fields without touching spec or inbox.
-func (c *KubeClient) UpdateWorkerStatus(ctx context.Context, name string, st WorkerStatus) (Worker, error) {
+// clearing omitted optional fields without touching spec or inbox. When
+// resourceVersion is non-empty, both HTTPS and kubectl paths enforce optimistic
+// concurrency and return 409 Conflict on stale writes.
+func (c *KubeClient) UpdateWorkerStatus(ctx context.Context, name, resourceVersion string, st WorkerStatus) (Worker, error) {
 	ctx, cancel := boundedCtx(ctx)
 	defer cancel()
+	if resourceVersion != "" {
+		return c.replaceWorkerStatus(ctx, name, resourceVersion, st)
+	}
+	return c.patchWorkerStatus(ctx, name, st)
+}
+
+func (c *KubeClient) replaceWorkerStatus(ctx context.Context, name, resourceVersion string, st WorkerStatus) (Worker, error) {
+	putObj := Worker{
+		APIVersion: WorkerAPIVersion,
+		Kind:       WorkerKind,
+		Metadata: WorkerMetadata{
+			Name:            name,
+			Namespace:       Namespace,
+			ResourceVersion: resourceVersion,
+		},
+		Status: st,
+	}
+	if c.api != nil {
+		status, raw, err := c.api.request(ctx, http.MethodPut, workerItemPath(name)+"/status", contentTypeJSON, putObj)
+		if err != nil {
+			return Worker{}, err
+		}
+		if status >= 300 {
+			return Worker{}, newStatusError("update worker status "+name, status, raw)
+		}
+		return decodeWorker(name, raw)
+	}
+	payload, err := json.Marshal(putObj)
+	if err != nil {
+		return Worker{}, fmt.Errorf("encode status replace %s: %w", name, err)
+	}
+	raw, err := kubectlIn(ctx, Namespace, payload, []string{
+		"replace", "--subresource=status", "-f", "-", "-o", kubectlJSON,
+	})
+	if err != nil {
+		return Worker{}, err
+	}
+	return decodeWorker(name, raw)
+}
+
+func (c *KubeClient) patchWorkerStatus(ctx context.Context, name string, st WorkerStatus) (Worker, error) {
 	ops := []map[string]any{{"op": "add", "path": "/status", "value": st}}
 	if c.api != nil {
 		status, raw, err := c.api.request(ctx, http.MethodPatch, workerItemPath(name)+"/status", contentTypeJSONPatch, ops)

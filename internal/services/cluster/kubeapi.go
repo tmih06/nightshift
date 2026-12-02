@@ -105,12 +105,15 @@ func (a *kubeAPI) request(ctx context.Context, method, path, contentType string,
 	if err != nil {
 		return 0, nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
-	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAPIReply))
+	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAPIReply+1))
 	if cerr := resp.Body.Close(); rerr == nil {
 		rerr = cerr
 	}
 	if rerr != nil {
 		return 0, nil, fmt.Errorf("read %s %s: %w", method, path, rerr)
+	}
+	if len(raw) > maxAPIReply {
+		return 0, nil, fmt.Errorf("response from %s exceeds %d bytes", path, maxAPIReply)
 	}
 	return resp.StatusCode, raw, nil
 }
