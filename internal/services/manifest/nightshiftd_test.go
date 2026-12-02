@@ -54,7 +54,7 @@ func docs(t *testing.T, file string) []doc {
 // nightshift-auth, and never anything in the proxy's namespace that holds the
 // real credentials.
 func TestTheServicesHaveLeastPrivilege(t *testing.T) {
-	var sawExec bool
+	var sawExec, sawWorkers, sawWorkerStatus, sawLeaseCreate, sawLeaseRenew bool
 	for _, o := range docs(t, "nightshiftd.yaml") {
 		if o.Kind != "Role" && o.Kind != "ClusterRole" {
 			continue
@@ -85,10 +85,54 @@ func TestTheServicesHaveLeastPrivilege(t *testing.T) {
 					t.Errorf("%s may exec; that is for nightshift only", o)
 				}
 			}
+			if slices.Contains(r.Resources, "workers") || slices.Contains(r.Resources, "workers/status") || slices.Contains(r.APIGroups, "nightshift.dev") {
+				if o.Kind != "Role" || o.Metadata.Namespace != "nightshift" {
+					t.Errorf("%s grants Worker access outside nightshift Role: %+v", o, r)
+				}
+				switch {
+				case slices.Equal(r.APIGroups, []string{"nightshift.dev"}) &&
+					slices.Equal(r.Resources, []string{"workers"}) &&
+					len(r.ResourceNames) == 0 &&
+					slices.Equal(r.Verbs, []string{"get", "list", "watch", "create", "patch", "delete"}):
+					sawWorkers = true
+				case slices.Equal(r.APIGroups, []string{"nightshift.dev"}) &&
+					slices.Equal(r.Resources, []string{"workers/status"}) &&
+					len(r.ResourceNames) == 0 &&
+					slices.Equal(r.Verbs, []string{"get", "patch", "update"}):
+					sawWorkerStatus = true
+				default:
+					t.Errorf("%s has unexpected Worker rule: %+v", o, r)
+				}
+			}
+			if slices.Contains(r.Resources, "leases") || slices.Contains(r.APIGroups, "coordination.k8s.io") {
+				if o.Kind != "Role" || o.Metadata.Namespace != "nightshift" {
+					t.Errorf("%s grants Lease access outside nightshift Role: %+v", o, r)
+				}
+				switch {
+				case slices.Equal(r.APIGroups, []string{"coordination.k8s.io"}) &&
+					slices.Equal(r.Resources, []string{"leases"}) &&
+					len(r.ResourceNames) == 0 &&
+					slices.Equal(r.Verbs, []string{"create"}):
+					sawLeaseCreate = true
+				case slices.Equal(r.APIGroups, []string{"coordination.k8s.io"}) &&
+					slices.Equal(r.Resources, []string{"leases"}) &&
+					slices.Equal(r.ResourceNames, []string{"nightshift-worker-controller"}) &&
+					slices.Equal(r.Verbs, []string{"get", "update", "patch"}):
+					sawLeaseRenew = true
+				default:
+					t.Errorf("%s has unexpected Lease rule: %+v", o, r)
+				}
+			}
 		}
 	}
 	if !sawExec {
 		t.Error("terminals need pods/exec, and nothing grants it")
+	}
+	if !sawWorkers || !sawWorkerStatus {
+		t.Errorf("Worker RBAC missing: workers=%v workers/status=%v", sawWorkers, sawWorkerStatus)
+	}
+	if !sawLeaseCreate || !sawLeaseRenew {
+		t.Errorf("Lease RBAC missing: create=%v renew=%v", sawLeaseCreate, sawLeaseRenew)
 	}
 }
 
@@ -109,6 +153,7 @@ func TestTheServicesCanDoWhatTheyDo(t *testing.T) {
 	for _, res := range []string{
 		"sandboxes", "sandboxclaims", "sandboxwarmpools", "sandboxtemplates", "persistentvolumeclaims",
 		"jobs", "pods", "pods/exec", "configmaps", "secrets", "events", "services", "networkpolicies",
+		"workers", "workers/status", "leases",
 	} {
 		if !granted[res] {
 			t.Errorf("the services use %s with kubectl and no rule grants it", res)
@@ -265,6 +310,9 @@ func TestNightshiftdSetupOnAManagedCluster(t *testing.T) {
 	applied, calls := runNightshiftdSetup(t, "NIGHTSHIFT_CONTEXT=gke_proj_zone_prod")
 	if !strings.Contains(applied, "image: ghcr.io/tmih06/nightshiftd:latest") {
 		t.Error("a non-kind cluster must pull the published image")
+	}
+	if !strings.Contains(applied, "name: workers.nightshift.dev") {
+		t.Error("nightshiftd-setup.sh must apply worker-crd.yaml")
 	}
 	for _, bad := range []string{"kind load", "docker build", "docker push", "rollout restart"} {
 		if strings.Contains(calls, bad) {

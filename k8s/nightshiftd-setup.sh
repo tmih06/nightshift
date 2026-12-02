@@ -58,7 +58,8 @@ if ! k -n "${NS}" get secret nightshiftd-token >/dev/null 2>&1; then
     --from-literal=token="$(openssl rand -hex 24)"
 fi
 
-echo "3/5 Deploying nightshiftd..."
+echo "3/5 Installing Worker CRD and deploying nightshiftd..."
+k apply -f - < "${SCRIPT_DIR}/worker-crd.yaml"
 sed -E "s|^([[:space:]]*image:) ghcr.io/tmih06/nightshiftd:latest\$|\\1 ${IMAGE}|" \
   "${SCRIPT_DIR}/nightshiftd.yaml" | k apply -f -
 
