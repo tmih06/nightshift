@@ -247,6 +247,10 @@ paths:
           in: query
           description: Only the runs that carry this reference.
           schema: {type: string}
+        - name: parent
+          in: query
+          description: Only the runs owned by this parent.
+          schema: {type: string}
       responses:
         "200":
           description: The runs.
@@ -291,6 +295,28 @@ paths:
           content:
             text/event-stream:
               schema: {$ref: "#/components/schemas/Run"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{id}/messages:
+    post:
+      tags: [runs]
+      operationId: messageRun
+      summary: Send a message to a resident worker run.
+      description: |
+        Appends a sequenced message to the worker's inbox. Repeating the same
+        `id` returns the existing message with its original sequence number.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RunMessageRequest"}
+      responses:
+        "202":
+          description: The accepted message.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunMessage"}
         default: {$ref: "#/components/responses/Problem"}
   /v1/volumes:
     get:
@@ -847,12 +873,50 @@ components:
         externalRef: {type: string, maxLength: 200, examples: ["linear:ENG-42"]}
         idempotencyKey: {type: string, maxLength: 200}
         timeoutSeconds: {type: integer, minimum: 60, maximum: 86400}
+        parent: {type: string, maxLength: 100}
+        name: {type: string, maxLength: 100}
+        resident: {type: boolean}
+    RunProgress:
+      type: object
+      properties:
+        revision: {type: integer}
+        criteria:
+          type: array
+          items: {type: string}
+        completedWork:
+          type: array
+          items: {type: string}
+        currentStep: {type: string}
+        constraints:
+          type: array
+          items: {type: string}
+        decisions:
+          type: array
+          items: {type: string}
+        blockers:
+          type: array
+          items: {type: string}
+        nextAction: {type: string}
+    RunMessageRequest:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string, maxLength: 65536}
+        id: {type: string, maxLength: 200}
+    RunMessage:
+      type: object
+      required: [seq, text, createdAt]
+      properties:
+        seq: {type: integer, format: int64}
+        id: {type: string}
+        text: {type: string}
+        createdAt: {type: string, format: date-time}
     Run:
       type: object
       required: [id, state, source, pool, timeoutSeconds, createdAt, updatedAt]
       properties:
         id: {type: string}
-        state: {type: string, enum: [queued, cloning, starting, working, done, failed]}
+        state: {type: string, enum: [queued, cloning, starting, working, waiting, moving, done, failed]}
         source: {$ref: "#/components/schemas/RunSource"}
         pool: {type: string}
         model: {type: string}
@@ -865,6 +929,16 @@ components:
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
         startedAt: {type: string, format: date-time}
+        parent: {type: string}
+        name: {type: string}
+        resident: {type: boolean}
+        turn: {type: integer}
+        question: {type: string}
+        report: {type: string}
+        progress: {$ref: "#/components/schemas/RunProgress"}
+        branch: {type: string}
+        diffStat: {type: string}
+        node: {type: string}
     Runs:
       type: object
       required: [runs]

@@ -13,11 +13,13 @@ const (
 	RunCloning  = "cloning"
 	RunStarting = "starting"
 	RunWorking  = "working"
+	RunWaiting  = "waiting"
+	RunMoving   = "moving"
 	RunDone     = "done"
 	RunFailed   = "failed"
 )
 
-// Limits of a RunRequest.
+// Limits of a RunRequest and RunMessageRequest.
 const (
 	MaxPrompt          = 64 << 10
 	MaxExternalRef     = 200
@@ -26,6 +28,9 @@ const (
 	MaxRunSeconds      = 86400
 	maxIdempotencyKey  = 200
 	maxModelNameLength = 200
+	maxParentName      = 100
+	maxWorkerName      = 100
+	maxMessageID       = 200
 )
 
 // RunSource is the git repository a run works on. Any host that serves git
@@ -61,6 +66,41 @@ type RunRequest struct {
 	// TimeoutSeconds stops an agent that has not exited. Zero means
 	// DefaultRunSeconds.
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// Parent identifies the lead or coordinator that owns this worker.
+	Parent string `json:"parent,omitempty"`
+	// Name is the caller-chosen short handle for a worker under Parent.
+	Name string `json:"name,omitempty"`
+	// Resident keeps the worker alive across turns so messages can steer or
+	// continue it.
+	Resident bool `json:"resident,omitempty"`
+}
+
+// RunProgress is a worker's latest structured progress checkpoint.
+type RunProgress struct {
+	Revision      int      `json:"revision,omitempty"`
+	Criteria      []string `json:"criteria,omitempty"`
+	CompletedWork []string `json:"completedWork,omitempty"`
+	CurrentStep   string   `json:"currentStep,omitempty"`
+	Constraints   []string `json:"constraints,omitempty"`
+	Decisions     []string `json:"decisions,omitempty"`
+	Blockers      []string `json:"blockers,omitempty"`
+	NextAction    string   `json:"nextAction,omitempty"`
+}
+
+// RunMessageRequest sends a message to a resident worker run.
+type RunMessageRequest struct {
+	Text string `json:"text"`
+	// ID deduplicates retried deliveries; repeating the same ID returns the
+	// existing message with its original sequence number.
+	ID string `json:"id,omitempty"`
+}
+
+// RunMessage is a sequenced message accepted into a resident worker's inbox.
+type RunMessage struct {
+	Seq       int64     `json:"seq"`
+	ID        string    `json:"id,omitempty"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Run is one task given to a coding agent, from request to result.
@@ -86,6 +126,26 @@ type Run struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// StartedAt is when the agent was started.
 	StartedAt *time.Time `json:"startedAt,omitempty"`
+	// Parent is the lead or coordinator that owns this worker.
+	Parent string `json:"parent,omitempty"`
+	// Name is the short handle chosen for this worker under Parent.
+	Name string `json:"name,omitempty"`
+	// Resident is whether this worker stays alive across turns.
+	Resident bool `json:"resident,omitempty"`
+	// Turn is the current or last completed turn number of a resident worker.
+	Turn int `json:"turn,omitempty"`
+	// Question is set while a resident worker is waiting on an answer.
+	Question string `json:"question,omitempty"`
+	// Report is a resident worker's latest turn summary.
+	Report string `json:"report,omitempty"`
+	// Progress is a resident worker's latest progress checkpoint.
+	Progress *RunProgress `json:"progress,omitempty"`
+	// Branch is the local git branch the worker operates on.
+	Branch string `json:"branch,omitempty"`
+	// DiffStat is the git diff --stat summary of the worker's working tree.
+	DiffStat string `json:"diffStat,omitempty"`
+	// Node is the Kubernetes node running the worker's sandbox.
+	Node string `json:"node,omitempty"`
 }
 
 // Finished is whether the run has ended, either way.
@@ -174,8 +234,27 @@ func (r RunRequest) limitProblem() string {
 		return "externalRef is too long"
 	case len(r.IdempotencyKey) > maxIdempotencyKey:
 		return "idempotencyKey is too long"
+	case r.Parent != "" && (len(r.Parent) > maxParentName || !modelName.MatchString(r.Parent)):
+		return "parent must be at most 100 safe identifier characters"
+	case r.Name != "" && (len(r.Name) > maxWorkerName || !modelName.MatchString(r.Name)):
+		return "name must be at most 100 safe identifier characters"
 	case r.TimeoutSeconds != 0 && (r.TimeoutSeconds < MinRunSeconds || r.TimeoutSeconds > MaxRunSeconds):
 		return "timeoutSeconds must be between 60 and 86400"
+	}
+	return ""
+}
+
+// Problem is why the message request cannot be accepted, or "" when it can.
+func (r RunMessageRequest) Problem() string {
+	switch {
+	case strings.TrimSpace(r.Text) == "":
+		return "text is required"
+	case len(r.Text) > MaxPrompt || strings.ContainsRune(r.Text, 0):
+		return "text must be at most 64 KiB of text"
+	case len(r.ID) > maxMessageID:
+		return "id is too long"
+	case r.ID != "" && strings.ContainsFunc(r.ID, func(ch rune) bool { return ch < 0x20 || ch == 0x7f }):
+		return "id must hold no control characters"
 	}
 	return ""
 }
