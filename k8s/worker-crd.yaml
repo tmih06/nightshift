@@ -1,0 +1,186 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workers.nightshift.dev
+spec:
+  group: nightshift.dev
+  scope: Namespaced
+  names:
+    plural: workers
+    singular: worker
+    kind: Worker
+    shortNames:
+    - wk
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: State
+      type: string
+      jsonPath: .status.state
+    - name: Pool
+      type: string
+      jsonPath: .spec.pool
+    - name: Turn
+      type: integer
+      jsonPath: .status.turn
+    - name: Sandbox
+      type: string
+      jsonPath: .status.sandbox
+    - name: Node
+      type: string
+      jsonPath: .status.node
+    - name: Age
+      type: date
+      jsonPath: .metadata.creationTimestamp
+    schema:
+      openAPIV3Schema:
+        type: object
+        required:
+        - spec
+        properties:
+          spec:
+            type: object
+            required:
+            - source
+            - prompt
+            - pool
+            properties:
+              parent:
+                type: string
+              name:
+                type: string
+              source:
+                type: object
+                required:
+                - cloneUrl
+                properties:
+                  cloneUrl:
+                    type: string
+                  ref:
+                    type: string
+                  branch:
+                    type: string
+              prompt:
+                type: string
+              pool:
+                type: string
+              model:
+                type: string
+              externalRef:
+                type: string
+              idempotencyKey:
+                type: string
+              timeoutSeconds:
+                type: integer
+              resident:
+                type: boolean
+              digest:
+                type: string
+          inbox:
+            type: array
+            items:
+              type: object
+              required:
+              - seq
+              - text
+              - createdAt
+              properties:
+                seq:
+                  type: integer
+                id:
+                  type: string
+                text:
+                  type: string
+                createdAt:
+                  type: string
+                  format: date-time
+          seenMessages:
+            type: array
+            items:
+              type: object
+              required:
+              - id
+              - seq
+              - createdAt
+              properties:
+                id:
+                  type: string
+                seq:
+                  type: integer
+                createdAt:
+                  type: string
+                  format: date-time
+          status:
+            type: object
+            properties:
+              state:
+                type: string
+              sandbox:
+                type: string
+              turn:
+                type: integer
+              question:
+                type: string
+              report:
+                type: string
+              progress:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  criteria:
+                    type: array
+                    items:
+                      type: string
+                  completedWork:
+                    type: array
+                    items:
+                      type: string
+                  currentStep:
+                    type: string
+                  constraints:
+                    type: array
+                    items:
+                      type: string
+                  decisions:
+                    type: array
+                    items:
+                      type: string
+                  blockers:
+                    type: array
+                    items:
+                      type: string
+                  nextAction:
+                    type: string
+              branch:
+                type: string
+              diffStat:
+                type: string
+              node:
+                type: string
+              error:
+                type: string
+              exitCode:
+                type: integer
+              output:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
+              updatedAt:
+                type: string
+                format: date-time
+              startedAt:
+                type: string
+                format: date-time
+              turnStartedAt:
+                type: string
+                format: date-time
+              deliveredSeq:
+                type: integer
+              eventsOffset:
+                type: integer

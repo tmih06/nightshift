@@ -103,6 +103,21 @@ rules:
   resources: ["secrets"]
   resourceNames: ["nightshift-auth-key"]
   verbs: ["get"]
+# Workers back runs and resident agent sessions.
+- apiGroups: ["nightshift.dev"]
+  resources: ["workers"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["nightshift.dev"]
+  resources: ["workers/status"]
+  verbs: ["get", "patch", "update"]
+# Leader election for the Worker controller, scoped to one Lease name.
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  verbs: ["create"]
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  resourceNames: ["nightshift-worker-controller"]
+  verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

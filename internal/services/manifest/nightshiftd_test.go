@@ -15,6 +15,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type rbacSubject struct {
+	Kind      string `yaml:"kind"`
+	Name      string `yaml:"name"`
+	Namespace string `yaml:"namespace"`
+}
+
+type rbacRoleRef struct {
+	APIGroup string `yaml:"apiGroup"`
+	Kind     string `yaml:"kind"`
+	Name     string `yaml:"name"`
+}
+
 // doc is the part of a manifest these tests look at.
 type doc struct {
 	Kind     string `yaml:"kind"`
@@ -22,11 +34,36 @@ type doc struct {
 		Name      string `yaml:"name"`
 		Namespace string `yaml:"namespace"`
 	} `yaml:"metadata"`
-	Rules []rbacRule     `yaml:"rules"`
-	Spec  map[string]any `yaml:"spec"`
+	Rules    []rbacRule     `yaml:"rules"`
+	Subjects []rbacSubject  `yaml:"subjects"`
+	RoleRef  rbacRoleRef    `yaml:"roleRef"`
+	Spec     map[string]any `yaml:"spec"`
 }
 
 func (o doc) String() string { return o.Kind + " " + o.Metadata.Namespace + "/" + o.Metadata.Name }
+
+func roleKey(kind, namespace, name string) string {
+	if kind == "ClusterRole" {
+		namespace = ""
+	}
+	return kind + "/" + namespace + "/" + name
+}
+
+func boundToNightshiftd(all []doc) map[string]bool {
+	bound := map[string]bool{}
+	for i := range all {
+		o := &all[i]
+		if o.Kind != "RoleBinding" && o.Kind != "ClusterRoleBinding" {
+			continue
+		}
+		for _, sub := range o.Subjects {
+			if sub.Kind == "ServiceAccount" && sub.Name == "nightshiftd" && sub.Namespace == "nightshift" {
+				bound[roleKey(o.RoleRef.Kind, o.Metadata.Namespace, o.RoleRef.Name)] = true
+			}
+		}
+	}
+	return bound
+}
 
 // docs reads every document of a file in k8s/.
 func docs(t *testing.T, file string) []doc {
@@ -54,11 +91,14 @@ func docs(t *testing.T, file string) []doc {
 // nightshift-auth, and never anything in the proxy's namespace that holds the
 // real credentials.
 func TestTheServicesHaveLeastPrivilege(t *testing.T) {
-	var sawExec bool
-	for _, o := range docs(t, "nightshiftd.yaml") {
+	all := docs(t, "nightshiftd.yaml")
+	bound := boundToNightshiftd(all)
+	var sawExec, sawWorkers, sawWorkerStatus, sawLeaseCreate, sawLeaseRenew bool
+	for _, o := range all {
 		if o.Kind != "Role" && o.Kind != "ClusterRole" {
 			continue
 		}
+		isBound := bound[roleKey(o.Kind, o.Metadata.Namespace, o.Metadata.Name)]
 		for _, r := range o.Rules {
 			for _, list := range [][]string{r.APIGroups, r.Resources, r.Verbs} {
 				if slices.Contains(list, "*") {
@@ -80,9 +120,57 @@ func TestTheServicesHaveLeastPrivilege(t *testing.T) {
 				t.Errorf("%s reads secrets in the proxy's namespace, where the real credentials are", o)
 			}
 			if slices.Contains(r.Resources, "pods/exec") {
-				sawExec = true
 				if o.Kind != "Role" || o.Metadata.Namespace != "nightshift" {
 					t.Errorf("%s may exec; that is for nightshift only", o)
+				}
+				if isBound {
+					sawExec = true
+				}
+			}
+			if slices.Contains(r.Resources, "workers") || slices.Contains(r.Resources, "workers/status") || slices.Contains(r.APIGroups, "nightshift.dev") {
+				if o.Kind != "Role" || o.Metadata.Namespace != "nightshift" {
+					t.Errorf("%s grants Worker access outside nightshift Role: %+v", o, r)
+				}
+				switch {
+				case slices.Equal(r.APIGroups, []string{"nightshift.dev"}) &&
+					slices.Equal(r.Resources, []string{"workers"}) &&
+					len(r.ResourceNames) == 0 &&
+					slices.Equal(r.Verbs, []string{"get", "list", "watch", "create", "patch", "delete"}):
+					if isBound {
+						sawWorkers = true
+					}
+				case slices.Equal(r.APIGroups, []string{"nightshift.dev"}) &&
+					slices.Equal(r.Resources, []string{"workers/status"}) &&
+					len(r.ResourceNames) == 0 &&
+					slices.Equal(r.Verbs, []string{"get", "patch", "update"}):
+					if isBound {
+						sawWorkerStatus = true
+					}
+				default:
+					t.Errorf("%s has unexpected Worker rule: %+v", o, r)
+				}
+			}
+			if slices.Contains(r.Resources, "leases") || slices.Contains(r.APIGroups, "coordination.k8s.io") {
+				if o.Kind != "Role" || o.Metadata.Namespace != "nightshift" {
+					t.Errorf("%s grants Lease access outside nightshift Role: %+v", o, r)
+				}
+				switch {
+				case slices.Equal(r.APIGroups, []string{"coordination.k8s.io"}) &&
+					slices.Equal(r.Resources, []string{"leases"}) &&
+					len(r.ResourceNames) == 0 &&
+					slices.Equal(r.Verbs, []string{"create"}):
+					if isBound {
+						sawLeaseCreate = true
+					}
+				case slices.Equal(r.APIGroups, []string{"coordination.k8s.io"}) &&
+					slices.Equal(r.Resources, []string{"leases"}) &&
+					slices.Equal(r.ResourceNames, []string{"nightshift-worker-controller"}) &&
+					slices.Equal(r.Verbs, []string{"get", "update", "patch"}):
+					if isBound {
+						sawLeaseRenew = true
+					}
+				default:
+					t.Errorf("%s has unexpected Lease rule: %+v", o, r)
 				}
 			}
 		}
@@ -90,14 +178,25 @@ func TestTheServicesHaveLeastPrivilege(t *testing.T) {
 	if !sawExec {
 		t.Error("terminals need pods/exec, and nothing grants it")
 	}
+	if !sawWorkers || !sawWorkerStatus {
+		t.Errorf("Worker RBAC missing: workers=%v workers/status=%v", sawWorkers, sawWorkerStatus)
+	}
+	if !sawLeaseCreate || !sawLeaseRenew {
+		t.Errorf("Lease RBAC missing: create=%v renew=%v", sawLeaseCreate, sawLeaseRenew)
+	}
 }
 
 // Every resource the services drive with kubectl is covered by a rule, so a
 // new kubectl call that nobody granted fails here, not in someone's cluster.
 func TestTheServicesCanDoWhatTheyDo(t *testing.T) {
+	all := docs(t, "nightshiftd.yaml")
+	bound := boundToNightshiftd(all)
 	granted := map[string]bool{}
-	for _, o := range docs(t, "nightshiftd.yaml") {
+	for _, o := range all {
 		if o.Kind != "Role" && o.Kind != "ClusterRole" {
+			continue
+		}
+		if !bound[roleKey(o.Kind, o.Metadata.Namespace, o.Metadata.Name)] {
 			continue
 		}
 		for _, r := range o.Rules {
@@ -109,6 +208,7 @@ func TestTheServicesCanDoWhatTheyDo(t *testing.T) {
 	for _, res := range []string{
 		"sandboxes", "sandboxclaims", "sandboxwarmpools", "sandboxtemplates", "persistentvolumeclaims",
 		"jobs", "pods", "pods/exec", "configmaps", "secrets", "events", "services", "networkpolicies",
+		"workers", "workers/status", "leases",
 	} {
 		if !granted[res] {
 			t.Errorf("the services use %s with kubectl and no rule grants it", res)
@@ -222,7 +322,7 @@ echo "$(basename "$0") $*" >> "$CALLS"
 case "$*" in
   *"get namespace local-path-storage"*) exit 1 ;;
   *"get secret nightshiftd-token"*) exit 1 ;;
-  *apply*) cat >> "$APPLIED" ;;
+  *apply*) printf '\n---\n' >> "$APPLIED"; cat >> "$APPLIED" ;;
   *"openssl"*|"rand "*) printf 'abc123' ;;
 esac
 exit 0
@@ -265,6 +365,29 @@ func TestNightshiftdSetupOnAManagedCluster(t *testing.T) {
 	applied, calls := runNightshiftdSetup(t, "NIGHTSHIFT_CONTEXT=gke_proj_zone_prod")
 	if !strings.Contains(applied, "image: ghcr.io/tmih06/nightshiftd:latest") {
 		t.Error("a non-kind cluster must pull the published image")
+	}
+	crdIdx, deployIdx := -1, -1
+	dec := yaml.NewDecoder(strings.NewReader(applied))
+	for i := 0; ; i++ {
+		var o doc
+		if err := dec.Decode(&o); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatalf("decode applied YAML: %v", err)
+		}
+		switch {
+		case o.Kind == "CustomResourceDefinition" && o.Metadata.Name == "workers.nightshift.dev":
+			if crdIdx < 0 {
+				crdIdx = i
+			}
+		case o.Kind == "Deployment" && o.Metadata.Name == "nightshiftd":
+			if deployIdx < 0 {
+				deployIdx = i
+			}
+		}
+	}
+	if crdIdx < 0 || deployIdx < 0 || crdIdx >= deployIdx {
+		t.Errorf("expected Worker CRD before nightshiftd Deployment, got crdIdx=%d deployIdx=%d", crdIdx, deployIdx)
 	}
 	for _, bad := range []string{"kind load", "docker build", "docker push", "rollout restart"} {
 		if strings.Contains(calls, bad) {

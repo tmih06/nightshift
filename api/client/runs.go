@@ -39,3 +39,8 @@ func (c *Client) DeleteRun(ctx context.Context, id string) error {
 func (c *Client) FollowRun(ctx context.Context, id string, fn func(v1.Run) error) error {
 	return follow(ctx, c, followed[v1.Run]{path: "/v1/runs/" + esc(id) + "/events", event: "run", last: v1.Run.Finished}, fn)
 }
+
+// MessageRun appends a message to a resident worker run's inbox.
+func (c *Client) MessageRun(ctx context.Context, id string, req v1.RunMessageRequest) (v1.RunMessage, error) {
+	return fetch[v1.RunMessage](ctx, c, request{method: http.MethodPost, path: "/v1/runs/" + esc(id) + "/messages", body: req})
+}

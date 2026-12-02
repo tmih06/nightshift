@@ -1,129 +1,525 @@
 package runs
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"time"
+
+	"charm.land/log/v2"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/services/checkout"
+	"github.com/tmih06/nightshift/internal/services/cluster"
 )
 
-// grace is how long past its timeout an agent has to leave a result.
-const grace = 2 * time.Minute
+const (
+	// grace is how long past its timeout an agent has to leave a result.
+	grace = 2 * time.Minute
 
-// task is what drive needs that the record does not keep.
+	errTurnTimeout = "the agent left no result in time"
+	errSandboxGone = "the sandbox is gone, and the run with it"
+)
+
+// task is what setup needs to launch a worker's agent.
 type task struct {
 	template string
 	command  string
+	model    string
 	prompt   string
+	resident bool
 }
 
-// drive takes a queued run to a working one, then watches it.
-func (m *Manager) drive(e *entry, t task) {
+// reconcileWorker drives one Worker from its current state until it finishes,
+// becomes idle in waiting, or leadership/deletion stops it.
+func (m *Manager) reconcileWorker(leadCtx context.Context, id string) {
+	defer m.releaseActive(id)
+	w, ok := m.fetchWorker(leadCtx, id)
+	if !ok {
+		return
+	}
+	e := m.syncEntry(w)
+	wctx, cancel := mergeCancel(leadCtx, e.ctx)
+	defer cancel()
+
+	switch w.Status.State {
+	case v1.RunDone, v1.RunFailed:
+		return
+	case v1.RunWaiting:
+		if !w.Spec.Resident || !hasUndelivered(w) {
+			return
+		}
+		m.watchResident(wctx, e)
+		return
+	case v1.RunWorking, v1.RunMoving:
+		m.watchWorker(wctx, e, w.Spec.Resident)
+		return
+	default:
+		if !m.driveSetup(wctx, e, w) {
+			return
+		}
+		if m.shouldWatchEntry(e) {
+			m.watchWorker(wctx, e, w.Spec.Resident)
+		}
+	}
+}
+
+func (m *Manager) shouldWatchEntry(e *entry) bool {
+	m.mu.Lock()
+	w := e.worker
+	m.mu.Unlock()
+	return shouldReconcile(w)
+}
+
+func (m *Manager) driveSetup(wctx context.Context, e *entry, w cluster.Worker) bool {
+	if w.Spec.Prompt == "" {
+		m.failUntilRecorded(wctx, e, "the server restarted before the agent started; delete the run and create it again")
+		return false
+	}
 	select {
 	case m.setup <- struct{}{}:
-	case <-e.ctx.Done():
-		return
+	case <-wctx.Done():
+		return false
 	}
-	err := m.start(e, t)
+	err := m.startWorker(wctx, e, w)
 	<-m.setup
 	if err != nil {
-		m.fail(e, err.Error())
-		return
+		if wctx.Err() == nil && !cluster.IsNotFound(err) {
+			m.failUntilRecorded(wctx, e, err.Error())
+		}
+		return false
 	}
-	m.watch(e)
+	return wctx.Err() == nil
 }
 
-// start clones, makes the sandbox, and starts the agent in it. It stops early,
-// without an error, once the run is deleted or the manager closes.
-func (m *Manager) start(e *entry, t task) error {
-	id, source := e.rec.Run.ID, e.rec.Run.Source // neither changes
-	m.update(e, func(r *v1.Run) { r.State = v1.RunCloning })
-	pod, image, err := m.ops.TemplatePod(t.template)
+func (m *Manager) failUntilRecorded(wctx context.Context, e *entry, why string) {
+	for {
+		err := m.fail(wctx, e, why)
+		if err == nil || wctx.Err() != nil || cluster.IsNotFound(err) {
+			return
+		}
+		if m.entryFinished(e) {
+			return
+		}
+		delay := m.poll
+		if cluster.IsConflict(err) {
+			delay = min(m.poll, 100*time.Millisecond)
+		}
+		if !pause(wctx, delay) {
+			return
+		}
+	}
+}
+
+// startWorker clones, creates or adopts the sandbox, and launches the agent.
+func (m *Manager) startWorker(wctx context.Context, e *entry, w cluster.Worker) error {
+	t, err := m.taskForSpec(w.Spec)
 	if err != nil {
-		return fmt.Errorf("read the template: %w", err)
+		return err
 	}
-	// No progress to report, so none is asked for: following it costs a
-	// kubectl a second.
-	if err := m.ops.Clone(id, image, cloneScript(id, source), checkout.CloneTimeout, nil); err != nil {
-		return fmt.Errorf("clone: %w", err)
+	dir := checkout.MountPath(w.Spec.Source.RepoName())
+	var pod map[string]any
+	if w.Status.Sandbox == "" {
+		pod, err = m.prepareClone(wctx, e, w, t.template)
+		if err != nil {
+			return err
+		}
 	}
-	dir := checkout.MountPath(source.RepoName())
-	sandbox, err := m.sandbox(e, t.template, pod, dir)
+	sandbox, err := m.ensureSandbox(wctx, e, t.template, pod, dir)
 	if err != nil || sandbox == "" {
 		return err
 	}
 	if err := m.ops.WaitPod(sandbox, checkout.PodTimeout, nil); err != nil {
 		return fmt.Errorf("start the sandbox: %w", err)
 	}
-	if stopped(e) {
+	if err := wctx.Err(); err != nil {
+		return fmt.Errorf("worker setup cancelled: %w", err)
+	}
+	if !m.legacy {
+		handled, err := m.probeExistingAgent(wctx, e, t, sandbox, dir)
+		if err != nil || handled {
+			return err
+		}
+	}
+	return m.launchWorker(wctx, e, t, sandbox, dir)
+}
+
+func (m *Manager) prepareClone(wctx context.Context, e *entry, w cluster.Worker, template string) (map[string]any, error) {
+	id, source := w.Metadata.Name, w.Spec.Source
+	if w.Status.State != v1.RunCloning {
+		err := m.update(wctx, e, func(st *cluster.WorkerStatus) {
+			st.State = v1.RunCloning
+			st.Branch = branchOf(id, source)
+		})
+		if cluster.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	pod, image, err := m.ops.TemplatePod(template)
+	if err != nil {
+		return nil, fmt.Errorf("read the template: %w", err)
+	}
+	if err := wctx.Err(); err != nil {
+		return nil, fmt.Errorf("worker clone cancelled: %w", err)
+	}
+	if err := m.verifyWorkerExists(wctx, id); err != nil {
+		return nil, err
+	}
+	cloned, err := m.ensureVolume(wctx, id, source)
+	if err != nil || cloned {
+		return pod, err
+	}
+	if err := m.ops.Clone(id, image, cloneScript(id, source), checkout.CloneTimeout, nil); err != nil {
+		return nil, fmt.Errorf("clone: %w", err)
+	}
+	return pod, nil
+}
+
+func (m *Manager) verifyWorkerExists(ctx context.Context, id string) error {
+	if m.legacy {
 		return nil
 	}
-	return m.launch(e, t, sandbox, dir)
-}
-
-// stopped is whether the run was deleted or the manager is closing.
-func stopped(e *entry) bool { return e.ctx.Err() != nil }
-
-// sandbox creates the run's sandbox, or none when the run is gone.
-func (m *Manager) sandbox(e *entry, template string, pod map[string]any, dir string) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if stopped(e) {
-		return "", nil
+	if _, err := m.workers.Get(ctx, id); err != nil {
+		return fmt.Errorf("verify worker %s: %w", id, err)
 	}
-	name, err := m.ops.CreateSandbox(template, pod, e.rec.Run.ID, dir)
-	if err != nil {
-		return "", fmt.Errorf("create the sandbox: %w", err)
-	}
-	m.updateLocked(e, func(r *v1.Run) { r.State, r.Sandbox = v1.RunStarting, name })
-	return name, nil
-}
-
-// launch gives the sandbox the task and starts the agent in a terminal, so
-// anyone can watch it work.
-func (m *Manager) launch(e *entry, t task, sandbox, dir string) error {
-	script := agentScript(t.command, dir, e.rec.Run.TimeoutSeconds)
-	if _, err := m.ops.Exec(sandbox, []byte(t.prompt), launchCommand(script, dir)...); err != nil {
-		return fmt.Errorf("start the agent: %w", err)
-	}
-	now := time.Now().UTC()
-	m.update(e, func(r *v1.Run) { r.State, r.StartedAt = v1.RunWorking, &now })
 	return nil
 }
 
-// watch looks at a working run until the agent has exited, the sandbox is gone,
-// or it is long past its timeout.
-func (m *Manager) watch(e *entry) {
-	m.mu.Lock()
-	run := e.rec.Run
-	m.mu.Unlock()
-	started := run.CreatedAt
-	if run.StartedAt != nil {
-		started = *run.StartedAt
+func (m *Manager) ensureVolume(wctx context.Context, id string, source v1.RunSource) (cloned bool, err error) {
+	if m.legacy {
+		return false, nil
 	}
-	deadline := started.Add(time.Duration(run.TimeoutSeconds)*time.Second + grace)
-	for pause(e.ctx, m.poll) {
+	if m.ops.VolumeState != nil {
+		exists, alreadyCloned, err := m.ops.VolumeState(id)
+		if err != nil {
+			return false, fmt.Errorf("check volume %s: %w", id, err)
+		}
+		if exists {
+			return alreadyCloned, nil
+		}
+	}
+	if m.ops.CreateRunVolume == nil {
+		return false, nil
+	}
+	created, err := m.ops.CreateRunVolume(id, source.RepoPath(), branchOf(id, source), nil)
+	if err != nil {
+		return false, fmt.Errorf("create volume %s: %w", id, err)
+	}
+	if !created {
+		return false, nil
+	}
+	if vErr := m.verifyWorkerExists(wctx, id); cluster.IsNotFound(vErr) {
+		m.cleanupOrphanedVolume(id)
+		return false, vErr
+	}
+	return false, nil
+}
+
+func (m *Manager) ensureSandbox(wctx context.Context, e *entry, template string, pod map[string]any, dir string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if wctx.Err() != nil || stopped(e) {
+		return "", nil
+	}
+	id := e.id
+	if cur := m.entrySandbox(e); cur != "" {
+		return cur, nil
+	}
+	if err := m.verifyWorkerExists(wctx, id); err != nil {
+		if cluster.IsNotFound(err) {
+			m.cleanupOrphanedVolume(id)
+		}
+		return "", err
+	}
+	if existing := m.findExistingSandbox(id); existing != "" {
+		if err := m.recordStartingSandbox(wctx, e, existing); cluster.IsNotFound(err) {
+			m.cleanupOrphanedResources(id, existing)
+			return "", err
+		}
+		return existing, nil
+	}
+	pod, err := m.resolveTemplatePod(template, pod)
+	if err != nil {
+		return "", err
+	}
+	name, err := m.ops.CreateSandbox(template, pod, id, dir)
+	if err != nil {
+		return "", fmt.Errorf("create the sandbox: %w", err)
+	}
+	if err := m.recordStartingSandbox(wctx, e, name); cluster.IsNotFound(err) {
+		m.cleanupOrphanedResources(id, name)
+		return "", err
+	}
+	return name, nil
+}
+
+func (m *Manager) findExistingSandbox(id string) string {
+	if m.legacy || m.ops.SandboxOn == nil {
+		return ""
+	}
+	existing, err := m.ops.SandboxOn(id)
+	if err != nil {
+		return ""
+	}
+	return existing
+}
+
+func (m *Manager) resolveTemplatePod(template string, pod map[string]any) (map[string]any, error) {
+	if pod != nil {
+		return pod, nil
+	}
+	loaded, _, err := m.ops.TemplatePod(template)
+	if err != nil {
+		return nil, fmt.Errorf("read the template: %w", err)
+	}
+	return loaded, nil
+}
+
+func (m *Manager) recordStartingSandbox(wctx context.Context, e *entry, name string) error {
+	return m.updateLocked(wctx, e, func(st *cluster.WorkerStatus) {
+		st.State, st.Sandbox = v1.RunStarting, name
+	})
+}
+
+func (m *Manager) cleanupOrphanedResources(id, sandbox string) {
+	if sandbox != "" && m.ops.DeleteSandbox != nil {
+		if err := m.ops.DeleteSandbox(sandbox); err != nil && !cluster.IsNotFound(err) {
+			log.Warn("could not clean up sandbox after concurrent delete", "run", id, "sandbox", sandbox, "err", err)
+		}
+	}
+	m.cleanupOrphanedVolume(id)
+}
+
+func (m *Manager) cleanupOrphanedVolume(id string) {
+	if m.ops.DeleteVolume != nil {
+		if err := m.ops.DeleteVolume(id); err != nil && !cluster.IsNotFound(err) {
+			log.Warn("could not clean up volume after concurrent delete", "run", id, "err", err)
+		}
+	}
+}
+
+func (m *Manager) probeExistingAgent(wctx context.Context, e *entry, t task, sandbox, dir string) (bool, error) {
+	if t.resident {
+		return m.probeExistingResident(wctx, e, sandbox, dir)
+	}
+	return m.probeExistingPlain(wctx, e, sandbox)
+}
+
+func (m *Manager) readPlainProbe(sandbox string) (status, bool) {
+	out, err := m.ops.Exec(sandbox, nil, "sh", "-c", statusScript)
+	if err != nil {
+		log.Debug("pre-launch plain probe failed", "sandbox", sandbox, "err", err)
+		return status{}, false
+	}
+	s, err := parseStatus(out)
+	if err != nil || s.gone {
+		return status{}, false
+	}
+	return s, true
+}
+
+func (m *Manager) probeExistingPlain(wctx context.Context, e *entry, sandbox string) (bool, error) {
+	s, ok := m.readPlainProbe(sandbox)
+	if !ok {
+		return false, nil
+	}
+	if s.exited {
+		err := m.recordLaunched(wctx, e, func(st *cluster.WorkerStatus) {
+			st.Sandbox = sandbox
+			finishStatus(st, s)
+		})
+		return true, err
+	}
+	m.mu.Lock()
+	source := e.worker.Spec.Source
+	m.mu.Unlock()
+	node := m.lookupNode(sandbox)
+	now := time.Now().UTC()
+	err := m.recordLaunched(wctx, e, func(st *cluster.WorkerStatus) {
+		st.State = v1.RunWorking
+		st.Sandbox = sandbox
+		setStartTimes(st, now)
+		st.Branch = branchOf(e.id, source)
+		if node != "" {
+			st.Node = node
+		}
+	})
+	return true, err
+}
+
+func (m *Manager) readResidentProbe(sandbox, dir string) (residentStatus, bool) {
+	out, err := m.ops.Exec(sandbox, nil, "sh", "-c", residentStatusScript(dir))
+	if err != nil {
+		log.Debug("pre-launch resident probe failed", "sandbox", sandbox, "err", err)
+		return residentStatus{}, false
+	}
+	st, err := parseResidentStatus(out)
+	if err != nil || st.gone {
+		return residentStatus{}, false
+	}
+	return st, true
+}
+
+func (m *Manager) probeExistingResident(wctx context.Context, e *entry, sandbox, dir string) (bool, error) {
+	st, ok := m.readResidentProbe(sandbox, dir)
+	if !ok {
+		return false, nil
+	}
+	if st.exited {
+		err := m.recordLaunched(wctx, e, func(ws *cluster.WorkerStatus) {
+			ws.Sandbox = sandbox
+			finishStatus(ws, status{exited: true, code: st.code, output: st.output})
+		})
+		return true, err
+	}
+	m.mu.Lock()
+	w := e.worker
+	m.mu.Unlock()
+	node := m.lookupNode(sandbox)
+	now := time.Now().UTC()
+	nextState := v1.RunWorking
+	if st.waiting && st.lastSeq >= w.Status.DeliveredSeq && !hasUndelivered(w) {
+		nextState = v1.RunWaiting
+	}
+	err := m.recordLaunched(wctx, e, func(ws *cluster.WorkerStatus) {
+		ws.State = nextState
+		ws.Sandbox = sandbox
+		setStartTimes(ws, now)
+		applyResidentFields(ws, st, node)
+	})
+	return true, err
+}
+
+func setStartTimes(st *cluster.WorkerStatus, now time.Time) {
+	if st.StartedAt == nil {
+		st.StartedAt = &now
+	}
+	if st.TurnStartedAt == nil {
+		st.TurnStartedAt = &now
+	}
+}
+
+func (m *Manager) launchWorker(wctx context.Context, e *entry, t task, sandbox, dir string) error {
+	m.mu.Lock()
+	id := e.id
+	seconds := e.worker.Spec.TimeoutSeconds
+	source := e.worker.Spec.Source
+	m.mu.Unlock()
+
+	var script string
+	if t.resident {
+		script = residentAgentScript(dir, id, t.model)
+	} else {
+		script = agentScript(t.command, dir, seconds)
+	}
+	if _, err := m.ops.Exec(sandbox, []byte(t.prompt), launchCommand(script, dir)...); err != nil {
+		return fmt.Errorf("start the agent: %w", err)
+	}
+	node := m.lookupNode(sandbox)
+	now := time.Now().UTC()
+	err := m.recordLaunched(wctx, e, func(st *cluster.WorkerStatus) {
+		st.State = v1.RunWorking
+		st.Sandbox = sandbox
+		st.StartedAt = &now
+		st.TurnStartedAt = &now
+		st.Branch = branchOf(id, source)
+		if node != "" {
+			st.Node = node
+		}
+	})
+	if cluster.IsNotFound(err) {
+		m.cleanupOrphanedResources(id, sandbox)
+	}
+	return err
+}
+
+func (m *Manager) recordLaunched(wctx context.Context, e *entry, change func(*cluster.WorkerStatus)) error {
+	err := m.update(wctx, e, change)
+	if err == nil || !cluster.IsConflict(err) {
+		return err
+	}
+	if !isSetupState(m.entryState(e)) {
+		return nil
+	}
+	return m.update(wctx, e, change)
+}
+
+func isSetupState(state string) bool {
+	return state == "" || state == v1.RunQueued || state == v1.RunCloning || state == v1.RunStarting
+}
+
+func (m *Manager) entrySandbox(e *entry) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.worker.Status.Sandbox
+}
+
+func (m *Manager) entryState(e *entry) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.worker.Status.State
+}
+
+func (m *Manager) entryFinished(e *entry) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return workerToRun(e.worker).Finished()
+}
+
+func (m *Manager) entryDeliveredSeq(e *entry) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.worker.Status.DeliveredSeq
+}
+
+func (m *Manager) lookupNode(sandbox string) string {
+	if m.ops.PodNode == nil || sandbox == "" {
+		return ""
+	}
+	node, err := m.ops.PodNode(sandbox)
+	if err != nil {
+		return ""
+	}
+	return node
+}
+
+func (m *Manager) watchWorker(wctx context.Context, e *entry, resident bool) {
+	if resident {
+		m.watchResident(wctx, e)
+		return
+	}
+	m.watchPlain(wctx, e)
+}
+
+func (m *Manager) watchPlain(wctx context.Context, e *entry) {
+	m.mu.Lock()
+	w := e.worker
+	m.mu.Unlock()
+	started := w.Status.CreatedAt
+	if w.Status.StartedAt != nil {
+		started = *w.Status.StartedAt
+	}
+	deadline := started.Add(time.Duration(w.Spec.TimeoutSeconds)*time.Second + grace)
+	for pause(wctx, m.poll) {
 		select {
 		case m.look <- struct{}{}:
-		case <-e.ctx.Done():
+		case <-wctx.Done():
 			return
 		}
-		ended := m.lookAt(e, run.ID, run.Sandbox)
+		ended := m.lookAtPlain(wctx, e, w.Metadata.Name, w.Status.Sandbox)
 		<-m.look
 		if ended {
 			return
 		}
 		if time.Now().After(deadline) {
-			m.fail(e, "the agent left no result in time")
-			return
+			if m.failOrGone(wctx, e, errTurnTimeout) {
+				return
+			}
 		}
 	}
 }
 
-// lookAt reads the agent's state once, and says whether the run has ended. A
-// sandbox that cannot be reached is tried again, unless it no longer exists.
-func (m *Manager) lookAt(e *entry, id, sandbox string) bool {
+func (m *Manager) lookAtPlain(wctx context.Context, e *entry, id, sandbox string) bool {
 	var s status
 	out, err := m.ops.Exec(sandbox, nil, "sh", "-c", statusScript)
 	if err == nil {
@@ -137,23 +533,267 @@ func (m *Manager) lookAt(e *entry, id, sandbox string) bool {
 	}
 	switch {
 	case s.gone:
-		m.fail(e, "the sandbox is gone, and the run with it")
+		return m.failOrGone(wctx, e, errSandboxGone)
 	case s.exited:
-		m.update(e, func(r *v1.Run) { finish(r, s) })
+		err := m.update(wctx, e, func(st *cluster.WorkerStatus) { finishStatus(st, s) })
+		return err == nil || cluster.IsNotFound(err)
 	default:
 		return false
 	}
-	return true
 }
 
-func finish(r *v1.Run, s status) {
+func (m *Manager) failOrGone(wctx context.Context, e *entry, why string) bool {
+	err := m.fail(wctx, e, why)
+	return err == nil || cluster.IsNotFound(err)
+}
+
+func (m *Manager) watchResident(wctx context.Context, e *entry) {
+	turnDeadline := m.turnDeadlineFor(e)
+	if delivered, ok := m.deliverPendingInbox(wctx, e); !ok {
+		return
+	} else if delivered {
+		turnDeadline = m.turnDeadlineFor(e)
+	}
+
+	for {
+		if !waitPollOrInbox(wctx, m.poll, e.inboxCh) {
+			return
+		}
+		if delivered, ok := m.deliverPendingInbox(wctx, e); !ok {
+			return
+		} else if delivered {
+			turnDeadline = m.turnDeadlineFor(e)
+		}
+		done, err := m.pollResidentOnce(wctx, e, turnDeadline)
+		if err != nil || done {
+			return
+		}
+	}
+}
+
+func (m *Manager) deliverPendingInbox(wctx context.Context, e *entry) (delivered, ok bool) {
+	id := e.id
+	w, found := m.fetchWorker(wctx, id)
+	if !found {
+		return false, false
+	}
+	e = m.syncEntry(w)
+	pending := undeliveredMessages(w)
+	if len(pending) == 0 {
+		return false, true
+	}
+	payload, err := encodeControlMessages(pending)
+	if err != nil {
+		m.failUntilRecorded(wctx, e, err.Error())
+		return false, false
+	}
+	if _, err := m.ops.Exec(w.Status.Sandbox, payload, "sh", "-c", deliverScript); err != nil {
+		if on, lookErr := m.ops.SandboxOn(id); lookErr == nil && on == "" {
+			m.failUntilRecorded(wctx, e, errSandboxGone)
+			return false, false
+		}
+		return false, true
+	}
+	lastSeq := pending[len(pending)-1].Seq
+	m.reader.Invalidate(id)
+	return m.recordDeliveredInbox(wctx, e, lastSeq)
+}
+
+func (m *Manager) recordDeliveredInbox(wctx context.Context, e *entry, lastSeq int64) (delivered, ok bool) {
+	now := time.Now().UTC()
+	apply := func(st *cluster.WorkerStatus) {
+		st.State = v1.RunWorking
+		st.DeliveredSeq = lastSeq
+		st.TurnStartedAt = &now
+		st.Question = ""
+	}
+	err := m.update(wctx, e, apply)
+	if err == nil {
+		return true, true
+	}
+	if cluster.IsNotFound(err) {
+		return false, false
+	}
+	if cluster.IsConflict(err) && !m.entryFinished(e) && m.entryDeliveredSeq(e) < lastSeq {
+		if retryErr := m.update(wctx, e, apply); retryErr == nil {
+			return true, true
+		} else if cluster.IsNotFound(retryErr) {
+			return false, false
+		}
+	}
+	return false, true
+}
+
+func (m *Manager) pollResidentOnce(wctx context.Context, e *entry, deadline time.Time) (done bool, err error) {
+	m.mu.Lock()
+	w := e.worker
+	m.mu.Unlock()
+	id := w.Metadata.Name
+	dir := checkout.MountPath(w.Spec.Source.RepoName())
+	st, readErr := m.reader.Read(wctx, id, w.Status.Sandbox, dir)
+	if readErr != nil {
+		if ctxErr := wctx.Err(); ctxErr != nil {
+			return true, fmt.Errorf("poll cancelled: %w", ctxErr)
+		}
+		if on, lookErr := m.ops.SandboxOn(id); lookErr == nil && on == "" {
+			return m.failOrGone(wctx, e, errSandboxGone), nil
+		}
+		if time.Now().After(deadline) {
+			return m.failOrGone(wctx, e, errTurnTimeout), nil
+		}
+		return false, nil
+	}
+	return m.applyResidentStatus(wctx, e, w, st, deadline), nil
+}
+
+func (m *Manager) applyResidentStatus(wctx context.Context, e *entry, w cluster.Worker, st residentStatus, deadline time.Time) bool {
+	if st.gone {
+		return m.failOrGone(wctx, e, errSandboxGone)
+	}
+	if st.exited {
+		err := m.update(wctx, e, func(ws *cluster.WorkerStatus) {
+			finishStatus(ws, status{exited: true, code: st.code, output: st.output})
+		})
+		return err == nil || cluster.IsNotFound(err)
+	}
+	if st.status == "unanswered" {
+		why := st.errMsg
+		if why == "" {
+			why = "the resident worker ended unanswered"
+		}
+		return m.failOrGone(wctx, e, why)
+	}
+	node := m.resolveNode(w.Status.Node, w.Status.Sandbox)
+	if st.waiting && st.lastSeq >= w.Status.DeliveredSeq {
+		return m.applyResidentWaiting(wctx, e, st, node, deadline)
+	}
+	if residentFieldsChanged(w.Status, st, node) {
+		if err := m.update(wctx, e, func(ws *cluster.WorkerStatus) { applyResidentFields(ws, st, node) }); cluster.IsNotFound(err) {
+			return true
+		}
+	}
+	if time.Now().After(deadline) {
+		return m.failOrGone(wctx, e, errTurnTimeout)
+	}
+	return false
+}
+
+func (m *Manager) applyResidentWaiting(
+	wctx context.Context,
+	e *entry,
+	st residentStatus,
+	node string,
+	deadline time.Time,
+) bool {
+	if fresh, ok := m.fetchWorker(wctx, e.id); ok && hasUndelivered(fresh) {
+		m.syncEntry(fresh)
+		if time.Now().After(deadline) {
+			return m.failOrGone(wctx, e, errTurnTimeout)
+		}
+		return false
+	}
+	err := m.update(wctx, e, func(ws *cluster.WorkerStatus) {
+		ws.State = v1.RunWaiting
+		applyResidentFields(ws, st, node)
+	})
+	return err == nil || cluster.IsNotFound(err)
+}
+
+func (m *Manager) resolveNode(current, sandbox string) string {
+	if current != "" {
+		return current
+	}
+	return m.lookupNode(sandbox)
+}
+
+func applyResidentFields(ws *cluster.WorkerStatus, st residentStatus, node string) {
+	if st.turn > 0 {
+		ws.Turn = st.turn
+	}
+	ws.Question = st.question
+	if st.report != "" {
+		ws.Report = st.report
+	}
+	if st.progress != nil {
+		ws.Progress = st.progress
+	}
+	if st.branch != "" {
+		ws.Branch = st.branch
+	}
+	ws.DiffStat = st.diffStat
+	if st.eventsOffset > ws.EventsOffset {
+		ws.EventsOffset = st.eventsOffset
+	}
+	if node != "" {
+		ws.Node = node
+	}
+}
+
+func residentFieldsChanged(cur cluster.WorkerStatus, st residentStatus, node string) bool {
+	if st.turn > 0 && st.turn != cur.Turn {
+		return true
+	}
+	if st.branch != "" && st.branch != cur.Branch {
+		return true
+	}
+	if st.diffStat != cur.DiffStat || (node != "" && node != cur.Node) {
+		return true
+	}
+	if st.eventsOffset > cur.EventsOffset {
+		return true
+	}
+	return st.progress != nil && !reflect.DeepEqual(cur.Progress, st.progress)
+}
+
+func (m *Manager) turnDeadlineFor(e *entry) time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var started time.Time
+	switch {
+	case e.worker.Status.TurnStartedAt != nil:
+		started = *e.worker.Status.TurnStartedAt
+	case e.worker.Status.StartedAt != nil:
+		started = *e.worker.Status.StartedAt
+	case !e.worker.Status.CreatedAt.IsZero():
+		started = e.worker.Status.CreatedAt
+	default:
+		started = time.Now().UTC()
+	}
+	return started.Add(time.Duration(e.worker.Spec.TimeoutSeconds)*time.Second + grace)
+}
+
+func waitPollOrInbox(ctx context.Context, d time.Duration, inboxCh <-chan struct{}) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-inboxCh:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func mergeCancel(a, b context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(a)
+	stop := context.AfterFunc(b, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+func stopped(e *entry) bool { return e.ctx.Err() != nil }
+
+func finishStatus(st *cluster.WorkerStatus, s status) {
 	code := s.code
-	r.State, r.ExitCode, r.Output = v1.RunDone, &code, s.output
+	st.State, st.ExitCode, st.Output = v1.RunDone, &code, s.output
 	switch code {
 	case 0:
 	case 124:
-		r.State, r.Error = v1.RunFailed, "the agent ran out of time"
+		st.State, st.Error = v1.RunFailed, "the agent ran out of time"
 	default:
-		r.State, r.Error = v1.RunFailed, fmt.Sprintf("the agent exited with status %d", code)
+		st.State, st.Error = v1.RunFailed, fmt.Sprintf("the agent exited with status %d", code)
 	}
 }

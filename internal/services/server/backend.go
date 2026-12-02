@@ -47,6 +47,7 @@ type Runs interface {
 	List(externalRef string) ([]v1.Run, error)
 	// Watch is where a run stands, and a channel that closes when that changes.
 	Watch(id string) (v1.Run, <-chan struct{}, error)
+	Message(id string, req v1.RunMessageRequest) (v1.RunMessage, error)
 	Delete(id string) error
 }
 
