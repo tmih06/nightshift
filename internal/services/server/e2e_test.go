@@ -189,8 +189,9 @@ func TestTheClientWatchesTheFleet(t *testing.T) {
 		t.Errorf("seen %d, err %v", seen, err)
 	}
 
-	f.err = errors.New("Unable to connect to the server")
-	err = c.WatchFleet(context.Background(), func(v1.Fleet) error { return nil })
+	// A server of its own: the first watch's handler may still be reading f.
+	failing := newTestServer(t, &fake{err: errors.New("Unable to connect to the server")})
+	err = newClient(t, failing, token).WatchFleet(context.Background(), func(v1.Fleet) error { return nil })
 	if !client.IsUnavailable(err) {
 		t.Errorf("a failing cluster ends the watch with its Problem: %v", err)
 	}
