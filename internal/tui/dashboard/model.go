@@ -56,6 +56,16 @@ type usageHistory struct {
 	cpu, mem []float64
 }
 
+type shellScrollKey struct {
+	pod, term string
+}
+
+type shellScrollState struct {
+	pinned bool
+	pin    int
+	back   int
+}
+
 type model struct {
 	api            API
 	boxes          []fleet.Sandbox
@@ -106,6 +116,7 @@ type model struct {
 	shellShownPin int
 	shellSeq      uint64
 	shellBackSeq  uint64
+	shellScrolls  map[shellScrollKey]shellScrollState
 	// shellNeedRender is whether the screen does not show what the scroll
 	// state wants — the pin moved, or the snap back to the bottom — so a
 	// probe asks for it at once instead of waiting out the long poll.
@@ -150,6 +161,7 @@ func New(t ghtheme.Theme, api API) Model {
 		sessions:     map[string]bool{},
 		windows:      map[string][]v1.Terminal{},
 		activeWindow: map[string]string{},
+		shellScrolls: map[shellScrollKey]shellScrollState{},
 		rowCache:     &rowCacheEntry{},
 		inspectDocs:  map[inspectKey]inspectCache{},
 		logs:         map[string]string{},
@@ -362,6 +374,37 @@ func (m model) activeWindowIndex(pod string) int {
 	return 0
 }
 
+func (m *model) saveShellScroll() {
+	if m.selected == "" {
+		return
+	}
+	term := m.activeTerm(m.selected)
+	if term == "" {
+		return
+	}
+	key := shellScrollKey{pod: m.selected, term: term}
+	if !m.shellPinned {
+		delete(m.shellScrolls, key)
+		return
+	}
+	if m.shellScrolls == nil {
+		m.shellScrolls = map[shellScrollKey]shellScrollState{}
+	}
+	m.shellScrolls[key] = shellScrollState{
+		pinned: true,
+		pin:    m.shellPin,
+		back:   m.shellBack,
+	}
+}
+
+func (m *model) restoreShellScroll(pod, term string) {
+	st := m.shellScrolls[shellScrollKey{pod: pod, term: term}]
+	m.shellPinned, m.shellPin, m.shellBack = st.pinned, st.pin, st.back
+	m.shellShownPin = -1
+	m.shellBackSeq = m.shellSeq
+	m.shellNeedRender = st.pinned
+}
+
 func (m *model) selectWindow(pod, addr string) tea.Cmd {
 	if m.activeWindow == nil {
 		m.activeWindow = map[string]string{}
@@ -369,14 +412,14 @@ func (m *model) selectWindow(pod, addr string) tea.Cmd {
 	if m.activeWindow[pod] == addr && m.shellPod == pod && m.shellTerm == addr {
 		return nil
 	}
+	if m.selected == pod {
+		m.saveShellScroll()
+	}
 	m.activeWindow[pod] = addr
 	if m.selected == pod {
 		m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
 		m.shellW, m.shellH = 0, 0
-		m.shellPinned, m.shellPin = false, 0
-		m.shellBack, m.shellShownPin = 0, -1
-		m.shellBackSeq = m.shellSeq
-		m.shellNeedRender = false
+		m.restoreShellScroll(pod, addr)
 		m.pending, m.pendingTerm = nil, ""
 		return m.watchShell()
 	}
@@ -665,16 +708,14 @@ func (m *model) maybeFetchLogs() tea.Cmd {
 
 func (m *model) selectPod(name string) {
 	if m.selected != name {
+		m.saveShellScroll()
 		m.selected = name
 		m.sidebarMode = paneAuto
 		m.inspectScroll = 0
 		m.logFollow = true
 		m.shellW, m.shellH = 0, 0
 		m.shellTerm = ""
-		m.shellPinned, m.shellPin = false, 0
-		m.shellBack, m.shellShownPin = 0, -1
-		m.shellBackSeq = m.shellSeq
-		m.shellNeedRender = false
+		m.restoreShellScroll(name, m.activeTerm(name))
 	}
 	if m.focus == focusShell && !m.canFocusShell() {
 		m.focus = focusNav

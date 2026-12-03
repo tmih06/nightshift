@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	v1 "github.com/tmih06/nightshift/api/v1"
 	ghtheme "github.com/tmih06/nightshift/internal/ghdash/tui/theme"
 )
 
@@ -361,5 +362,45 @@ func TestShiftPageUpDownScrollsShell(t *testing.T) {
 	downM, _ := upM.updateShellKeys(tea.KeyPressMsg{Code: tea.KeyPgDown, Mod: tea.ModShift})
 	if downM.shellPinned {
 		t.Errorf("shift+pgdown: pinned=%v pin=%d, want following live screen", downM.shellPinned, downM.shellPin)
+	}
+}
+
+// Switching to another pod or window and coming back must preserve where the
+// shell was scrolled instead of snapping back to the bottom.
+func TestSwitchingPodsPreservesShellScrollPosition(t *testing.T) {
+	m := scrolledShellModel()
+	podA := m.selected
+	m.shellBack = 50
+
+	// Scroll up on podA.
+	up := tea.MouseWheelMsg{X: 120, Y: 10, Button: tea.MouseWheelUp}
+	m, _ = m.Update(up)
+	m, _ = m.Update(up)
+	if !m.shellPinned || m.shellPin != 44 {
+		t.Fatalf("on %s: pinned=%v pin=%d, want true/44", podA, m.shellPinned, m.shellPin)
+	}
+
+	// Switch to another pod: the other pod starts unpinned.
+	m.selectPod("agent-pool-5ss7w")
+	if m.shellPinned {
+		t.Fatalf("other pod should not inherit %s's scroll pin", podA)
+	}
+
+	// Return to podA: scroll pin and derived scroll offset are restored.
+	m.selectPod(podA)
+	if !m.shellPinned || m.shellPin != 44 || m.shellScrollFor() != 6 {
+		t.Fatalf("returning to %s: pinned=%v pin=%d scroll=%d, want true/44/6",
+			podA, m.shellPinned, m.shellPin, m.shellScrollFor())
+	}
+
+	// Also verify switching windows inside the same pod preserves each window's pin.
+	m.windows = map[string][]v1.Terminal{podA: {{Address: "t1"}, {Address: "t2"}}}
+	m.selectWindow(podA, "t2")
+	if m.shellPinned {
+		t.Fatal("t2 should start unpinned")
+	}
+	m.selectWindow(podA, "t1")
+	if !m.shellPinned || m.shellPin != 44 {
+		t.Errorf("returning to t1: pinned=%v pin=%d, want true/44", m.shellPinned, m.shellPin)
 	}
 }

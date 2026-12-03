@@ -247,6 +247,7 @@ func (m model) Update(msg tea.Msg) (model, tea.Cmd) {
 			m.fail("close window failed: " + msg.err.Error())
 			return m, nil
 		}
+		delete(m.shellScrolls, shellScrollKey{pod: msg.pod, term: msg.term})
 		wins := m.podWindows(msg.pod)
 		next := make([]v1.Terminal, 0, len(wins))
 		removedIdx := 0
