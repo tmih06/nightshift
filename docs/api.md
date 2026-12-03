@@ -121,7 +121,8 @@ nothing but the progress display.
 | Fleet | `GET /v1/fleet`, `/v1/fleet/watch`, `/v1/pods/{ns}/{name}/logs` | `internal/services/cluster`, through `live` |
 | Claims | `POST /v1/claims`, `GET` and `DELETE /v1/claims/{name}` | `internal/services/cluster` |
 | Checkouts | `POST /v1/checkouts`, `GET /v1/checkouts/{id}`, `/events`, `GET /v1/volumes`, `DELETE /v1/volumes/{name}`, `DELETE /v1/sandboxes/{name}` | `internal/services/checkout` |
-| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `POST /v1/runs/{id}/messages`, `POST /v1/link/{worker}` | `internal/services/runs` |
+| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `/transcript`, `POST /v1/runs/{id}/messages`, `POST /v1/link/{worker}` | `internal/services/runs` |
+| Sessions | `GET /v1/sessions`, `/v1/sessions/{parent}/thread`, `/thread/events` | `internal/services/runs` |
 | Terminals | `/v1/sandboxes/{name}/terminals`, `.../{address}/screen`, `.../input` | `internal/services/session` |
 | Accounts | `/v1/accounts` and its sub-resources | `internal/services/accounts` |
 
@@ -192,7 +193,8 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   once the worker has finished or failed. A request with no events and no new
   messages is held for up to 25 seconds. The events themselves stay in the
   worker's events file; the Worker records only the offset. `401` ends the
-  link; any other failure it retries.
+  link; any other failure it retries. `from` says at which byte of the file the
+  first event starts.
 - **The result** is `exitCode` and `output` (the last 16 KiB printed) for
   finished runs, plus `turn`, `question`, `report`, `progress`, `branch`,
   `diffStat`, and `node` for resident workers. The changes stay on the run's
@@ -202,6 +204,11 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   volume keeps its disk, until `DELETE /v1/runs/{id}`, which destroys the
   sandbox, volume, and `Worker` object. The TUI's Pods tab shows a run's
   sandbox, and its shell shows the agent working.
+- **Keeping the transcript.** `DELETE /v1/runs/{id}?keep=true` destroys the
+  sandbox and `Worker` but keeps the volume, so the run's transcript and thread
+  still read. The run no longer shows in `/v1/runs`, and its name cannot be used
+  again until it is deleted without `keep`. Deleting the volume through
+  `/v1/volumes` takes the transcript with it.
 - **Asking twice** is safe with an `idempotencyKey` (or `parent` + `name`): it
   names the Worker object, so the same identity returns the same run until it
   is deleted. A different request under the same identity returns `conflict`.
@@ -227,6 +234,45 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   once their link has been silent for 60 seconds; until then the controller
   execs nothing in them and only enforces the turn timeout. Idle `waiting`
   workers run no status execs.
+
+## Transcripts and session threads
+
+Announced as the `sessions` capability. Both are read from the events file on
+each resident worker's volume, so every server replica answers alike, restarts
+lose nothing, and a replaced pod keeps its history.
+
+`GET /v1/runs/{id}/transcript?after=&limit=` pages a worker's committed events
+in order: `input` (a message to the worker), `text`, `tool_call`,
+`tool_result`, and `usage`. `after` is the `next` of the page before, a byte
+offset into the events file; 0 starts at the beginning. A page holds at most
+`limit` events (100 at most) and about 64 KiB, and `truncated` says more wait
+now. Content and output over 16 KiB are cut, input over 16 KiB is left out, and
+such an event says `truncated`. While a worker's link is live a page ends at
+what the link has reported. A run that is not resident has no events.
+
+A **session** is a `parent` and the workers that name it. `GET /v1/sessions`
+lists them. `GET /v1/sessions/{parent}/thread?after=` is one page of the
+session as a single versioned document (`version`, currently 1), built from at
+most 200 events:
+
+- `participants`: the lead and every worker, all of them on every page, with
+  state, model, and whether it was deleted. A lead is only the `parent` string.
+- `entries`: `message`, `answer`, `question`, `text`, `tool_call`,
+  `tool_result`, `turn_start`, `turn_end`, and `usage`, each naming the worker
+  whose conversation it is (`thread`) and who it is `from` and `to`. A reader
+  ignores kinds and fields it does not know. Each worker's entries are in the
+  order it committed them.
+- `next` is an opaque cursor; pass it as `after`. An entry's `id` is the same
+  however the thread is paged. A reader drops what it holds of a participant
+  whose `createdAt` changed or that is no longer listed: a new worker of that
+  name starts over.
+
+`GET /v1/sessions/{parent}/thread/events` streams the same pages as `thread`
+events: everything after the cursor, then each addition or change of a
+participant. The event's `id` is the cursor, so reconnecting with
+`Last-Event-ID` (or `after`) misses and repeats nothing. `parent` is
+percent-encoded as one path segment. Go clients use `RunTranscript`,
+`Sessions`, `SessionThread`, and `FollowThread`.
 
 ## Terminals
 

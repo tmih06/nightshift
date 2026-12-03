@@ -87,8 +87,10 @@ type Manager struct {
 	kick   chan struct{}
 	reader *statusReader
 	// linkHold is how long an idle worker link request is held.
-	linkHold time.Duration
-	looks    linkLooks
+	linkHold    time.Duration
+	looks       linkLooks
+	kept        keptLooks
+	transcripts transcriptStore
 
 	admit     sync.Mutex
 	loaded    atomic.Bool
@@ -366,6 +368,9 @@ func (m *Manager) createWorker(req v1.RunRequest) (v1.Run, error) {
 		if !cluster.IsNotFound(getErr) {
 			return v1.Run{}, fmt.Errorf("read existing worker %s: %w", w.Metadata.Name, getErr)
 		}
+		if err := m.refuseKeptName(w.Metadata.Name); err != nil {
+			return v1.Run{}, err
+		}
 	}
 	if _, err := m.taskForSpec(w.Spec); err != nil {
 		return v1.Run{}, err
@@ -380,6 +385,22 @@ func (m *Manager) createWorker(req v1.RunRequest) (v1.Run, error) {
 	m.syncEntry(created)
 	signalChannel(m.kick)
 	return workerToRun(created), nil
+}
+
+// refuseKeptName stops a new run from taking the name, and so the volume and
+// conversation, of a deleted one whose volume was kept.
+func (m *Manager) refuseKeptName(id string) error {
+	if m.ops.KeptVolume == nil {
+		return nil
+	}
+	tombstone, err := m.ops.KeptVolume(id)
+	if err != nil {
+		return fmt.Errorf("look for a kept volume %s: %w", id, err)
+	}
+	if tombstone != nil {
+		return &checkout.ConflictError{Reason: "the volume of a deleted run " + id + " is kept; delete that run without keep first"}
+	}
+	return nil
 }
 
 func hasDeterministicIdentity(req v1.RunRequest) bool {
@@ -679,20 +700,33 @@ func filterAndSortRuns(items []cluster.Worker, externalRef string) []v1.Run {
 	return out
 }
 
-// Delete stops a run and destroys its sandbox, volume, and Worker resource.
-func (m *Manager) Delete(id string) error {
+// Delete stops a run and destroys its sandbox and Worker resource, and its
+// volume unless keep. A kept volume goes on answering for the run's transcript
+// until the run is deleted without keep.
+func (m *Manager) Delete(id string, keep bool) error {
 	if m.legacy {
 		if err := m.loadLegacy(); err != nil {
 			return err
 		}
 	}
+	if keep && (m.legacy || m.ops.KeepVolume == nil) {
+		return &checkout.InvalidError{Reason: "this server cannot keep a run's volume"}
+	}
 	e, err := m.entryForDelete(id)
+	if errors.Is(err, checkout.ErrNoRun) {
+		return m.deleteKept(id, keep)
+	}
 	if err != nil {
 		return err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := m.destroyResources(id); err != nil {
+	if keep {
+		if err := m.keepVolume(id); err != nil {
+			return err
+		}
+	}
+	if err := m.destroyResources(id, keep); err != nil {
 		return err
 	}
 	e.cancel()
@@ -703,6 +737,66 @@ func (m *Manager) Delete(id string) error {
 		close(e.changed)
 	}
 	m.mu.Unlock()
+	m.looks.forget()
+	m.kept.forget()
+	return nil
+}
+
+// keepVolume writes the tombstone on a run's volume, before anything of the run
+// goes, so that a delete that stops half way can be asked again.
+func (m *Manager) keepVolume(id string) error {
+	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
+	defer cancel()
+	w, err := m.workers.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read worker %s: %w", id, err)
+	}
+	tombstone, err := json.Marshal(newKeptWorker(w))
+	if err != nil {
+		return fmt.Errorf("record the run: %w", err)
+	}
+	if err := m.ops.KeepVolume(id, tombstone); err != nil {
+		if cluster.IsNotFound(err) {
+			return &checkout.ConflictError{Reason: "run " + id + " has no volume to keep yet"}
+		}
+		return fmt.Errorf("keep the volume of %s: %w", id, err)
+	}
+	return nil
+}
+
+// deleteKept deletes what is left of an already deleted run.
+func (m *Manager) deleteKept(id string, keep bool) error {
+	if m.ops.KeptVolume == nil {
+		return checkout.ErrNoRun
+	}
+	tombstone, err := m.ops.KeptVolume(id)
+	if err != nil {
+		return fmt.Errorf("look for a kept volume %s: %w", id, err)
+	}
+	if tombstone == nil {
+		return checkout.ErrNoRun
+	}
+	if keep {
+		return nil
+	}
+	if err := m.destroyVolume(id); err != nil {
+		return err
+	}
+	m.kept.forget()
+	return nil
+}
+
+// destroyVolume deletes a run's volume, and first the reader that may hold it.
+func (m *Manager) destroyVolume(id string) error {
+	if m.ops.DeleteTranscriptReader != nil {
+		if err := m.ops.DeleteTranscriptReader(id); err != nil && !cluster.IsNotFound(err) {
+			return fmt.Errorf("delete the transcript reader of %s: %w", id, err)
+		}
+	}
+	if err := m.ops.DeleteVolume(id); err != nil && !cluster.IsNotFound(err) {
+		return fmt.Errorf("delete the volume of %s: %w", id, err)
+	}
+	m.transcripts.forget(id)
 	return nil
 }
 
@@ -728,7 +822,7 @@ func (m *Manager) entryForDelete(id string) (*entry, error) {
 	return m.syncEntry(w), nil
 }
 
-func (m *Manager) destroyResources(id string) error {
+func (m *Manager) destroyResources(id string, keep bool) error {
 	sandbox, err := m.ops.SandboxOn(id)
 	if err != nil {
 		return fmt.Errorf("find the sandbox of %s: %w", id, err)
@@ -738,8 +832,10 @@ func (m *Manager) destroyResources(id string) error {
 			return fmt.Errorf("delete the sandbox of %s: %w", id, err)
 		}
 	}
-	if err := m.ops.DeleteVolume(id); err != nil && !cluster.IsNotFound(err) {
-		return fmt.Errorf("delete the volume of %s: %w", id, err)
+	if !keep {
+		if err := m.destroyVolume(id); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 	defer cancel()

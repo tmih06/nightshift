@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"strconv"
@@ -35,13 +36,55 @@ const (
 	// the sandbox's user, refuses to work; a directory that user made is its
 	// own.
 	VolumeRepoDir = "repo"
+
+	// VolumeStateDir is a resident worker's durable state on its volume: its
+	// journal and events file. It sits beside the clone, where git cannot
+	// remove it, and outlives the pod.
+	VolumeStateDir = "state"
+
+	// volumeName is what pods call the volume they mount.
+	volumeName = "repo"
 )
+
+// WithStateMount returns a copy of a template's pod whose containers also
+// mount the volume's VolumeStateDir at mountPath. The volume itself is added
+// by CreateVolumeSandbox.
+func WithStateMount(podTemplate map[string]any, mountPath string) (map[string]any, error) {
+	pod, err := copyPod(podTemplate)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range containersOf(pod) {
+		mounts, ok := c["volumeMounts"].([]any)
+		if !ok && c["volumeMounts"] != nil {
+			return nil, errors.New("the pod template's volumeMounts is not a list")
+		}
+		c["volumeMounts"] = append(mounts, volumeMount{Name: volumeName, MountPath: mountPath, SubPath: VolumeStateDir})
+	}
+	return pod, nil
+}
+
+// volumeMount is where a container mounts part of a volume.
+type volumeMount struct {
+	Name      string `json:"name"`
+	MountPath string `json:"mountPath"`
+	SubPath   string `json:"subPath,omitempty"`
+	ReadOnly  bool   `json:"readOnly,omitempty"`
+}
+
+func copyPod(podTemplate map[string]any) (map[string]any, error) {
+	var pod map[string]any
+	if err := json.Unmarshal(mustJSON(podTemplate), &pod); err != nil {
+		return nil, fmt.Errorf("copy the pod template: %w", err)
+	}
+	return pod, nil
+}
 
 // VolumeState is whether the volume exists and whether a clone into it
 // finished. A volume without a finished clone is cloned again from scratch.
 func VolumeState(name string) (exists, cloned bool, err error) {
 	out, err := runKubectl(nil, "get", "pvc", name, "--ignore-not-found", "-o", "json")
-	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return false, false, err
 	}
 	var pvc struct {
@@ -266,8 +309,8 @@ func volumeSandboxManifest(template string, podTemplate map[string]any, volume, 
 }
 
 func volumeSandboxManifestWithEgress(template string, podTemplate map[string]any, volume, mountPath, proxyURL string) ([]byte, error) {
-	var pod map[string]any
-	if err := json.Unmarshal(mustJSON(podTemplate), &pod); err != nil { // a deep copy
+	pod, err := copyPod(podTemplate)
+	if err != nil {
 		return nil, err
 	}
 	spec, ok := pod["spec"].(map[string]any)

@@ -19,6 +19,13 @@ const (
 	ompigSlimCommand = "ompig-slim"
 	workdeskSubdir   = "workdesk"
 
+	// workdeskDir is where a resident worker's sandbox mounts the volume's
+	// state, which is $HOME/workdeskSubdir in the agent images.
+	workdeskDir = "/home/node/" + workdeskSubdir
+	// resolveWorkdesk sets $w to the durable state directory: on the volume,
+	// or under the home for a sandbox made without that mount.
+	resolveWorkdesk = `w="$HOME/` + workdeskSubdir + `"; [ -d "$w" ] && [ -w "$w" ] || w="$HOME/.nightshift/` + workdeskSubdir + `"`
+
 	residentStatusMarker = "---STATUS---"
 	residentBranchMarker = "---BRANCH---"
 	residentDiffMarker   = "---DIFFSTAT---"
@@ -29,9 +36,9 @@ const (
 // a partial line without a trailing newline, it isolates that fragment first so
 // the retried JSONL line parses cleanly.
 const deliverScript = `set -e
-d="$HOME/.nightshift/` + workdeskSubdir + `"
-f="$d/control.jsonl"
-mkdir -p "$d"
+` + resolveWorkdesk + `
+f="$w/control.jsonl"
+mkdir -p "$w"
 if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l)" -eq 0 ]; then printf '\n' >> "$f"; fi
 cat >> "$f"`
 
@@ -46,7 +53,7 @@ func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string
 		"#!/usr/bin/env bash",
 		"set -u",
 		"d=" + stateDir,
-		`w="$d/` + workdeskSubdir + `"`,
+		resolveWorkdesk,
 		`mkdir -p "$w"`,
 		`(umask 077; printf %s ` + qLinkPlaceholder + ` > "$d/link-token")`,
 		`finish() { rc=$?; [ -f "$d/exit" ] || { echo "$rc" > "$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"; }; [ -z "${link:-}" ] || kill "$link" 2>/dev/null || true; }`,
@@ -90,13 +97,15 @@ func residentStatusScript(dir string) string {
 	qDir := checkout.Quote(dir)
 	return strings.Join([]string{
 		`d="$HOME/.nightshift"`,
-		`w="$d/` + workdeskSubdir + `"`,
+		resolveWorkdesk,
 		`if [ -f "$d/exit" ]; then`,
 		`  printf 'EXIT:%s\n' "$(cat "$d/exit")"`,
 		`  tail -c 16384 "$d/log" 2>/dev/null`,
 		`  exit 0`,
 		`fi`,
-		`if [ ! -f "$d/run.sh" ]; then echo 'GONE'; exit 0; fi`,
+		// A workdesk with no run script is a replaced pod: the volume outlived
+		// the home that started the agent.
+		`if [ ! -f "$d/run.sh" ]; then if [ -f "$w/job.json" ]; then echo 'LOST'; else echo 'GONE'; fi; exit 0; fi`,
 		`echo 'ALIVE'`,
 		`echo '` + residentStatusMarker + `'`,
 		`ompig-slim durable status --state "$w" --events-file "$w/events.jsonl" 2>/dev/null || true`,
@@ -132,6 +141,7 @@ type residentStatus struct {
 	exited       bool
 	code         int
 	gone         bool
+	lost         bool
 	output       string
 	status       string
 	waiting      bool
@@ -237,6 +247,8 @@ func parseResidentStatus(out []byte) (residentStatus, error) {
 	switch {
 	case first == "GONE":
 		return residentStatus{gone: true}, nil
+	case first == "LOST":
+		return residentStatus{lost: true}, nil
 	case strings.HasPrefix(first, "EXIT:"):
 		code, err := strconv.Atoi(strings.TrimPrefix(first, "EXIT:"))
 		if err != nil {

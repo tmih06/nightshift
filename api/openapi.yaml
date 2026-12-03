@@ -30,6 +30,7 @@ tags:
   - name: claims
   - name: checkouts
   - name: runs
+  - name: sessions
   - name: terminals
   - name: accounts
 paths:
@@ -275,7 +276,16 @@ paths:
     delete:
       tags: [runs]
       operationId: deleteRun
-      summary: Stop a run and destroy its sandbox and the work on its volume.
+      summary: Stop a run and destroy its sandbox; by default its volume too.
+      description: |
+        `keep=true` leaves the volume, and with it the clone and the
+        transcript, which go on being served until the run is deleted again
+        without `keep`. A run cannot be created under the name of a kept one.
+      parameters:
+        - name: keep
+          in: query
+          description: Keep the run's volume. The default destroys it.
+          schema: {type: boolean, default: false}
       responses:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Problem"}
@@ -317,6 +327,113 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/RunMessage"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{id}/transcript:
+    get:
+      tags: [runs]
+      operationId: getRunTranscript
+      summary: A bounded page of a worker's committed transcript events.
+      description: |
+        The events a resident worker committed, in order, from its volume:
+        input, text, tool call and result, and usage. `after` is the byte
+        offset returned as `next` by the previous page; every event has the
+        offset where it ends, so pages neither overlap nor leave gaps. The
+        encoded events of a page do not exceed 64 KiB unless one alone does.
+        `truncated` says more events wait after `next` now; a page that is
+        not truncated may still grow while the worker works. Long text,
+        input, and output are cut to about 16 KiB and the event is marked
+        `truncated`. A run that is not resident has no events. A deleted run
+        whose volume was kept still answers.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - name: after
+          in: query
+          description: Byte offset to resume after. Default 0.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+        - name: limit
+          in: query
+          description: Maximum events, at most 100. Default 100.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 100}
+      responses:
+        "200":
+          description: The transcript page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunTranscript"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/sessions:
+    get:
+      tags: [sessions]
+      operationId: listSessions
+      summary: The parents that have workers, newest first.
+      responses:
+        "200":
+          description: The sessions.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Sessions"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/sessions/{parent}/thread:
+    parameters:
+      - name: parent
+        in: path
+        required: true
+        description: The parent of the session's workers, percent-encoded.
+        schema: {type: string}
+    get:
+      tags: [sessions]
+      operationId: getSessionThread
+      summary: A page of a session's thread.
+      description: |
+        One versioned document for a session tree. `participants` lists the
+        lead (its `id` is the parent) and every worker under it, as they stand
+        now. `entries` are what was committed after `after`: each worker's in
+        its own order, its `thread` naming the worker. `from` and `to` name
+        participants. A parent without workers has a thread of the lead alone.
+        Pass `next` as `after` for what follows; `truncated` says there is
+        more now. `turn` counts the messages a worker was sent, as
+        `Run.turn` does; a message sent during a turn shares that turn's end.
+        A reader ignores kinds and fields it does not know.
+      parameters:
+        - name: after
+          in: query
+          description: A cursor from an earlier page. Empty starts at the beginning.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The thread page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionThread"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/sessions/{parent}/thread/events:
+    parameters:
+      - {name: parent, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [sessions]
+      operationId: watchSessionThread
+      summary: A session's thread, and what is added to it as it grows.
+      description: |
+        Events of type `thread`, each a thread page that follows the one
+        before. The first arrives at once; later ones when there are new
+        entries or the participants change. Each event's SSE `id` is its
+        `next` cursor: send it back as `Last-Event-ID` or `after` to resume.
+        The stream stays open until the client leaves.
+      parameters:
+        - name: after
+          in: query
+          description: A cursor from an earlier page. Empty starts at the beginning.
+          schema: {type: string}
+        - name: Last-Event-ID
+          in: header
+          description: The cursor to resume from; it wins over `after`.
+          schema: {type: string}
+      responses:
+        "200":
+          description: A stream of `thread` events.
+          content:
+            text/event-stream:
+              schema: {$ref: "#/components/schemas/SessionThread"}
         default: {$ref: "#/components/responses/Problem"}
   /v1/link/{worker}:
     post:
@@ -722,7 +839,7 @@ components:
             namespace: {type: string}
         capabilities:
           type: array
-          items: {type: string, enum: [fleet.watch, accounts, checkouts, terminals]}
+          items: {type: string, enum: [fleet.watch, accounts, checkouts, terminals, runs, sessions]}
     Fleet:
       type: object
       required: [observedAt, pods, pools, egress]
@@ -948,11 +1065,118 @@ components:
         input: {type: object, additionalProperties: true}
         output: {type: string}
         usage: {type: object, additionalProperties: true}
+        request_id:
+          type: string
+          description: On input events, the submission that carried the message.
+        stop_reason:
+          type: string
+          description: On usage events; "stop" and "length" end a turn.
+        at:
+          type: integer
+          format: int64
+          description: When the worker committed the message, in Unix milliseconds.
+        truncated:
+          type: boolean
+          description: The content, input, or output was cut to fit.
+    RunTranscript:
+      type: object
+      required: [events, next, truncated]
+      properties:
+        events:
+          type: array
+          items: {$ref: "#/components/schemas/WorkerEvent"}
+        next: {type: integer, format: int64}
+        truncated: {type: boolean}
+    SessionThread:
+      type: object
+      required: [version, parent, participants, entries, next, truncated]
+      properties:
+        version: {type: integer, examples: [1]}
+        parent: {type: string}
+        participants:
+          type: array
+          items: {$ref: "#/components/schemas/ThreadParticipant"}
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/ThreadEntry"}
+        next: {type: string, description: The cursor after these entries.}
+        truncated: {type: boolean, description: More entries wait after next now.}
+    ThreadParticipant:
+      type: object
+      required: [id, role]
+      properties:
+        id: {type: string}
+        role: {type: string, enum: [lead, worker]}
+        name: {type: string}
+        parent: {type: string, description: The participant that leads this one.}
+        state: {type: string}
+        pool: {type: string}
+        model: {type: string}
+        deleted: {type: boolean, description: The run was deleted and its volume kept.}
+        error: {type: string}
+        unavailable: {type: string, description: Why its entries could not be read now.}
+        createdAt:
+          type: string
+          format: date-time
+          description: >-
+            When the worker was made. Drop the entries held of a worker whose
+            createdAt changed or that is no longer listed: a new worker of the
+            name uses the same entry IDs, from the start.
+    ThreadEntry:
+      type: object
+      required: [id, thread, from, kind]
+      properties:
+        id: {type: string, description: Unique in the session, however it is paged.}
+        thread: {type: string, description: The worker whose conversation this is.}
+        from: {type: string}
+        to: {type: string}
+        kind:
+          type: string
+          enum: [message, answer, question, text, tool_call, tool_result, turn_start, turn_end, usage]
+        turn: {type: integer}
+        at: {type: string, format: date-time}
+        text: {type: string}
+        callId: {type: string}
+        tool: {type: string}
+        input: {type: object, additionalProperties: true}
+        output: {type: string}
+        usage: {$ref: "#/components/schemas/ThreadUsage"}
+        truncated: {type: boolean}
+    ThreadUsage:
+      type: object
+      required: [input, output, cacheRead, cacheWrite, costUsd]
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        input: {type: integer, format: int64}
+        output: {type: integer, format: int64}
+        cacheRead: {type: integer, format: int64}
+        cacheWrite: {type: integer, format: int64}
+        costUsd: {type: number}
+    Session:
+      type: object
+      required: [parent, workers, active]
+      properties:
+        parent: {type: string}
+        workers: {type: integer}
+        active: {type: integer, description: Workers whose runs have not ended.}
+        createdAt: {type: string, format: date-time}
+    Sessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: {$ref: "#/components/schemas/Session"}
     LinkRequest:
       type: object
       required: [after, events, status]
       properties:
         after: {type: integer, format: int64}
+        from:
+          type: integer
+          format: int64
+          description: The events-file byte where the first event starts.
         events:
           type: array
           maxItems: 256

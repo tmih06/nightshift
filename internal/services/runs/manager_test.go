@@ -258,7 +258,7 @@ func TestDeletingARunBeingSetUpLeavesNoSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, m, run.ID, inState(v1.RunCloning))
-	if err := m.Delete(run.ID); err != nil {
+	if err := m.Delete(run.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	close(f.hold)
@@ -375,7 +375,7 @@ func TestARunWhoseVolumeIsGoneCanStillBeDeleted(t *testing.T) {
 	}
 	until(t, m, run.ID, v1.Run.Finished)
 	f.locked(func() { f.volumeErr = errors.New("Error from server (NotFound): persistentvolumeclaims not found") })
-	if err := m.Delete(run.ID); err != nil {
+	if err := m.Delete(run.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := m.Watch(run.ID); !errors.Is(err, checkout.ErrNoRun) {

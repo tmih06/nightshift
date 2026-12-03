@@ -238,7 +238,7 @@ func (m *Manager) ensureSandbox(wctx context.Context, e *entry, template string,
 		}
 		return existing, nil
 	}
-	pod, err := m.resolveTemplatePod(template, pod)
+	pod, err := m.workerPod(e, template, pod)
 	if err != nil {
 		return "", err
 	}
@@ -251,6 +251,26 @@ func (m *Manager) ensureSandbox(wctx context.Context, e *entry, template string,
 		return "", err
 	}
 	return name, nil
+}
+
+// workerPod is the pod a worker runs in: its template's, and for a resident
+// worker with the workdesk mounted from the volume, so a lost pod loses nothing.
+func (m *Manager) workerPod(e *entry, template string, pod map[string]any) (map[string]any, error) {
+	pod, err := m.resolveTemplatePod(template, pod)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	resident := e.worker.Spec.Resident
+	m.mu.Unlock()
+	if !resident {
+		return pod, nil
+	}
+	mounted, err := cluster.WithStateMount(pod, workdeskDir)
+	if err != nil {
+		return nil, fmt.Errorf("mount the workdesk: %w", err)
+	}
+	return mounted, nil
 }
 
 func (m *Manager) findExistingSandbox(id string) string {
@@ -290,7 +310,17 @@ func (m *Manager) cleanupOrphanedResources(id, sandbox string) {
 	m.cleanupOrphanedVolume(id)
 }
 
+// cleanupOrphanedVolume deletes the volume of a Worker that went away during
+// its setup, unless it was deleted keeping the volume.
 func (m *Manager) cleanupOrphanedVolume(id string) {
+	if m.ops.KeptVolume != nil {
+		if tombstone, err := m.ops.KeptVolume(id); err != nil || tombstone != nil {
+			if err != nil {
+				log.Warn("leaving a volume that may be kept", "run", id, "err", err)
+			}
+			return
+		}
+	}
 	if m.ops.DeleteVolume != nil {
 		if err := m.ops.DeleteVolume(id); err != nil && !cluster.IsNotFound(err) {
 			log.Warn("could not clean up volume after concurrent delete", "run", id, "err", err)
@@ -354,7 +384,7 @@ func (m *Manager) readResidentProbe(sandbox, dir string) (residentStatus, bool) 
 		return residentStatus{}, false
 	}
 	st, err := parseResidentStatus(out)
-	if err != nil || st.gone {
+	if err != nil || st.gone || st.lost {
 		return residentStatus{}, false
 	}
 	return st, true
@@ -419,6 +449,60 @@ func (m *Manager) linkPlaceholder(wctx context.Context, worker string) (string, 
 	return v1.LinkPlaceholder(worker, token), nil
 }
 
+// agentPlace is where a worker's agent runs, and for how long a turn.
+type agentPlace struct {
+	sandbox, dir string
+	seconds      int
+}
+
+// startAgent starts a worker's agent in its sandbox. A resident agent whose
+// volume already holds a workdesk resumes it.
+func (m *Manager) startAgent(wctx context.Context, id string, t task, at agentPlace) error {
+	var script string
+	if t.resident {
+		placeholder, err := m.linkPlaceholder(wctx, id)
+		if err != nil {
+			return err
+		}
+		script = residentAgentScript(at.dir, id, t.model, linkURLPrefix+id, placeholder)
+	} else {
+		script = agentScript(t.command, at.dir, at.seconds)
+	}
+	if _, err := m.ops.Exec(at.sandbox, []byte(t.prompt), launchCommand(script, at.dir)...); err != nil {
+		return fmt.Errorf("start the agent: %w", err)
+	}
+	return nil
+}
+
+// relaunch starts the agent again in a sandbox whose pod was replaced: the
+// volume still holds its workdesk, so it carries on where it was. It says
+// whether there is no more to watch.
+func (m *Manager) relaunch(wctx context.Context, e *entry, w cluster.Worker, deadline time.Time) bool {
+	t, err := m.taskForSpec(w.Spec)
+	if err == nil {
+		err = m.startAgent(wctx, e.id, t, agentPlace{
+			sandbox: w.Status.Sandbox,
+			dir:     checkout.MountPath(w.Spec.Source.RepoName()),
+			seconds: w.Spec.TimeoutSeconds,
+		})
+	}
+	if err != nil {
+		log.Warn("could not restart a lost agent yet", "run", e.id, "err", err)
+		return time.Now().After(deadline) && m.failOrGone(wctx, e, errSandboxGone)
+	}
+	log.Info("restarted the agent of a replaced pod", "run", e.id, "sandbox", w.Status.Sandbox)
+	m.reader.Invalidate(e.id)
+	now := time.Now().UTC()
+	node := m.lookupNode(w.Status.Sandbox)
+	err = m.update(wctx, e, func(st *cluster.WorkerStatus) {
+		st.State, st.TurnStartedAt = v1.RunWorking, &now
+		if node != "" {
+			st.Node = node
+		}
+	})
+	return cluster.IsNotFound(err)
+}
+
 func (m *Manager) launchWorker(wctx context.Context, e *entry, t task, sandbox, dir string) error {
 	m.mu.Lock()
 	id := e.id
@@ -426,18 +510,8 @@ func (m *Manager) launchWorker(wctx context.Context, e *entry, t task, sandbox, 
 	source := e.worker.Spec.Source
 	m.mu.Unlock()
 
-	var script string
-	if t.resident {
-		placeholder, err := m.linkPlaceholder(wctx, id)
-		if err != nil {
-			return err
-		}
-		script = residentAgentScript(dir, id, t.model, linkURLPrefix+id, placeholder)
-	} else {
-		script = agentScript(t.command, dir, seconds)
-	}
-	if _, err := m.ops.Exec(sandbox, []byte(t.prompt), launchCommand(script, dir)...); err != nil {
-		return fmt.Errorf("start the agent: %w", err)
+	if err := m.startAgent(wctx, id, t, agentPlace{sandbox: sandbox, dir: dir, seconds: seconds}); err != nil {
+		return err
 	}
 	node := m.lookupNode(sandbox)
 	now := time.Now().UTC()
@@ -675,6 +749,9 @@ func (m *Manager) pollResidentOnce(wctx context.Context, e *entry, deadline time
 func (m *Manager) applyResidentStatus(wctx context.Context, e *entry, w cluster.Worker, st residentStatus, deadline time.Time) bool {
 	if st.gone {
 		return m.failOrGone(wctx, e, errSandboxGone)
+	}
+	if st.lost {
+		return m.relaunch(wctx, e, w, deadline)
 	}
 	if st.exited {
 		err := m.update(wctx, e, func(ws *cluster.WorkerStatus) {

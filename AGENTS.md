@@ -313,6 +313,18 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     `TestScrollbackShrinkDoesNotDeadlockScrolling`,
     `TestScrollProbeAppliesWhileOutputGrowsScrollback`.
 
+- **Rule**: Give `url.URL.Path` unescaped text and `RawPath` its escaped form;
+  never assign an escaped path to `Path`.
+  - **Why**: The API client escaped every path twice, so a session parent
+    holding `/`, `#`, or a space asked for a different session (issue #25).
+  - **Enforced by**: `TestTheClientReadsTranscriptsAndThreads`.
+- **Rule**: Mount a worker's volume to read it without a `subPath`, and only
+  once the worker has had a sandbox.
+  - **Why**: A transcript read during setup made kubelet create `state/` as
+    root before the clone did, so the agent exited at once (issue #25).
+  - **Enforced by**: `TestTranscriptReaderIsAReadOnlyShortLivedJob`,
+    `TestNothingMountsAVolumeBeforeItsSandbox`.
+
 ## Commit messages
 
 Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/). The format is `type(scope): subject`.

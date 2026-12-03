@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
@@ -31,7 +32,14 @@ func (c *Client) Runs(ctx context.Context, externalRef string) ([]v1.Run, error)
 
 // DeleteRun stops a run, and destroys its sandbox and the work on its volume.
 func (c *Client) DeleteRun(ctx context.Context, id string) error {
-	return c.json(ctx, request{method: http.MethodDelete, path: "/v1/runs/" + esc(id)}, nil)
+	return c.StopRun(ctx, id, false)
+}
+
+// StopRun stops a run and destroys its sandbox. keep leaves its volume, with
+// the work and the transcript on it, until the run is deleted without keep.
+func (c *Client) StopRun(ctx context.Context, id string, keep bool) error {
+	q := url.Values{"keep": {strconv.FormatBool(keep)}}
+	return c.json(ctx, request{method: http.MethodDelete, path: "/v1/runs/" + esc(id), query: q}, nil)
 }
 
 // FollowRun calls fn with the run now and each time it changes, and returns

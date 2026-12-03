@@ -50,6 +50,15 @@ type Ops struct {
 	DeleteSandbox         func(name string) error
 	DeleteVolume          func(name string) error
 
+	// KeepVolume leaves a deleted run's volume behind with a tombstone, which
+	// KeptVolume and KeptVolumes read back. TranscriptReader is a pod that has
+	// a volume's state mounted when no sandbox does.
+	KeepVolume             func(name string, tombstone []byte) error
+	KeptVolume             func(name string) ([]byte, error)
+	KeptVolumes            func() (map[string][]byte, error)
+	TranscriptReader       func(ctx context.Context, volume, image string) (string, error)
+	DeleteTranscriptReader func(volume string) error
+
 	// Workers and Lease back runs with Worker CRs and leader election. When
 	// Workers is nil, Manager adapts the legacy volume-annotation ops above.
 	Workers  WorkerStore
@@ -62,18 +71,23 @@ type Ops struct {
 func Live() Ops {
 	kc := cluster.NewKubeClient()
 	return Ops{
-		Ops:                   checkout.Live(),
-		CreateRunVolume:       cluster.CreateRunVolume,
-		Records:               cluster.RunRecords,
-		Save:                  cluster.SaveRunRecord,
-		Exec:                  cluster.ExecInPod,
-		DeleteSandbox:         cluster.DeleteSandbox,
-		DeleteVolume:          cluster.DeleteVolume,
-		Workers:               &clusterWorkerStore{kc: kc},
-		Lease:                 &clusterLeaseStore{kc: kc},
-		WorkerLinkToken:       kc.GetWorkerLinkToken,
-		EnsureWorkerLinkToken: kc.EnsureWorkerLinkToken,
-		DeleteLinkToken:       kc.DeleteWorkerLinkToken,
+		Ops:                    checkout.Live(),
+		KeepVolume:             cluster.KeepRunVolume,
+		KeptVolume:             cluster.KeptRunVolume,
+		KeptVolumes:            cluster.KeptRunVolumes,
+		TranscriptReader:       cluster.TranscriptReader,
+		DeleteTranscriptReader: cluster.DeleteTranscriptReader,
+		CreateRunVolume:        cluster.CreateRunVolume,
+		Records:                cluster.RunRecords,
+		Save:                   cluster.SaveRunRecord,
+		Exec:                   cluster.ExecInPod,
+		DeleteSandbox:          cluster.DeleteSandbox,
+		DeleteVolume:           cluster.DeleteVolume,
+		Workers:                &clusterWorkerStore{kc: kc},
+		Lease:                  &clusterLeaseStore{kc: kc},
+		WorkerLinkToken:        kc.GetWorkerLinkToken,
+		EnsureWorkerLinkToken:  kc.EnsureWorkerLinkToken,
+		DeleteLinkToken:        kc.DeleteWorkerLinkToken,
 		PodNode: func(pod string) (string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 			defer cancel()

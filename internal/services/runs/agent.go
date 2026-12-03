@@ -7,6 +7,7 @@ import (
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/services/checkout"
+	"github.com/tmih06/nightshift/internal/services/cluster"
 )
 
 // Files a run keeps in the sandbox's home, out of the clone.
@@ -101,7 +102,11 @@ func branchOf(id string, s v1.RunSource) string {
 func cloneScript(id string, s v1.RunSource) string {
 	lines := append([]string{"export GIT_ALLOW_PROTOCOL=https"}, checkout.CloneLines(s.CloneURL)...)
 	if s.Ref == "" {
-		return strings.Join(append(lines, "git checkout -B "+checkout.Quote(branchOf(id, s))), "\n")
+		lines = append(lines, "git checkout -B "+checkout.Quote(branchOf(id, s)))
+	} else {
+		lines = append(lines, checkout.FetchLines(s.Ref, branchOf(id, s))...)
 	}
-	return strings.Join(append(lines, checkout.FetchLines(s.Ref, branchOf(id, s))...), "\n")
+	// Beside the clone, and made by the sandbox's user so that it can write
+	// there: where a resident worker keeps its workdesk.
+	return strings.Join(append(lines, "mkdir -p ../"+cluster.VolumeStateDir), "\n")
 }

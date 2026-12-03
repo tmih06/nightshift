@@ -25,12 +25,24 @@ type WorkerEvent struct {
 	Input   map[string]any `json:"input,omitempty"`
 	Output  string         `json:"output,omitempty"`
 	Usage   map[string]any `json:"usage,omitempty"`
+	// RequestID is on input events: the submission that carried the message,
+	// ending in "/<seq>" for an inbox message.
+	RequestID string `json:"request_id,omitempty"`
+	// StopReason is on usage events: "stop" and "length" end a turn.
+	StopReason string `json:"stop_reason,omitempty"`
+	// At is when the worker committed the message, in Unix milliseconds.
+	At int64 `json:"at,omitempty"`
+	// Truncated marks an event whose text, input, or output was cut to fit.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // LinkRequest carries a worker's durable state and events to Nightshift. After
 // is the highest inbox seq the worker applied, unrelated to event offsets.
 type LinkRequest struct {
-	After  int64          `json:"after"`
+	After int64 `json:"after"`
+	// From is the events-file byte where the first of Events starts. An older
+	// worker sends none.
+	From   *int64         `json:"from,omitempty"`
 	Events []WorkerEvent  `json:"events"`
 	Status map[string]any `json:"status"`
 }
@@ -63,6 +75,9 @@ func (r LinkRequest) Problem() string {
 			return "events must have strictly increasing positive offsets"
 		}
 		last = r.Events[i].Offset
+	}
+	if r.From != nil && (*r.From < 0 || (len(r.Events) > 0 && *r.From >= r.Events[0].Offset)) {
+		return "from must lie before the first event"
 	}
 	if r.Status == nil {
 		return "status is required"

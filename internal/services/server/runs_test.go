@@ -20,6 +20,7 @@ type fakeRuns struct {
 	watched  int
 	ref      string
 	deleted  string
+	kept     bool
 	messages []v1.RunMessage
 	list     []v1.Run
 }
@@ -87,10 +88,10 @@ func (f *fakeRuns) Watch(id string) (v1.Run, <-chan struct{}, error) {
 	return f.run(v1.RunWorking), changed, nil
 }
 
-func (f *fakeRuns) Delete(id string) error {
+func (f *fakeRuns) Delete(id string, keep bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.deleted = id
+	f.deleted, f.kept = id, keep
 	return nil
 }
 
