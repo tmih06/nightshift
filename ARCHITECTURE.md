@@ -435,9 +435,14 @@ and ends within minutes. A session thread is built from these transcripts alone:
 `GET /v1/sessions/{parent}/thread` turns each worker's events into entries, and
 its cursor records how far the reader got with each worker.
 
+A volume cloned before resident workers had `state/` gets it from a short Job
+before a sandbox is made on it, for the same reason.
+
 `DELETE /v1/runs/{id}?keep=true` keeps the volume, marked with what the run was,
 so its transcript still reads and its name stays taken until the run is deleted
-without `keep`.
+without `keep`. A create looks for that mark both before and after making its
+`Worker`, so one that races such a delete is withdrawn, and a marked volume is
+never set up again.
 
 Clusters upgrading from pre-existing
 PVC-annotation runs should drain or delete those plain runs via `/v1/runs`

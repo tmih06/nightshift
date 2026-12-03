@@ -324,6 +324,41 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     root before the clone did, so the agent exited at once (issue #25).
   - **Enforced by**: `TestTranscriptReaderIsAReadOnlyShortLivedJob`,
     `TestNothingMountsAVolumeBeforeItsSandbox`.
+- **Rule**: Make a `subPath` directory as the sandbox's user before a pod mounts
+  it, on volumes cloned by an earlier release too.
+  - **Why**: A volume cloned before `state/` existed would have had kubelet make
+    it as root under a resident worker (PR #26 review).
+  - **Enforced by**: `TestAClonedVolumeGetsItsStateDirBeforeAResidentSandbox`.
+- **Rule**: Leave nothing that reads as running behind a launch that failed to
+  start.
+  - **Why**: The run script of a failed `hc run` made a lost resident agent look
+    alive, so nothing launched it again (PR #26 review).
+  - **Enforced by**: `TestAFailedLaunchStaysRetryable`.
+- **Rule**: Look again, after creating an object, for what would have forbidden
+  creating it.
+  - **Why**: A create that looked for a tombstone before a concurrent
+    `keep=true` delete wrote one took over the kept volume (PR #26 review).
+  - **Enforced by**: `TestACreateThatLostToAKeepingDeleteIsWithdrawn`,
+    `TestAKeptVolumeIsNeverSetUpAgain`.
+- **Rule**: Enforce a cache's bound where it grows, not only where it is read.
+  - **Why**: The link appended to transcript logs nobody was reading, past their
+    byte limit (PR #26 review).
+  - **Enforced by**: `TestTheLinkCannotGrowACachedLogPastItsBound`.
+- **Rule**: Check that a file can be read before piping it, since a pipeline
+  reports only its last command's failure.
+  - **Why**: An unreadable events file read as an empty transcript, which a kept
+    run's cache then went on serving (PR #26 review).
+  - **Enforced by**: `TestAnUnreadableEventsFileIsAnError`.
+- **Rule**: Number repeated requests in the TUI and apply an answer only when it
+  is newer than the last one applied.
+  - **Why**: An older session list moved the selection off the thread being read
+    (PR #26 review).
+  - **Enforced by**: `TestAnOlderListAnswerChangesNothing`.
+- **Rule**: Give a test's second scenario a fake of its own rather than mutate
+  one a server handler may still be reading.
+  - **Why**: `TestTheClientWatchesTheFleet` raced its own handler and failed the
+    full gate now and then.
+  - **Enforced by**: `go test -race` in `make gate-full`.
 - **Rule**: Draw the Sessions tab's turn rules and dividers in the theme's
   `PrimaryBorder`, never in `FaintBorder`.
   - **Why**: `FaintBorder` is all but the background of a dark terminal, so

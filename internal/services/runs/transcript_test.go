@@ -84,7 +84,7 @@ func (v *fakeVolumes) manager() *Manager {
 // exec runs the events read script against the pod's volume; anything else is
 // the fake cluster's.
 func (v *fakeVolumes) exec(pod string, stdin []byte, args ...string) ([]byte, error) {
-	if len(args) != 3 || !strings.Contains(args[2], "then tail -c +") {
+	if len(args) != 3 || !strings.Contains(args[2], `f="$d/events.jsonl"`) {
 		return v.c.handleExec(pod, stdin, args...)
 	}
 	v.reads.Add(1)
@@ -99,7 +99,11 @@ func (v *fakeVolumes) exec(pod string, stdin []byte, args ...string) ([]byte, er
 		}
 	}
 	dir := filepath.Join(v.root, id)
-	script := strings.NewReplacer(`"$HOME/workdesk"`, dir, cluster.ReaderStateDir, dir, `"$HOME/.nightshift/workdesk"`, dir+"/none").Replace(args[2])
+	quoted := checkout.Quote(dir)
+	script := strings.NewReplacer(
+		`"$HOME/workdesk"`, quoted, cluster.ReaderStateDir, quoted,
+		`"$HOME/.nightshift/workdesk"`, checkout.Quote(dir+"/none"),
+	).Replace(args[2])
 	return shell(v.t.Context(), script, nil)
 }
 
@@ -458,7 +462,8 @@ func TestADeletedWorkersTranscriptComesFromItsKeptVolume(t *testing.T) {
 // hold the volume the clone and the sandbox are about to mount.
 func TestNothingMountsAVolumeBeforeItsSandbox(t *testing.T) {
 	v := newFakeVolumes(t)
-	for _, state := range []string{v1.RunQueued, v1.RunCloning, v1.RunStarting} {
+	states := []string{v1.RunQueued, v1.RunCloning, v1.RunStarting, v1.RunFailed}
+	for _, state := range states {
 		if _, _, err := v.c.store.Create(t.Context(), cluster.Worker{
 			Metadata: cluster.WorkerMetadata{Name: "wk-" + state, UID: "uid-of-" + state},
 			Spec:     cluster.WorkerSpec{Parent: "lead-1", Name: state, Pool: "ompig-slim-pool", Resident: true},
@@ -474,10 +479,17 @@ func TestNothingMountsAVolumeBeforeItsSandbox(t *testing.T) {
 		}
 	}
 	m := v.manager()
-	for _, state := range []string{v1.RunQueued, v1.RunCloning, v1.RunStarting} {
+	for _, state := range states {
 		if got := readAll(t, m, "wk-"+state, 100); len(got) != 0 {
 			t.Errorf("%s worker's events = %v", state, ids(got))
 		}
+	}
+	// Deleted before it had a sandbox, it still never had one.
+	if err := m.Delete("wk-"+v1.RunFailed, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(t, v.manager(), "wk-"+v1.RunFailed, 100); len(got) != 0 {
+		t.Errorf("kept worker's events = %v", ids(got))
 	}
 	thread, err := m.Thread(t.Context(), "lead-1", "")
 	if err != nil {

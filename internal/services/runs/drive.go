@@ -166,10 +166,19 @@ func (m *Manager) prepareClone(wctx context.Context, e *entry, w cluster.Worker,
 		return nil, err
 	}
 	cloned, err := m.ensureVolume(wctx, id, source)
-	if err != nil || cloned {
+	if err != nil {
 		return pod, err
 	}
-	if err := m.ops.Clone(id, image, cloneScript(id, source), checkout.CloneTimeout, nil); err != nil {
+	script := cloneScript(id, source)
+	if cloned {
+		if !w.Spec.Resident {
+			return pod, nil
+		}
+		// A volume cloned before resident workers kept their workdesk on it has
+		// no state directory, and kubelet would make a missing one as root.
+		script = "mkdir -p " + cluster.VolumeStateDir
+	}
+	if err := m.ops.Clone(id, image, script, checkout.CloneTimeout, nil); err != nil {
 		return nil, fmt.Errorf("clone: %w", err)
 	}
 	return pod, nil
@@ -195,7 +204,9 @@ func (m *Manager) ensureVolume(wctx context.Context, id string, source v1.RunSou
 			return false, fmt.Errorf("check volume %s: %w", id, err)
 		}
 		if exists {
-			return alreadyCloned, nil
+			// A Worker created as another was deleted keeping its volume must
+			// not take over that volume.
+			return alreadyCloned, m.refuseKeptName(id)
 		}
 	}
 	if m.ops.CreateRunVolume == nil {

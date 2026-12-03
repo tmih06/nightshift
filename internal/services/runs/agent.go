@@ -54,7 +54,10 @@ func launchCommand(script, dir string) []string {
 	launch := "mkdir -p " + stateDir +
 		` && printf %s "$1" > ` + stateDir + "/" + scriptFile +
 		" && cat > " + stateDir + "/" + promptFile +
-		` && hc run --bg --no-parent --cwd "$2" bash -c ` + checkout.Quote(start)
+		// A launch that did not start leaves no script: the status would call the
+		// agent running, and nothing would launch it again.
+		` && { hc run --bg --no-parent --cwd "$2" bash -c ` + checkout.Quote(start) +
+		` || { rm -f ` + stateDir + "/" + scriptFile + `; exit 1; }; }`
 	return []string{"sh", "-c", launch, "sh", script, dir}
 }
 

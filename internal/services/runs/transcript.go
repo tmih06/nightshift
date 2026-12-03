@@ -47,8 +47,10 @@ type transcriptSubject struct {
 	uid      string
 	sandbox  string
 	resident bool
-	// deleted: the Worker is gone and the volume was kept.
-	deleted bool
+	// deleted: the Worker is gone and the volume was kept. ranInSandbox says
+	// whether it had had a sandbox by then.
+	deleted      bool
+	ranInSandbox bool
 	// live: a fresh link reports events up to horizon.
 	live    bool
 	horizon int64
@@ -70,6 +72,8 @@ func workerSubject(w cluster.Worker) transcriptSubject {
 type keptWorker struct {
 	Run v1.Run `json:"run"`
 	UID string `json:"uid,omitempty"`
+	// HadSandbox outlives Run.Sandbox, which a tombstone does not name.
+	HadSandbox bool `json:"hadSandbox,omitempty"`
 }
 
 func newKeptWorker(w cluster.Worker) keptWorker {
@@ -77,11 +81,14 @@ func newKeptWorker(w cluster.Worker) keptWorker {
 	// The tombstone is an annotation, which has little room.
 	run.Output, run.Report, run.Progress, run.DiffStat, run.Question = "", "", nil, "", ""
 	run.Sandbox, run.Node = "", ""
-	return keptWorker{Run: run, UID: w.Metadata.UID}
+	return keptWorker{Run: run, UID: w.Metadata.UID, HadSandbox: w.Status.Sandbox != ""}
 }
 
 func (k keptWorker) subject() transcriptSubject {
-	return transcriptSubject{run: k.Run, uid: k.UID, resident: k.Run.Resident, deleted: true}
+	return transcriptSubject{
+		run: k.Run, uid: k.UID, resident: k.Run.Resident,
+		deleted: true, ranInSandbox: k.HadSandbox,
+	}
 }
 
 func parseKeptWorker(id string, raw []byte) (keptWorker, error) {
@@ -316,6 +323,9 @@ func (s *transcriptStore) feed(id, uid string, from *int64, events []v1.WorkerEv
 	for i := range events {
 		l.add(canonicalEvent(events[i]))
 	}
+	// Nobody need be reading, so the bound is enforced here too. A reader whose
+	// cursor falls behind base reads the volume.
+	l.dropOldest(l.high)
 }
 
 // add appends an event newer than all the log holds. The caller holds l.mu.
@@ -338,6 +348,11 @@ func (l *transcriptLog) add(event v1.WorkerEvent) {
 func (l *transcriptLog) trim(keep int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.dropOldest(keep)
+}
+
+// dropOldest is trim for a caller that holds l.mu.
+func (l *transcriptLog) dropOldest(keep int64) {
 	drop := 0
 	for l.size > logBytes && drop < len(l.events) && l.events[drop].event.Offset <= keep {
 		l.size -= l.events[drop].size
@@ -499,9 +514,11 @@ func parseEvents(chunk []byte, at int64, skip bool) []v1.WorkerEvent {
 // eventsScript prints up to limit bytes of the first events file found in dirs,
 // from the 1-based byte start.
 func eventsScript(start int64, limit int, dirs ...string) string {
+	// head ends the pipe early, so its status says nothing of the file: the
+	// first read is the one that fails on a file that cannot be read.
 	return fmt.Sprintf(`for d in %s; do
   f="$d/events.jsonl"
-  if [ -f "$f" ]; then tail -c +%d "$f" | head -c %d; exit 0; fi
+  if [ -f "$f" ]; then head -c 1 "$f" >/dev/null || exit 1; tail -c +%d "$f" | head -c %d; exit 0; fi
 done`, strings.Join(dirs, " "), start, limit)
 }
 
@@ -530,9 +547,9 @@ func (m *Manager) readEvents(ctx context.Context, s transcriptSubject, after int
 // that is gone or the run is over and its sandbox does not answer, through a
 // reader Job that mounts the volume.
 func (m *Manager) readVolume(ctx context.Context, s transcriptSubject, start int64, limit int) ([]byte, error) {
-	// An active worker that never had a sandbox has written nothing, and its
-	// volume is the clone's and then the sandbox's to mount.
-	if s.sandbox == "" && !s.deleted && !s.run.Finished() {
+	// A worker that never had a sandbox has written nothing, and its volume is
+	// the clone's and then the sandbox's to mount.
+	if s.sandbox == "" && !s.ranInSandbox {
 		return nil, nil
 	}
 	select {

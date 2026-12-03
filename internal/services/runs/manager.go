@@ -382,9 +382,28 @@ func (m *Manager) createWorker(req v1.RunRequest) (v1.Run, error) {
 	if !ok {
 		return m.resolveExistingWorker(ctx, w)
 	}
+	if hasDeterministicIdentity(req) {
+		if err := m.withdrawIfKept(ctx, created.Metadata.Name); err != nil {
+			return v1.Run{}, err
+		}
+	}
 	m.syncEntry(created)
 	signalChannel(m.kick)
 	return workerToRun(created), nil
+}
+
+// withdrawIfKept looks again after a Worker was created. Another of its name may
+// have been created and deleted keeping the volume since the first look; a
+// delete writes the tombstone before its Worker goes, so this look sees it.
+func (m *Manager) withdrawIfKept(ctx context.Context, id string) error {
+	err := m.refuseKeptName(id)
+	if err == nil {
+		return nil
+	}
+	if deleteErr := m.workers.Delete(ctx, id); deleteErr != nil && !cluster.IsNotFound(deleteErr) {
+		return errors.Join(err, fmt.Errorf("withdraw worker %s: %w", id, deleteErr))
+	}
+	return err
 }
 
 // refuseKeptName stops a new run from taking the name, and so the volume and
@@ -748,6 +767,9 @@ func (m *Manager) keepVolume(id string) error {
 	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 	defer cancel()
 	w, err := m.workers.Get(ctx, id)
+	if cluster.IsNotFound(err) && m.isKept(id) {
+		return nil // another delete kept it first
+	}
 	if err != nil {
 		return fmt.Errorf("read worker %s: %w", id, err)
 	}
@@ -762,6 +784,15 @@ func (m *Manager) keepVolume(id string) error {
 		return fmt.Errorf("keep the volume of %s: %w", id, err)
 	}
 	return nil
+}
+
+// isKept says whether a run's volume carries a tombstone.
+func (m *Manager) isKept(id string) bool {
+	tombstone, err := m.ops.KeptVolume(id)
+	if err != nil {
+		log.Warn("could not look for a kept volume", "run", id, "err", err)
+	}
+	return len(tombstone) > 0
 }
 
 // deleteKept deletes what is left of an already deleted run.
