@@ -139,7 +139,7 @@ func TestKeysReachThePullRequestAndTabStillSwitches(t *testing.T) {
 	if m.active != TabAccounts {
 		t.Errorf("tab inside a pull request landed on %d, want the next tab", m.active)
 	}
-	m = press(m, "tab", "tab")
+	m = press(m, "tab", "tab", "tab")
 	if m.ghScreen != ghScreenPR || m.active != TabGitHub {
 		t.Error("coming back did not find the pull request still open")
 	}

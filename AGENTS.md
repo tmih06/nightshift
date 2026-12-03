@@ -324,6 +324,23 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     root before the clone did, so the agent exited at once (issue #25).
   - **Enforced by**: `TestTranscriptReaderIsAReadOnlyShortLivedJob`,
     `TestNothingMountsAVolumeBeforeItsSandbox`.
+- **Rule**: Draw the Sessions tab's turn rules and dividers in the theme's
+  `PrimaryBorder`, never in `FaintBorder`.
+  - **Why**: `FaintBorder` is all but the background of a dark terminal, so
+    turn separators and the pane divider were invisible (issue #25).
+  - **Enforced by**: `TestNothingIsDrawnInTheInvisibleBorderColor`.
+- **Rule**: Draw a worker's text with glamour only through
+  `internal/tui/threadview/markup.go`, which neutralizes character references
+  and HTML first and keeps only color sequences after.
+  - **Why**: Glamour dropped `Vec<String>`'s type from agent text and turned
+    `&#27;` into a real escape character (issue #25).
+  - **Enforced by**: `TestMarkdownHidesNothingAnAgentWrote`,
+    `TestMarkdownCannotMakeEscapeSequences`.
+- **Rule**: Put the speaker's role and name over every block of a thread,
+  and cover it in tests with the participants the services send.
+  - **Why**: Only the lead's messages were headed, so a worker's reply could
+    not be told from them, and the session's row showed no replies (issue #25).
+  - **Enforced by**: `TestEachSpeakerIsNamedOverWhatTheySaid`.
 
 ## Commit messages
 

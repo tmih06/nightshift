@@ -98,7 +98,12 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `runs` reconciles `workers.nightshift.dev` resources under a
   `coordination.k8s.io` Lease for both one-turn runs and multi-turn resident
   `ompig-slim` workers (the `/v1/runs` and `/v1/runs/{id}/messages` endpoints;
-  see `docs/api.md`). Resident workers report over their own outbound link,
+  see `docs/api.md`). A resident worker's journal and events file live on its
+  volume (`state/`, beside the clone), so a replaced pod resumes the same
+  conversation; the events file is the record behind
+  `GET /v1/runs/{id}/transcript` and the session threads under
+  `/v1/sessions`, and `DELETE /v1/runs/{id}?keep=true` keeps it readable.
+  Resident workers report over their own outbound link,
   `POST /v1/link/{worker}`, which the egress proxy routes from
   `nightshiftd.link.internal`; it needs an `ompig-slim` image with
   `durable link`, and an older one, or a cluster without the egress proxy,
@@ -115,8 +120,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   budget in its tests. The services log through charm's log.
 - The frontend: `internal/tui/app` is the root model: it draws the tab bar and
   routes input to the active tab. `dashboard` is the Pods tab, `accountsview`
-  the Credentials tab, `repoview` the Repo view, `dialog` the shared widgets, and
-`fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
+  the Credentials tab, `threadview` the Sessions tab, `repoview` the Repo view,
+  `dialog` the shared widgets, and
+  `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
   a client: it needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`) and
   runs nothing else. The services run in the cluster as the `nightshiftd` pod
   (`k8s/nightshiftd.yaml`, `k8s/nightshiftd-setup.sh`). `NIGHTSHIFT_CONTEXT` picks the cluster,
@@ -154,11 +160,25 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 ## The dashboard
 
 - A view switcher runs across the top in gh-dash's footer style: Pods,
-  with its count, GitHub, and Accounts with its count, the active one bold with a green icon,
+  with its count, GitHub, Credentials with its count, and Sessions, the active one bold with a green icon,
   and the NIGHTSHIFT logo in the corner. `tab` and `shift+tab` cycle the
   tabs, and a click on a tab opens it. While a tab holds the keyboard for text
   (the embedded shell, or a gh-dash search bar, prompt, or comment box) `tab`
   belongs to that tab instead.
+- The Sessions tab lists the sessions (a lead's `parent` and its workers) and
+  shows the selected one's thread, live. Each block of the thread is under a
+  `LEAD` or `WORKER` badge naming who said it, with a bar of that color down
+  its side. The session's own row shows what the lead sent each worker, what
+  they asked, and the reply each finished turn ended with; a worker's row shows
+  its conversation turn by turn, with tool calls closed to one line and usage
+  under each turn. Messages and replies are drawn as Markdown, with what looks
+  like HTML shown as written and each link's address beside its text. The rule
+  under the focused pane's heading is colored. `enter` or `l` moves into the
+  thread, where `n`/`p` pick a tool call, `enter` or a click opens it, `o`
+  opens all, `j`/`k`, `pgup`/`pgdn`, `g`/`G`, and the wheel scroll, and `esc`
+  returns to the list. The view follows the newest line until scrolled back. A
+  deleted worker whose volume was kept still reads. Under 80 columns one pane
+  shows at a time.
 - The GitHub tab is gh-dash as it ships: pull requests, issues, and
   notifications, plus Nightshift's 3-pane Repo view (`internal/tui/repoview`),
   switched with its own view keys (`s`) or by clicking the footer view

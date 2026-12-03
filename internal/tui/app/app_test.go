@@ -63,7 +63,25 @@ func sized(m Model, w, h int) Model {
 
 // fakeAccounts stands in for the Nightshift services: it answers the Pods tab
 // with an empty fleet and the Credentials tab with one account, and counts reads.
-type fakeAccounts struct{ fetches int }
+type fakeAccounts struct{ fetches, lists int }
+
+func (f *fakeAccounts) Sessions(context.Context) ([]v1.Session, error) {
+	f.lists++
+	return []v1.Session{{Parent: "lead-7", Workers: 1, Active: 1}}, nil
+}
+
+func (*fakeAccounts) FollowThread(ctx context.Context, parent, _ string, fn func(v1.SessionThread) error) error {
+	err := fn(v1.SessionThread{
+		Version: v1.ThreadVersion, Parent: parent, Next: "1",
+		Participants: []v1.ThreadParticipant{{ID: parent, Role: v1.RoleLead}, {ID: "w1", Role: v1.RoleWorker, State: v1.RunWorking}},
+		Entries:      []v1.ThreadEntry{{ID: "w1@1", Thread: "w1", From: parent, To: "w1", Kind: v1.EntryMessage, Text: "fix the parser"}},
+	})
+	if err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
 
 func (f *fakeAccounts) Accounts(context.Context) (v1.Accounts, error) {
 	f.fetches++
@@ -168,7 +186,9 @@ func TestTabCyclesTheTabsBothWays(t *testing.T) {
 	}{
 		{"tab", TabGitHub},
 		{"tab", TabAccounts},
+		{"tab", TabSessions},
 		{"tab", TabSandboxes},
+		{"shift+tab", TabSessions},
 		{"shift+tab", TabAccounts},
 		{"shift+tab", TabGitHub},
 		{"shift+tab", TabSandboxes},
@@ -342,12 +362,13 @@ func TestTheAccountsTabReadsTheClusterOnlyOnceOpened(t *testing.T) {
 func TestLeavingTheAccountsTabStopsItsPolling(t *testing.T) {
 	m, _, acc := newModelWithAccounts(t)
 	m = run(t, m, func() tea.Msg { return nil })
-	next, cmd := m.Update(key("shift+tab")) // Accounts
+	m = press(m, "tab")
+	next, cmd := m.Update(key("tab")) // Accounts
 	m = run(t, asModel(t, next), cmd)
 	before := acc.fetches
-	next, cmd = m.Update(key("tab")) // Pods
+	next, cmd = m.Update(key("shift+tab")) // GitHub
 	m = run(t, asModel(t, next), cmd)
-	if m.active != TabSandboxes {
+	if m.active != TabGitHub {
 		t.Fatalf("active = %d", m.active)
 	}
 	if got := m.accounts.Capturing(); got {
@@ -360,7 +381,8 @@ func TestLeavingTheAccountsTabStopsItsPolling(t *testing.T) {
 
 func TestTabBelongsToTheAccountsDialogWhileItIsOpen(t *testing.T) {
 	m, _, _ := newModelWithAccounts(t)
-	next, cmd := m.Update(key("shift+tab")) // Accounts
+	m = press(m, "tab")
+	next, cmd := m.Update(key("tab")) // Accounts
 	m = run(t, asModel(t, next), cmd)
 	m = press(m, "a") // the sign-in dialog opens
 	if !m.capturing() {
@@ -369,5 +391,27 @@ func TestTabBelongsToTheAccountsDialogWhileItIsOpen(t *testing.T) {
 	m = press(m, "tab")
 	if m.active != TabAccounts {
 		t.Errorf("tab left the Credentials tab while its dialog was open (active = %d)", m.active)
+	}
+}
+
+func TestTheSessionsTabShowsAThreadOnceOpened(t *testing.T) {
+	m, _, svc := newModelWithAccounts(t)
+	if svc.lists != 0 {
+		t.Fatalf("listed sessions %d times before the tab was opened", svc.lists)
+	}
+	next, cmd := m.Update(key("shift+tab")) // Sessions
+	m = run(t, asModel(t, next), cmd)
+	if m.active != TabSessions || svc.lists != 1 {
+		t.Fatalf("active = %d after %d listings", m.active, svc.lists)
+	}
+	body := strings.Join(frame(m)[barHeight:], "\n")
+	for _, want := range []string{"lead-7", "w1", "LEAD  to w1", "fix the parser"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Sessions tab does not show %q:\n%s", want, body)
+		}
+	}
+	next, cmd = m.Update(key("tab")) // Pods, which ends the stream
+	if got := run(t, asModel(t, next), cmd); got.active != TabSandboxes {
+		t.Errorf("tab left the Sessions tab for %d", got.active)
 	}
 }
