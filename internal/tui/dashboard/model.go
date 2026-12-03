@@ -104,6 +104,8 @@ type model struct {
 	shellPin      int
 	shellBack     int
 	shellShownPin int
+	shellSeq      uint64
+	shellBackSeq  uint64
 	// shellNeedRender is whether the screen does not show what the scroll
 	// state wants — the pin moved, or the snap back to the bottom — so a
 	// probe asks for it at once instead of waiting out the long poll.
@@ -282,6 +284,7 @@ type shellMsg struct {
 	lines  []string
 	back   int
 	scroll int
+	seq    uint64
 	// probe is whether this answers an immediate scroll render rather than
 	// the long poll.
 	probe bool
@@ -372,6 +375,7 @@ func (m *model) selectWindow(pod, addr string) tea.Cmd {
 		m.shellW, m.shellH = 0, 0
 		m.shellPinned, m.shellPin = false, 0
 		m.shellBack, m.shellShownPin = 0, -1
+		m.shellBackSeq = m.shellSeq
 		m.shellNeedRender = false
 		m.pending, m.pendingTerm = nil, ""
 		return m.watchShell()
@@ -443,9 +447,10 @@ func (m *model) watchScrollProbe() tea.Cmd {
 		return nil // no size yet: the long poll's resize establish it first
 	}
 	m.scrollProbing = true
+	m.shellSeq++
 	return watchShellProbeCmd(m.api, client.ScreenRequest{
 		Sandbox: b.Name, Address: term, Cols: m.shellW, Rows: m.shellH, Scroll: m.shellScrollFor(),
-	})
+	}, m.shellSeq)
 }
 
 func (m *model) watchShell() tea.Cmd {
@@ -458,7 +463,8 @@ func (m *model) watchShell() tea.Cmd {
 	resize := w != m.shellW || h != m.shellH || m.shellPod != b.Name || m.shellTerm != term
 	m.shellW, m.shellH = w, h
 	m.watchingShell = true
-	return watchShellCmd(m.api, client.ScreenRequest{Sandbox: b.Name, Address: term, Cols: w, Rows: h, Resize: resize, Scroll: m.shellScrollFor()})
+	m.shellSeq++
+	return watchShellCmd(m.api, client.ScreenRequest{Sandbox: b.Name, Address: term, Cols: w, Rows: h, Resize: resize, Scroll: m.shellScrollFor()}, m.shellSeq)
 }
 
 func (m *model) startDrain() tea.Cmd {
@@ -667,6 +673,7 @@ func (m *model) selectPod(name string) {
 		m.shellTerm = ""
 		m.shellPinned, m.shellPin = false, 0
 		m.shellBack, m.shellShownPin = 0, -1
+		m.shellBackSeq = m.shellSeq
 		m.shellNeedRender = false
 	}
 	if m.focus == focusShell && !m.canFocusShell() {

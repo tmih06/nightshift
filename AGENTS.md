@@ -303,6 +303,15 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     `TestProtoEnvelopeStreamScrubsFrameByFrame`,
     `TestScrubReaderRedactsSecretsSplitAcrossChunkBoundaries`,
     `TestProxyStreamsLargeBinaryResponseWithScrubbing`.
+- **Rule**: Track shell scrollback by newest render sequence (never monotonic
+  `max`), and render `wait == 0` scroll probes immediately even at the same
+  scroll offset.
+  - **Why**: Scrollback clears (`\x1b[3J`) left `shellBack` stuck high so every
+    scroll render was rejected as stale, live output during a probe RTT dropped
+    scroll updates, and zero-wait probes at `v.lastScroll` returned empty views.
+  - **Enforced by**: `TestZeroWaitProbeAlwaysRendersAtSameScroll`,
+    `TestScrollbackShrinkDoesNotDeadlockScrolling`,
+    `TestScrollProbeAppliesWhileOutputGrowsScrollback`.
 
 ## Commit messages
 

@@ -288,3 +288,78 @@ func TestAFreshShellFollowsAndScrolls(t *testing.T) {
 		t.Error("first wheel up fired no probe")
 	}
 }
+
+// When a program clears scrollback (ED 3, \x1b[3J), the server's back count
+// shrinks. shellBack must follow the newest render down instead of staying
+// stuck at its old high-water mark, which would reject every scroll render.
+func TestScrollbackShrinkDoesNotDeadlockScrolling(t *testing.T) {
+	m := scrolledShellModel()
+	m.shellBack = 400
+	m.shellSeq = 5
+	m.shellBackSeq = 5
+
+	// A newer render reports back shrank to 50 after \x1b[3J.
+	msg := shellScreenMsg(m, 0, 50, "fresh live")
+	msg.seq = 6
+	newM, _ := m.Update(msg)
+	if newM.shellBack != 50 {
+		t.Fatalf("shellBack = %d after shrink, want 50", newM.shellBack)
+	}
+
+	up := tea.MouseWheelMsg{X: 120, Y: 10, Button: tea.MouseWheelUp}
+	scrolled, _ := newM.Update(up)
+	if !scrolled.shellPinned || scrolled.shellPin != 47 {
+		t.Fatalf("after wheel up: pinned=%v pin=%d, want true/47", scrolled.shellPinned, scrolled.shellPin)
+	}
+
+	reply := shellScreenMsg(scrolled, 3, 50, "scrolled row")
+	reply.seq = 7
+	reply.probe = true
+	landed, _ := scrolled.Update(reply)
+	if len(landed.shellLines) != 1 || landed.shellLines[0] != "scrolled row" {
+		t.Errorf("lines = %v, want scrolled row applied after scrollback shrink", landed.shellLines)
+	}
+}
+
+// While an agent is actively printing output, scrollback grows during a probe's
+// round trip. The probe must still paint its scrolled rows immediately instead
+// of leaving the viewport frozen at the bottom.
+func TestScrollProbeAppliesWhileOutputGrowsScrollback(t *testing.T) {
+	m := scrolledShellModel()
+	m.shellBack = 20
+	m.shellLines = []string{"live bottom"}
+
+	up := tea.MouseWheelMsg{X: 120, Y: 10, Button: tea.MouseWheelUp}
+	scrolled, _ := m.Update(up) // pins at 17, asks for scroll=3
+
+	// Output adds 2 lines while the probe is in flight: server answers scroll=3, back=22.
+	probeReply := shellScreenMsg(scrolled, 3, 22, "scrolled while streaming")
+	probeReply.seq = scrolled.shellSeq
+	probeReply.probe = true
+	got, _ := scrolled.Update(probeReply)
+	if len(got.shellLines) != 1 || got.shellLines[0] != "scrolled while streaming" {
+		t.Errorf("lines = %v, want probe's scrolled rows shown immediately", got.shellLines)
+	}
+	if !got.shellNeedRender {
+		t.Error("shellNeedRender cleared before converging on the exact pin")
+	}
+}
+
+func TestShiftPageUpDownScrollsShell(t *testing.T) {
+	m := scrolledShellModel()
+	m.shellH = 20
+	m.shellBack = 40
+
+	upM, cmd := m.updateShellKeys(tea.KeyPressMsg{Code: tea.KeyPgUp, Mod: tea.ModShift})
+	if !upM.shellPinned || upM.shellPin != 30 {
+		t.Errorf("shift+pgup: pinned=%v pin=%d, want true/30", upM.shellPinned, upM.shellPin)
+	}
+	if cmd == nil || len(upM.pending) != 0 {
+		t.Errorf("shift+pgup: cmd=%v pending=%v, want probe and no keys sent to sandbox", cmd != nil, upM.pending)
+	}
+
+	downM, _ := upM.updateShellKeys(tea.KeyPressMsg{Code: tea.KeyPgDown, Mod: tea.ModShift})
+	if downM.shellPinned {
+		t.Errorf("shift+pgdown: pinned=%v pin=%d, want following live screen", downM.shellPinned, downM.shellPin)
+	}
+}

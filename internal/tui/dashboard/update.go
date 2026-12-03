@@ -65,7 +65,8 @@ func (m model) Update(msg tea.Msg) (model, tea.Cmd) {
 		}
 		return m, nil
 	case shellTickMsg:
-		return m, tea.Batch(shellTickCmd(), m.watchShell())
+		watch := m.watchShell()
+		return m, tea.Batch(shellTickCmd(), watch)
 	case shellMsg:
 		if msg.probe {
 			m.scrollProbing = false
@@ -315,13 +316,31 @@ func (m *model) applyShellMsg(msg shellMsg) bool {
 		}
 		return true
 	}
-	// Renders answer out of order; the scrollback count only grows.
-	m.shellBack = max(m.shellBack, msg.back)
-	if m.hidden || msg.lines == nil || !m.shellRenderFresh(msg.scroll, msg.back) {
+	// Track the newest render's scrollback count so ED 3 (\x1b[3J) clears do
+	// not leave shellBack stuck above the server's actual scrollback.
+	if msg.lines != nil && msg.seq >= m.shellBackSeq {
+		m.shellBack = msg.back
+		m.shellBackSeq = msg.seq
+		if m.shellPinned && m.shellPin >= m.shellBack {
+			m.shellPinned, m.shellPin = false, 0
+			m.shellNeedRender = true
+		}
+	}
+	if m.hidden || msg.lines == nil {
 		return false
 	}
-	m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
-	m.shellShownPin = msg.back - msg.scroll
-	m.shellNeedRender = false
+	if m.shellRenderFresh(msg.scroll, msg.back) {
+		m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
+		m.shellShownPin = msg.back - msg.scroll
+		m.shellNeedRender = false
+		return false
+	}
+	// While a scroll move is pending, show a probe's scrolled rows right away
+	// instead of freezing while live output grows scrollback; keep
+	// shellNeedRender set so one follow-up probe locks onto the exact pin.
+	if msg.probe && m.shellNeedRender && m.shellPinned && msg.scroll > 0 {
+		m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
+		m.shellShownPin = msg.back - msg.scroll
+	}
 	return false
 }

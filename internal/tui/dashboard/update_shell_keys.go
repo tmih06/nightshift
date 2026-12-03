@@ -45,6 +45,12 @@ func (m model) updateShellKeys(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.prefix = true
 		return m, nil
 	}
+	switch msg.String() {
+	case "shift+pgup":
+		return m.scrollShell(max(1, m.shellH/2))
+	case "shift+pgdown":
+		return m.scrollShell(-max(1, m.shellH/2))
+	}
 	key, ok := shellKeyFromMsg(msg)
 	if !ok {
 		return m, nil

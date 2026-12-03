@@ -53,7 +53,7 @@ func WatchScreenFor(r Watch) (View, error) {
 		if err := v.resize(w, h); err != nil {
 			return View{}, err
 		}
-	} else if !v.scrollChanged(scroll) {
+	} else if wait > 0 && !v.scrollChanged(scroll) {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {

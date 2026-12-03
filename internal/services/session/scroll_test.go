@@ -104,3 +104,39 @@ func TestScrollingDoesNotWaitForOutput(t *testing.T) {
 		t.Fatal("scrolling back to the bottom must render at once")
 	}
 }
+
+// A zero-wait scroll probe asks for the current viewport at once, even when
+// the server last answered the same scroll offset (e.g. after a long poll or
+// dropped render), so probes never spin returning empty views.
+func TestZeroWaitProbeAlwaysRendersAtSameScroll(t *testing.T) {
+	const pod = "zero-wait-probe-test"
+	v := &viewer{
+		term:       "t1",
+		dirty:      make(chan struct{}, 1),
+		done:       make(chan struct{}),
+		screen:     filledEmulator(t, 10, 4, 9),
+		lastScroll: 2,
+	}
+	c := &podConn{
+		pod:      pod,
+		done:     make(chan struct{}),
+		channels: map[uint32]*viewer{1: v},
+		viewers:  map[string]*viewer{viewerKey("t1", "v1"): v},
+	}
+	conns.Lock()
+	conns.byPod[pod] = c
+	conns.Unlock()
+	t.Cleanup(func() {
+		conns.Lock()
+		delete(conns.byPod, pod)
+		conns.Unlock()
+	})
+
+	view, err := WatchScreenFor(Watch{Pod: pod, Term: "t1", Viewer: "v1", W: 10, H: 4, Wait: 0, Scroll: 2})
+	if err != nil {
+		t.Fatalf("WatchScreenFor(wait=0): %v", err)
+	}
+	if len(view.Lines) != 4 || view.Back == 0 {
+		t.Errorf("zero-wait probe returned empty view (lines=%d back=%d), want rendered viewport", len(view.Lines), view.Back)
+	}
+}

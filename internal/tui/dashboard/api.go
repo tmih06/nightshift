@@ -164,18 +164,18 @@ func killWindowCmd(api API, pod, term string) tea.Cmd {
 
 // watchShellCmd waits a moment for the terminal to change and returns what it
 // shows; nil lines mean nothing changed.
-func watchShellCmd(api API, r client.ScreenRequest) tea.Cmd {
+func watchShellCmd(api API, r client.ScreenRequest, seq uint64) tea.Cmd {
 	r.Wait = shellRefreshEvery
-	return screenCmd(api, r, shellRefreshEvery+screenSlack, false)
+	return screenCmd(api, r, shellRefreshEvery+screenSlack, false, seq)
 }
 
 // watchShellProbeCmd renders the asked scroll offset at once: nothing to wait
 // for, the long poll already watches for output.
-func watchShellProbeCmd(api API, r client.ScreenRequest) tea.Cmd {
-	return screenCmd(api, r, screenSlack, true)
+func watchShellProbeCmd(api API, r client.ScreenRequest, seq uint64) tea.Cmd {
+	return screenCmd(api, r, screenSlack, true, seq)
 }
 
-func screenCmd(api API, r client.ScreenRequest, timeout time.Duration, probe bool) tea.Cmd {
+func screenCmd(api API, r client.ScreenRequest, timeout time.Duration, probe bool, seq uint64) tea.Cmd {
 	pod, term := r.Sandbox, r.Address
 	return func() tea.Msg {
 		sc, err := call(timeout, func(ctx context.Context) (v1.Screen, error) {
@@ -188,7 +188,7 @@ func screenCmd(api API, r client.ScreenRequest, timeout time.Duration, probe boo
 				lines = []string{}
 			}
 		}
-		return shellMsg{pod: pod, term: term, lines: lines, back: sc.Back, scroll: r.Scroll, probe: probe, err: err}
+		return shellMsg{pod: pod, term: term, lines: lines, back: sc.Back, scroll: r.Scroll, seq: seq, probe: probe, err: err}
 	}
 }
 
