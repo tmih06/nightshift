@@ -20,6 +20,17 @@ data:
     block_private_ips: true
     scrub_responses: true
     rules:
+      # Workers dial the services through this one synthetic host. The proxy
+      # resolves the upstream Service itself; no other private address is
+      # opened to sandboxes.
+      - name: worker-link
+        hosts: ["nightshiftd.link.internal"]
+        ports: [443]
+        mode: mitm
+        methods: ["POST"]
+        path_prefixes: ["/v1/link/"]
+        worker_links: true
+        upstream: "nightshiftd.nightshift.svc.cluster.local:7777"
       - name: anthropic
         hosts: ["api.anthropic.com"]
         ports: [443]
@@ -148,6 +159,42 @@ data:
         label_file: "/etc/egress-secrets/LABEL_DEVIN_ACCESS_TOKEN"
         pool_file: "/etc/egress-secrets/POOL_DEVIN_ACCESS_TOKEN"
 ---
+# One link token per worker, keyed by the worker's name. Created empty, so the
+# services only need get and patch on this one Secret.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: worker-link-tokens
+  namespace: nightshift
+type: Opaque
+data: {}
+---
+# The proxy reads the link tokens the services write; this grants get on that
+# one Secret and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: egress-worker-link-reader
+  namespace: nightshift
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["worker-link-tokens"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: egress-worker-link-reader
+  namespace: nightshift
+subjects:
+- kind: ServiceAccount
+  name: egress-proxy
+  namespace: nightshift-egress
+roleRef:
+  kind: Role
+  name: egress-worker-link-reader
+  apiGroup: rbac.authorization.k8s.io
 ---
 # Static egress environment shared by every sandbox template through
 # envFrom. Placeholder values are only meaningful to the egress proxy;

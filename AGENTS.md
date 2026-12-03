@@ -134,6 +134,7 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
   - **Why**: Concurrent screen reads stacked `kubectl` processes until
     `nightshiftd` was throttled and OOM-killed (`cbf342a`).
   - **Enforced by**: `TestClaimedSharesOneClusterRead`,
+    `TestHeldLinksShareOneClusterRead`,
     `TestOverlappingFleetReadsShareTheirKubectls`,
     `TestTheServicesHaveRoomForTheirKubectls`.
 - **Rule**: Give each styled part of a highlighted row the highlight's
@@ -237,6 +238,49 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
   - **Enforced by**: `TestTheAPIsSecretsReachRequestsBeforeTheVolumeCatchesUp`,
     `TestReloadKeepsTheSecretsWhenTheAPIReadFails`,
     `TestAMissingAPISecretKeyConvergesToEmpty`.
+
+- **Rule**: Acknowledge to a worker link only event offsets its own requests
+  carried and the Worker has recorded; never an inbox seq or the events file's
+  size.
+  - **Why**: Seeding the ack from `after` and `events_offset` would have made a
+    link skip events it never sent (issue #18).
+  - **Enforced by**: `TestLinkAcksOnlyTheEventsItWasSent`,
+    `TestLinkNeverAcksWhatItCouldNotRecord`.
+- **Rule**: Derive a sandbox's placeholder for a per-sandbox credential from the
+  secret itself, never from a name another sandbox can know.
+  - **Why**: A link placeholder built from the worker's name let any sandbox
+    speak for any worker (issue #18).
+  - **Enforced by**: `TestProxySwapsOnlyAWorkersOwnPlaceholder`.
+- **Rule**: Skip only the exec, never the turn deadline or the state machine,
+  when another channel is reporting a worker's status.
+  - **Why**: A fresh link stopped the controller scheduling its worker, so a
+    hung turn never timed out (issue #18).
+  - **Enforced by**: `TestALinkedTurnStillTimesOut`.
+- **Rule**: Copy into each service image every first-party package its program
+  imports.
+  - **Why**: The egress proxy started importing `api/v1`, which every test
+    passed and only `docker build` caught (issue #18).
+  - **Enforced by**: `TestImagesCopyEveryPackageTheirProgramImports`.
+- **Rule**: Launch a worker without an optional feature whose component is
+  missing or whose setup fails, never fail the launch.
+  - **Why**: Without the egress proxy there is no link token Secret, and every
+    resident worker would have stayed at `starting` (issue #18).
+  - **Enforced by**: `TestAWorkerLaunchesWithoutALinkToken`.
+- **Rule**: Restart the turn clock whenever any channel moves a worker out of
+  `waiting`.
+  - **Why**: A link report with a message queued marked an idle worker working
+    with its last turn's start time, ready to time out (#23).
+  - **Enforced by**: `TestAFollowUpStartsANewTurnClock`.
+- **Rule**: Rate-limit and share any cluster read that a sandbox's request can
+  trigger.
+  - **Why**: Each link request with a made-up bearer read the token Secret
+    (#23).
+  - **Enforced by**: `TestBadPlaceholdersCannotHammerTheSecret`.
+- **Rule**: Delete what belongs to an object before the object a retry starts
+  from.
+  - **Why**: A failed token delete after the Worker's left the token for good
+    (#23).
+  - **Enforced by**: `TestAFailedTokenDeleteLeavesTheWorkerToRetry`.
 
 ## Commit messages
 

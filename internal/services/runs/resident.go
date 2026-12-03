@@ -37,17 +37,19 @@ cat >> "$f"`
 
 // residentAgentScript starts ompig-slim in resident durable mode, or resumes an
 // existing workdesk if the sandbox restarted on the same volume.
-func residentAgentScript(dir, id, model string) string {
+func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string {
 	qDir := checkout.Quote(dir)
 	qID := checkout.Quote(id)
 	qModel := checkout.Quote(model)
+	qLinkPlaceholder := checkout.Quote(linkPlaceholder)
 	return strings.Join([]string{
 		"#!/usr/bin/env bash",
 		"set -u",
 		"d=" + stateDir,
 		`w="$d/` + workdeskSubdir + `"`,
 		`mkdir -p "$w"`,
-		`finish() { rc=$?; [ -f "$d/exit" ] || { echo "$rc" > "$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"; }; }`,
+		`(umask 077; printf %s ` + qLinkPlaceholder + ` > "$d/link-token")`,
+		`finish() { rc=$?; [ -f "$d/exit" ] || { echo "$rc" > "$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"; }; [ -z "${link:-}" ] || kill "$link" 2>/dev/null || true; }`,
 		"trap finish EXIT",
 		"trap 'exit 129' HUP",
 		"trap 'exit 130' INT",
@@ -66,9 +68,18 @@ func residentAgentScript(dir, id, model string) string {
 			` < /dev/null >> "$d/log" 2>&1 &`,
 		"fi",
 		"agent=$!",
+		// Without a token there is nothing to link with; the controller execs.
+		`if [ -s "$d/link-token" ]; then`,
+		`link_args=(durable link --state "$w" --url ` + checkout.Quote(linkURL) + ` --token-file "$d/link-token" --events-file "$w/events.jsonl" --control-file "$w/control.jsonl")`,
+		`ompig-slim "${link_args[@]}" < /dev/null >> "$d/link.log" 2>&1 &`,
+		"link=$!",
+		"fi",
 		`tail -n +1 -f --pid="$agent" "$d/log"`,
 		`wait "$agent"`,
-		"exit $?",
+		"rc=$?",
+		// The link uploads what is left before it exits.
+		`[ -z "${link:-}" ] || { kill "$link" 2>/dev/null; wait "$link" 2>/dev/null; }`,
+		"exit $rc",
 		"",
 	}, "\n")
 }

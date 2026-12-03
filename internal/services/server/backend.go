@@ -51,6 +51,12 @@ type Runs interface {
 	Delete(id string) error
 }
 
+// WorkerLinks is the dial-out endpoint used by resident workers. The bool is
+// false when the bearer token does not belong to the named worker.
+type WorkerLinks interface {
+	Link(ctx context.Context, worker, token string, req v1.LinkRequest) (v1.LinkResponse, bool, error)
+}
+
 // Volumes keeps what checkouts leave behind.
 type Volumes interface {
 	Volumes(ctx context.Context) ([]v1.Volume, error)

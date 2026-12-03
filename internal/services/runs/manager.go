@@ -86,6 +86,9 @@ type Manager struct {
 	look   chan struct{}
 	kick   chan struct{}
 	reader *statusReader
+	// linkHold is how long an idle worker link request is held.
+	linkHold time.Duration
+	looks    linkLooks
 
 	admit     sync.Mutex
 	loaded    atomic.Bool
@@ -130,6 +133,7 @@ func NewManager(ops Ops) *Manager {
 		setup:         make(chan struct{}, setups),
 		look:          look,
 		kick:          make(chan struct{}, 1),
+		linkHold:      linkPollLimit,
 		runs:          map[string]*entry{},
 		active:        map[string]bool{},
 	}
@@ -739,6 +743,12 @@ func (m *Manager) destroyResources(id string) error {
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 	defer cancel()
+	// The token goes first: a retry starts from the Worker.
+	if m.ops.DeleteLinkToken != nil {
+		if err := m.ops.DeleteLinkToken(ctx, id); err != nil && !cluster.IsNotFound(err) {
+			return fmt.Errorf("delete worker link token %s: %w", id, err)
+		}
+	}
 	if err := m.workers.Delete(ctx, id); err != nil && !cluster.IsNotFound(err) {
 		return fmt.Errorf("delete worker %s: %w", id, err)
 	}

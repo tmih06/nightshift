@@ -14,6 +14,8 @@ const (
 	promptFile = "prompt"
 	scriptFile = "run.sh"
 	stateDir   = `"$HOME/.nightshift"`
+	// linkURLPrefix is the one internal host the egress proxy routes inward.
+	linkURLPrefix = "https://nightshiftd.link.internal/v1/link/"
 )
 
 // agentScript runs the agent in dir, shows what it prints, and leaves its exit

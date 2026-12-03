@@ -184,3 +184,6 @@ spec:
                 type: integer
               eventsOffset:
                 type: integer
+              linkSeenAt:
+                type: string
+                format: date-time

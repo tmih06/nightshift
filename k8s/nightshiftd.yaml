@@ -103,6 +103,12 @@ rules:
   resources: ["secrets"]
   resourceNames: ["nightshift-auth-key"]
   verbs: ["get"]
+# One link token per Worker. The provider credentials stay in
+# nightshift-egress and are unreadable here.
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["worker-link-tokens"]
+  verbs: ["get", "patch"]
 # Workers back runs and resident agent sessions.
 - apiGroups: ["nightshift.dev"]
   resources: ["workers"]

@@ -194,7 +194,8 @@ its ephemeral workspace. Credentials must be supplied at runtime, or isolated
 outside the sandbox via Nightshift's optional lightweight Go egress proxy
 (`cmd/egress-proxy`, `k8s/egress.yaml`, `k8s/egress-setup.sh`): a single
 pod in `nightshift-egress` holds real API/GitHub credentials, enforces
-default-deny host/method/path allowlists and SSRF-safe dialing, swaps opaque
+default-deny host/method/path allowlists and SSRF-safe dialing (the worker
+link above is the only route inward), swaps opaque
 `nightshift:secret:*` env placeholders on matched hosts only, and scrubs
 reflected secrets from responses while `NetworkPolicy` blocks direct internet
 and DNS from checkout sandboxes.
@@ -377,7 +378,9 @@ flowchart LR
   Job[Clone Job] -->|any https git host the proxy allows| PVC
   Ctl --> Sandbox[Sandbox from the pool's template]
   PVC --> Sandbox
-  Sandbox -->|one-shot status exec| Ctl
+  Sandbox -->|link: events and status| Proxy[Egress proxy]
+  Proxy -->|nightshiftd.link.internal| API
+  Sandbox -->|one-shot status exec, once the link is quiet| Ctl
 ```
 
 It reuses the checkout's clone Job and volume sandbox. The agent starts through
@@ -387,7 +390,19 @@ other and the services keep no connection to the sandbox open. A
 controller reconciles Workers at a time; in-cluster it reads and writes Workers
 and the Lease over HTTPS with zero `kubectl` processes, shares rate-limited
 status execs while a worker is active, and runs zero status execs while a
-resident worker is idle in `waiting`. Clusters upgrading from pre-existing
+resident worker is idle in `waiting`.
+
+A resident worker also dials out. `ompig-slim durable link` runs beside the
+agent and long-polls `POST /v1/link/{worker}` on the API, through the one
+internal host the egress proxy routes, `nightshiftd.link.internal`. Inbox
+messages go in, events and status come out, and while the link has been heard
+from in the last 60 seconds the controller execs nothing in the sandbox. Each
+worker has its own token in the `worker-link-tokens` Secret; its sandbox holds
+only a placeholder derived from that token, which the proxy swaps after reading
+the Secret. Any replica can serve a link, since the request is recorded on the
+`Worker` object before it is answered.
+
+Clusters upgrading from pre-existing
 PVC-annotation runs should drain or delete those plain runs via `/v1/runs`
 before upgrading `nightshiftd` and verify with
 `kubectl -n nightshift get pvc -l nightshift.dev/run` that none remain

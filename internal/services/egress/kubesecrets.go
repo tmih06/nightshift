@@ -34,7 +34,8 @@ const (
 
 	// egressSecretName is the Secret nightshift-auth publishes into the
 	// proxy's namespace.
-	egressSecretName = "egress-secrets"
+	egressSecretName     = "egress-secrets"
+	workerLinkSecretName = "worker-link-tokens"
 )
 
 // kubeSecretSource is the in-cluster SecretObjectSource: it reads one Secret
@@ -48,10 +49,18 @@ type kubeSecretSource struct {
 	hc        *http.Client
 }
 
-// NewInClusterSecretSource builds the source for the pod's own cluster, or
-// reports why there is none: the pod carries no service account token when
-// not in a cluster, or automountServiceAccountToken is off.
+// NewInClusterSecretSource builds the source for the egress-secrets object in
+// the pod's namespace.
 func NewInClusterSecretSource() (SecretObjectSource, error) {
+	return newInClusterSecretSource(egressSecretName, "")
+}
+
+// NewInClusterWorkerSecretSource builds the source for per-worker link tokens.
+func NewInClusterWorkerSecretSource() (SecretObjectSource, error) {
+	return newInClusterSecretSource(workerLinkSecretName, "nightshift")
+}
+
+func newInClusterSecretSource(name, namespaceOverride string) (SecretObjectSource, error) {
 	if os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
 		return nil, errors.New("KUBERNETES_SERVICE_HOST is unset")
 	}
@@ -70,11 +79,15 @@ func NewInClusterSecretSource() (SecretObjectSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the pod's namespace: %w", err)
 	}
+	namespace := strings.TrimSpace(string(ns))
+	if namespaceOverride != "" {
+		namespace = namespaceOverride
+	}
 	return &kubeSecretSource{
 		api:       "https://kubernetes.default.svc",
 		tokenFile: saTokenFile,
-		namespace: strings.TrimSpace(string(ns)),
-		name:      egressSecretName,
+		namespace: namespace,
+		name:      name,
 		hc: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 		}},

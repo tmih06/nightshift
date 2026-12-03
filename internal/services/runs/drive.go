@@ -399,6 +399,26 @@ func setStartTimes(st *cluster.WorkerStatus, now time.Time) {
 	}
 }
 
+// linkPlaceholder makes sure worker has a link token and returns what its
+// sandbox sends in its place. It is empty when there is no token to be had: the
+// worker then runs without a link and the controller execs.
+func (m *Manager) linkPlaceholder(wctx context.Context, worker string) (string, error) {
+	if m.ops.EnsureWorkerLinkToken == nil {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(wctx, storeTimeout)
+	defer cancel()
+	token, err := m.ops.EnsureWorkerLinkToken(ctx, worker)
+	if err != nil {
+		if wctx.Err() != nil {
+			return "", fmt.Errorf("create the link token: %w", err)
+		}
+		log.Warn("runs: the worker runs without a link", "worker", worker, "err", err)
+		return "", nil
+	}
+	return v1.LinkPlaceholder(worker, token), nil
+}
+
 func (m *Manager) launchWorker(wctx context.Context, e *entry, t task, sandbox, dir string) error {
 	m.mu.Lock()
 	id := e.id
@@ -408,7 +428,11 @@ func (m *Manager) launchWorker(wctx context.Context, e *entry, t task, sandbox, 
 
 	var script string
 	if t.resident {
-		script = residentAgentScript(dir, id, t.model)
+		placeholder, err := m.linkPlaceholder(wctx, id)
+		if err != nil {
+			return err
+		}
+		script = residentAgentScript(dir, id, t.model, linkURLPrefix+id, placeholder)
 	} else {
 		script = agentScript(t.command, dir, seconds)
 	}
@@ -548,58 +572,60 @@ func (m *Manager) failOrGone(wctx context.Context, e *entry, why string) bool {
 }
 
 func (m *Manager) watchResident(wctx context.Context, e *entry) {
-	turnDeadline := m.turnDeadlineFor(e)
-	if delivered, ok := m.deliverPendingInbox(wctx, e); !ok {
+	if !m.deliverPendingInbox(wctx, e) {
 		return
-	} else if delivered {
-		turnDeadline = m.turnDeadlineFor(e)
 	}
-
-	for {
-		if !waitPollOrInbox(wctx, m.poll, e.inboxCh) {
+	for waitPollOrInbox(wctx, m.poll, e.inboxCh) {
+		if !m.deliverPendingInbox(wctx, e) {
 			return
 		}
-		if delivered, ok := m.deliverPendingInbox(wctx, e); !ok {
-			return
-		} else if delivered {
-			turnDeadline = m.turnDeadlineFor(e)
+		linked, done := m.linkWatch(wctx, e)
+		if !linked {
+			var err error
+			done, err = m.pollResidentOnce(wctx, e, m.turnDeadlineFor(e))
+			done = done || err != nil
 		}
-		done, err := m.pollResidentOnce(wctx, e, turnDeadline)
-		if err != nil || done {
+		if done {
 			return
 		}
 	}
 }
 
-func (m *Manager) deliverPendingInbox(wctx context.Context, e *entry) (delivered, ok bool) {
+// deliverPendingInbox hands a quiet-linked worker its new messages. It is false
+// when there is no longer a worker to watch.
+func (m *Manager) deliverPendingInbox(wctx context.Context, e *entry) (ok bool) {
 	id := e.id
 	w, found := m.fetchWorker(wctx, id)
+	if found && linkFresh(w) {
+		m.syncEntry(w)
+		return true
+	}
 	if !found {
-		return false, false
+		return false
 	}
 	e = m.syncEntry(w)
 	pending := undeliveredMessages(w)
 	if len(pending) == 0 {
-		return false, true
+		return true
 	}
 	payload, err := encodeControlMessages(pending)
 	if err != nil {
 		m.failUntilRecorded(wctx, e, err.Error())
-		return false, false
+		return false
 	}
 	if _, err := m.ops.Exec(w.Status.Sandbox, payload, "sh", "-c", deliverScript); err != nil {
 		if on, lookErr := m.ops.SandboxOn(id); lookErr == nil && on == "" {
 			m.failUntilRecorded(wctx, e, errSandboxGone)
-			return false, false
+			return false
 		}
-		return false, true
+		return true
 	}
 	lastSeq := pending[len(pending)-1].Seq
 	m.reader.Invalidate(id)
 	return m.recordDeliveredInbox(wctx, e, lastSeq)
 }
 
-func (m *Manager) recordDeliveredInbox(wctx context.Context, e *entry, lastSeq int64) (delivered, ok bool) {
+func (m *Manager) recordDeliveredInbox(wctx context.Context, e *entry, lastSeq int64) (ok bool) {
 	now := time.Now().UTC()
 	apply := func(st *cluster.WorkerStatus) {
 		st.State = v1.RunWorking
@@ -609,19 +635,19 @@ func (m *Manager) recordDeliveredInbox(wctx context.Context, e *entry, lastSeq i
 	}
 	err := m.update(wctx, e, apply)
 	if err == nil {
-		return true, true
+		return true
 	}
 	if cluster.IsNotFound(err) {
-		return false, false
+		return false
 	}
 	if cluster.IsConflict(err) && !m.entryFinished(e) && m.entryDeliveredSeq(e) < lastSeq {
 		if retryErr := m.update(wctx, e, apply); retryErr == nil {
-			return true, true
+			return true
 		} else if cluster.IsNotFound(retryErr) {
-			return false, false
+			return false
 		}
 	}
-	return false, true
+	return true
 }
 
 func (m *Manager) pollResidentOnce(wctx context.Context, e *entry, deadline time.Time) (done bool, err error) {
@@ -721,9 +747,6 @@ func applyResidentFields(ws *cluster.WorkerStatus, st residentStatus, node strin
 		ws.Branch = st.branch
 	}
 	ws.DiffStat = st.diffStat
-	if st.eventsOffset > ws.EventsOffset {
-		ws.EventsOffset = st.eventsOffset
-	}
 	if node != "" {
 		ws.Node = node
 	}
@@ -737,9 +760,6 @@ func residentFieldsChanged(cur cluster.WorkerStatus, st residentStatus, node str
 		return true
 	}
 	if st.diffStat != cur.DiffStat || (node != "" && node != cur.Node) {
-		return true
-	}
-	if st.eventsOffset > cur.EventsOffset {
 		return true
 	}
 	return st.progress != nil && !reflect.DeepEqual(cur.Progress, st.progress)

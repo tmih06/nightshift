@@ -97,6 +97,7 @@ type request struct {
 	query  url.Values
 	body   any
 	accept string
+	bearer string
 }
 
 func (c *Client) do(ctx context.Context, rq request) (*http.Response, error) {
@@ -118,7 +119,11 @@ func (c *Client) do(ctx context.Context, rq request) (*http.Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("do: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	bearer := c.token
+	if rq.bearer != "" {
+		bearer = rq.bearer
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	if rq.body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
