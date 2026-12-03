@@ -318,6 +318,30 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunMessage"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/link/{worker}:
+    post:
+      tags: [runs]
+      operationId: linkWorker
+      summary: Exchange durable worker events and inbox messages.
+      description: |
+        This endpoint is reached by a worker through the egress proxy. The
+        proxy swaps the worker's opaque bearer placeholder before forwarding it.
+        The request is held for up to 25 seconds when it has no new events or
+        messages. Events are acknowledged by their highest offset.
+      parameters:
+        - {name: worker, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LinkRequest"}
+      responses:
+        "200":
+          description: The acknowledged events and any inbox messages.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LinkResponse"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/volumes:
     get:
       tags: [checkouts]
@@ -911,6 +935,45 @@ components:
         id: {type: string}
         text: {type: string}
         createdAt: {type: string, format: date-time}
+    WorkerEvent:
+      type: object
+      required: [offset]
+      properties:
+        offset: {type: integer, format: int64}
+        id: {type: string}
+        type: {type: string}
+        call_id: {type: string}
+        tool: {type: string}
+        content: {type: string}
+        input: {type: object, additionalProperties: true}
+        output: {type: string}
+        usage: {type: object, additionalProperties: true}
+    LinkRequest:
+      type: object
+      required: [after, events, status]
+      properties:
+        after: {type: integer, format: int64}
+        events:
+          type: array
+          maxItems: 256
+          items: {$ref: "#/components/schemas/WorkerEvent"}
+        status: {type: object, additionalProperties: true}
+    LinkMessage:
+      type: object
+      required: [seq, text]
+      properties:
+        seq: {type: integer, format: int64}
+        id: {type: string}
+        text: {type: string}
+    LinkResponse:
+      type: object
+      required: [ackedOffset, messages, stop]
+      properties:
+        ackedOffset: {type: integer, format: int64}
+        messages:
+          type: array
+          items: {$ref: "#/components/schemas/LinkMessage"}
+        stop: {type: boolean}
     Run:
       type: object
       required: [id, state, source, pool, timeoutSeconds, createdAt, updatedAt]

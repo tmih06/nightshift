@@ -4,6 +4,7 @@ FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY api/v1 ./api/v1
 COPY cmd/egress-proxy ./cmd/egress-proxy
 COPY internal/services/egress ./internal/services/egress
 

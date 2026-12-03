@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path"
 	"strings"
@@ -66,6 +67,11 @@ type Rule struct {
 	// protobuf reply, so a reply that names the account behind a login
 	// tells the sandbox only this.
 	ProtoEmail string `yaml:"proto_email"`
+	// Upstream replaces the matched host for an internal service route. It is
+	// only valid on a route marked WorkerLinks.
+	Upstream string `yaml:"upstream"`
+	// WorkerLinks enables per-worker bearer placeholder swapping on this route.
+	WorkerLinks bool `yaml:"worker_links"`
 }
 
 // SecretBinding maps an opaque placeholder string (exposed inside sandboxes)
@@ -175,6 +181,21 @@ func (c *Config) Validate() error {
 		}
 		if err := r.validateAnswers(); err != nil {
 			return err
+		}
+		if r.WorkerLinks && r.Upstream == "" {
+			return fmt.Errorf("rule %q enables worker_links without an upstream", r.Name)
+		}
+		if r.Upstream != "" && !r.WorkerLinks {
+			return fmt.Errorf("rule %q has an upstream without worker_links", r.Name)
+		}
+		if r.WorkerLinks && len(r.Secrets) > 0 {
+			return fmt.Errorf("rule %q may not send secrets to an internal upstream", r.Name)
+		}
+		if r.Upstream != "" {
+			host, port, err := net.SplitHostPort(r.Upstream)
+			if err != nil || host == "" || port == "" {
+				return fmt.Errorf("rule %q has invalid upstream %q", r.Name, r.Upstream)
+			}
 		}
 		for j, m := range r.Methods {
 			r.Methods[j] = strings.ToUpper(strings.TrimSpace(m))

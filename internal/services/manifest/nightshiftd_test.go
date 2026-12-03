@@ -113,8 +113,13 @@ func TestTheServicesHaveLeastPrivilege(t *testing.T) {
 					t.Errorf("%s may %q across the whole cluster; cluster-wide it only reads", o, verb)
 				}
 			}
-			if slices.Contains(r.Resources, "secrets") && (len(r.ResourceNames) == 0 || !slices.Equal(r.Verbs, []string{"get"})) {
-				t.Errorf("%s: a secret may be read by name only, and only read: %+v", o, r)
+			if slices.Contains(r.Resources, "secrets") {
+				workerTokenRule := o.Metadata.Namespace == "nightshift" &&
+					slices.Equal(r.ResourceNames, []string{"worker-link-tokens"}) &&
+					slices.Equal(r.Verbs, []string{"get", "patch"})
+				if !workerTokenRule && (len(r.ResourceNames) == 0 || !slices.Equal(r.Verbs, []string{"get"})) {
+					t.Errorf("%s: a secret may be read by name only, and only read: %+v", o, r)
+				}
 			}
 			if o.Metadata.Namespace == "nightshift-egress" && slices.Contains(r.Resources, "secrets") {
 				t.Errorf("%s reads secrets in the proxy's namespace, where the real credentials are", o)

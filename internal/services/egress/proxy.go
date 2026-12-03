@@ -59,7 +59,8 @@ type Options struct {
 	LegacyUsageHistoryPath string           // optional pre-SQLite JSON history imported once
 	// SecretSource reads the secret object fresh from the API server instead
 	// of the lagging volume mirror. Nil keeps file/env resolution.
-	SecretSource SecretObjectSource
+	SecretSource       SecretObjectSource
+	WorkerSecretSource SecretObjectSource
 }
 
 // Proxy is the HTTP/HTTPS egress proxy handler.
@@ -70,11 +71,13 @@ type Proxy struct {
 	policy            atomic.Pointer[policySnapshot]
 	getenv            func(string) string
 	secretSource      SecretObjectSource
+	workers           *workerTokens
 	usage             *usageStore
 	pool              *poolState
 	quota             *quotaStore
 	maxRetryBodyBytes int64
 	tr                *http.Transport
+	internalTr        *http.Transport
 
 	auditMu sync.Mutex
 	auditW  io.Writer
@@ -127,6 +130,9 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 2 * time.Second,
 	}
+	internalTr := tr.Clone()
+	internalTr.DialContext = NewSafeDialer(false).DialContext
+	internalTr.TLSClientConfig = nil
 
 	ringMax := opts.EventRingMax
 	if ringMax <= 0 {
@@ -158,10 +164,14 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 		quota:             newQuotaStore(opts.Now, tr, opts.QuotaEndpoints),
 		maxRetryBodyBytes: maxBody,
 		tr:                tr,
+		internalTr:        internalTr,
 		auditW:            opts.AuditWriter,
 		ringMax:           ringMax,
 	}
 	p.policy.Store(policy)
+	if opts.WorkerSecretSource != nil {
+		p.workers = &workerTokens{source: opts.WorkerSecretSource}
+	}
 	return p, nil
 }
 
@@ -355,7 +365,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	fr := forwardReq{
 		ctx: r.Context(), req: r, host: host, port: port,
 		hostPort: net.JoinHostPort(host, strconv.Itoa(port)),
-		scheme:   scheme, mode: "http", clientAddr: r.RemoteAddr,
+		upstream: rule.Upstream, scheme: scheme, mode: "http", clientAddr: r.RemoteAddr,
 		rule: rule, snap: snap, secrets: secretsFor(snap, rule, host, port), started: started,
 	}
 	resp, bindings, err := p.roundTripWithFailover(fr)
@@ -567,7 +577,7 @@ func (s mitmSession) handleRequest(ctx context.Context, req *http.Request) bool 
 	}
 	return s.forward(ctx, forwardReq{
 		ctx: ctx, req: req, host: s.host, port: s.port,
-		hostPort: s.hostPort, scheme: "https", mode: string(ModeMITM),
+		hostPort: s.hostPort, upstream: rule.Upstream, scheme: "https", mode: string(ModeMITM),
 		clientAddr: s.clientAddr, rule: rule, snap: snap,
 		secrets: secretsFor(snap, rule, s.host, s.port), started: started,
 	})
@@ -671,6 +681,7 @@ type forwardReq struct {
 	snap       *policySnapshot
 	secrets    []string
 	started    time.Time
+	upstream   string
 }
 
 func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding, rule *Rule, snap *policySnapshot) (tok TokenMetrics, scrubbed bool, err error) {
@@ -701,6 +712,10 @@ func (p *Proxy) buildOutboundRequest(fr forwardReq) *http.Request {
 	outReq.RequestURI = ""
 	outReq.URL.Scheme = fr.scheme
 	outReq.URL.Host = fr.hostPort
+	if fr.upstream != "" {
+		outReq.URL.Scheme = "http"
+		outReq.URL.Host = fr.upstream
+	}
 	if outReq.Host == "" {
 		outReq.Host = fr.host
 	}
@@ -760,9 +775,9 @@ func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injected
 func (p *Proxy) roundTripSingle(fr forwardReq, engine *SecretEngine) (*http.Response, []injectedBinding, error) {
 	outReq := p.buildOutboundRequest(fr)
 	bindings := engine.injectRequest(outReq, fr.secrets, nil, p.protoLimit(fr.rule))
-	resp, err := p.tr.RoundTrip(outReq)
+	resp, err := p.send(outReq, fr)
 	if err != nil {
-		return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
+		return nil, bindings, err
 	}
 	return resp, bindings, nil
 }
@@ -771,9 +786,9 @@ func (p *Proxy) roundTripOverflow(fr forwardReq, engine *SecretEngine, secretNam
 	outReq := p.buildOutboundRequest(fr)
 	outReq.Body = io.NopCloser(body)
 	bindings := engine.injectRequest(outReq, fr.secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
-	resp, err := p.tr.RoundTrip(outReq)
+	resp, err := p.send(outReq, fr)
 	if err != nil {
-		return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
+		return nil, bindings, err
 	}
 	p.updatePoolOutcome(secretName, cand, resp)
 	return resp, bindings, nil
@@ -784,9 +799,9 @@ func (p *Proxy) roundTripPool(fr forwardReq, engine *SecretEngine, secretName st
 		outReq := p.buildOutboundRequest(fr)
 		setBufferedBody(outReq, bodyBytes)
 		bindings := engine.injectRequest(outReq, fr.secrets, map[string]resolvedAccount{secretName: cand}, p.protoLimit(fr.rule))
-		resp, err := p.tr.RoundTrip(outReq)
+		resp, err := p.send(outReq, fr)
 		if err != nil {
-			return nil, bindings, fmt.Errorf("upstream round trip: %w", err)
+			return nil, bindings, err
 		}
 		p.updatePoolOutcome(secretName, cand, resp)
 		if !shouldFailover(resp.StatusCode) || i+1 >= len(candidates) {

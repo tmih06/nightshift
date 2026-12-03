@@ -40,13 +40,14 @@ type Config struct {
 	// WatchInterval is how often a fleet watch looks; default 2s.
 	WatchInterval time.Duration
 
-	Fleet     Fleet
-	Claims    Claims
-	Checkouts Checkouts
-	Volumes   Volumes
-	Terminals Terminals
-	Accounts  Accounts
-	Runs      Runs
+	Fleet       Fleet
+	Claims      Claims
+	Checkouts   Checkouts
+	Volumes     Volumes
+	Terminals   Terminals
+	Accounts    Accounts
+	Runs        Runs
+	WorkerLinks WorkerLinks
 }
 
 // Server serves the API.
@@ -97,7 +98,7 @@ func (s *Server) Routes() []string {
 
 func (s *Server) routes() []route {
 	var rs []route
-	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.terminalRoutes(), s.accountRoutes()} {
+	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes()} {
 		rs = append(rs, group...)
 	}
 	return rs

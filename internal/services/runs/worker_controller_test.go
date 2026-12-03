@@ -871,7 +871,9 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	stub := "#!/bin/sh\nprintf '%s|' \"$@\" > \"$HOME/ompig.args\"\ntouch \"$HOME/.nightshift/workdesk/job.json\"\n"
+	// The agent outlasts the link's start, so that a link is seen if one ran.
+	stub := "#!/bin/sh\nif [ \"$2\" = link ]; then touch \"$HOME/linked\"; exit 0; fi\n" +
+		"printf '%s|' \"$@\" > \"$HOME/ompig.args\"\ntouch \"$HOME/.nightshift/workdesk/job.json\"\nsleep 0.3\n"
 	if err := os.WriteFile(filepath.Join(home, "ompig-slim"), []byte(stub), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -879,7 +881,7 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	script := residentAgentScript(work, "wk-test", "anthropic/claude-sonnet-5-5")
+	script := residentAgentScript(work, "wk-test", "anthropic/claude-sonnet-5-5", "https://nightshiftd.link.internal/v1/link/wk-test", v1.LinkPlaceholder("wk-test", "token"))
 	if err := os.WriteFile(filepath.Join(dir, scriptFile), []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -912,6 +914,22 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	}
 	if strings.Contains(second, "|--cwd|") {
 		t.Errorf("durable resume must not pass --cwd, got %q", second)
+	}
+	if _, err := fs.Stat(os.DirFS(home), "linked"); err != nil {
+		t.Errorf("no link ran beside the agent: %v", err)
+	}
+
+	// With no token to send, no link is started.
+	unlinked := residentAgentScript(work, "wk-test", "anthropic/claude-sonnet-5-5", "https://nightshiftd.link.internal/v1/link/wk-test", "")
+	if err := os.WriteFile(filepath.Join(dir, scriptFile), []byte(unlinked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	runOnce()
+	if _, err := fs.Stat(os.DirFS(home), "linked"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a worker with no link token still started a link: %v", err)
 	}
 }
 

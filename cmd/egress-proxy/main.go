@@ -48,12 +48,17 @@ func main() {
 	if serr != nil {
 		log.Printf("egress-proxy: no Kubernetes secret source (%v); reading the volume files", serr)
 	}
+	workerSource, workerErr := egress.NewInClusterWorkerSecretSource()
+	if workerErr != nil {
+		log.Printf("egress-proxy: no worker token source (%v); worker links are disabled", workerErr)
+	}
 
 	proxy, err := egress.NewProxy(cfg, egress.Options{
 		AuditWriter:            os.Stdout,
 		UsageDBPath:            *usageDBPath,
 		LegacyUsageHistoryPath: *legacyPath,
 		SecretSource:           source,
+		WorkerSecretSource:     workerSource,
 	})
 	if err != nil {
 		log.Fatalf("egress-proxy: %v", err)

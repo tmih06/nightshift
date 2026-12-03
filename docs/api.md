@@ -121,7 +121,7 @@ nothing but the progress display.
 | Fleet | `GET /v1/fleet`, `/v1/fleet/watch`, `/v1/pods/{ns}/{name}/logs` | `internal/services/cluster`, through `live` |
 | Claims | `POST /v1/claims`, `GET` and `DELETE /v1/claims/{name}` | `internal/services/cluster` |
 | Checkouts | `POST /v1/checkouts`, `GET /v1/checkouts/{id}`, `/events`, `GET /v1/volumes`, `DELETE /v1/volumes/{name}`, `DELETE /v1/sandboxes/{name}` | `internal/services/checkout` |
-| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `POST /v1/runs/{id}/messages` | `internal/services/runs` |
+| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `POST /v1/runs/{id}/messages`, `POST /v1/link/{worker}` | `internal/services/runs` |
 | Terminals | `/v1/sandboxes/{name}/terminals`, `.../{address}/screen`, `.../input` | `internal/services/session` |
 | Accounts | `/v1/accounts` and its sub-resources | `internal/services/accounts` |
 
@@ -179,6 +179,20 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   returns the existing message with its original `seq`. Optional `parent` and
   `name` fields give a worker a deterministic DNS-1123 name and let callers
   filter `GET /v1/runs?parent=...`.
+- **The link.** Each resident worker runs `ompig-slim durable link` beside its
+  agent, which calls `POST /v1/link/{worker}`. It is not for frontends: it
+  takes that worker's own token, not the API token, and sandboxes reach it only
+  as `https://nightshiftd.link.internal` through the egress proxy. The sandbox
+  holds a placeholder derived from the token, which the proxy swaps, so one
+  worker cannot speak for another. A request carries `after` (the highest inbox
+  `seq` the worker applied), up to 256 `events` (1 MiB) each with its `offset`
+  in the worker's events file, and the worker's durable `status`. The answer
+  carries `ackedOffset` (the highest event offset received, recorded on the
+  Worker before it is sent), the inbox `messages` above `after`, and `stop`
+  once the worker has finished or failed. A request with no events and no new
+  messages is held for up to 25 seconds. The events themselves stay in the
+  worker's events file; the Worker records only the offset. `401` ends the
+  link; any other failure it retries.
 - **The result** is `exitCode` and `output` (the last 16 KiB printed) for
   finished runs, plus `turn`, `question`, `report`, `progress`, `branch`,
   `diffStat`, and `node` for resident workers. The changes stay on the run's
@@ -209,8 +223,10 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   `kubectl -n nightshift get pvc -l nightshift.dev/run` that none remain
   unmanaged.
 - **Limits.** Three runs are set up at a time and the rest wait as `queued`.
-  Working runs share a bounded, rate-limited status reader; idle `waiting`
-  workers run no status execs until a new message arrives.
+  Working resident workers share a bounded, rate-limited status reader only
+  once their link has been silent for 60 seconds; until then the controller
+  execs nothing in them and only enforces the turn timeout. Idle `waiting`
+  workers run no status execs.
 
 ## Terminals
 

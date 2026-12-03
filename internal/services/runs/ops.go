@@ -40,12 +40,15 @@ type LeaseStore interface {
 // what only a run needs. Live is the real thing; tests swap it.
 type Ops struct {
 	checkout.Ops
-	CreateRunVolume func(name, repo, branch string, record []byte) (created bool, err error)
-	Records         func() (map[string][]byte, error)
-	Save            func(name string, record []byte) error
-	Exec            func(pod string, stdin []byte, args ...string) ([]byte, error)
-	DeleteSandbox   func(name string) error
-	DeleteVolume    func(name string) error
+	CreateRunVolume       func(name, repo, branch string, record []byte) (created bool, err error)
+	Records               func() (map[string][]byte, error)
+	Save                  func(name string, record []byte) error
+	Exec                  func(pod string, stdin []byte, args ...string) ([]byte, error)
+	WorkerLinkToken       func(ctx context.Context, worker string) (string, error)
+	EnsureWorkerLinkToken func(ctx context.Context, worker string) (string, error)
+	DeleteLinkToken       func(ctx context.Context, worker string) error
+	DeleteSandbox         func(name string) error
+	DeleteVolume          func(name string) error
 
 	// Workers and Lease back runs with Worker CRs and leader election. When
 	// Workers is nil, Manager adapts the legacy volume-annotation ops above.
@@ -59,15 +62,18 @@ type Ops struct {
 func Live() Ops {
 	kc := cluster.NewKubeClient()
 	return Ops{
-		Ops:             checkout.Live(),
-		CreateRunVolume: cluster.CreateRunVolume,
-		Records:         cluster.RunRecords,
-		Save:            cluster.SaveRunRecord,
-		Exec:            cluster.ExecInPod,
-		DeleteSandbox:   cluster.DeleteSandbox,
-		DeleteVolume:    cluster.DeleteVolume,
-		Workers:         &clusterWorkerStore{kc: kc},
-		Lease:           &clusterLeaseStore{kc: kc},
+		Ops:                   checkout.Live(),
+		CreateRunVolume:       cluster.CreateRunVolume,
+		Records:               cluster.RunRecords,
+		Save:                  cluster.SaveRunRecord,
+		Exec:                  cluster.ExecInPod,
+		DeleteSandbox:         cluster.DeleteSandbox,
+		DeleteVolume:          cluster.DeleteVolume,
+		Workers:               &clusterWorkerStore{kc: kc},
+		Lease:                 &clusterLeaseStore{kc: kc},
+		WorkerLinkToken:       kc.GetWorkerLinkToken,
+		EnsureWorkerLinkToken: kc.EnsureWorkerLinkToken,
+		DeleteLinkToken:       kc.DeleteWorkerLinkToken,
 		PodNode: func(pod string) (string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 			defer cancel()

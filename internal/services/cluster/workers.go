@@ -81,6 +81,7 @@ type WorkerStatus struct {
 	TurnStartedAt *time.Time      `json:"turnStartedAt,omitempty"`
 	DeliveredSeq  int64           `json:"deliveredSeq,omitempty"`
 	EventsOffset  int64           `json:"eventsOffset,omitempty"`
+	LinkSeenAt    *time.Time      `json:"linkSeenAt,omitempty"`
 }
 
 // Worker is a workers.nightshift.dev custom resource.
