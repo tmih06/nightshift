@@ -227,6 +227,40 @@ func TestHeldLinksShareOneClusterRead(t *testing.T) {
 	}
 }
 
+// failingStore cannot list the Workers.
+type failingStore struct {
+	WorkerStore
+
+	lists atomic.Int64
+}
+
+func (s *failingStore) List(context.Context) ([]cluster.Worker, error) {
+	s.lists.Add(1)
+	return nil, errors.New("api down")
+}
+
+func TestAFailedListIsSharedToo(t *testing.T) {
+	c := newFakeResidentCluster()
+	ops := c.ops("link", nil)
+	store := &failingStore{WorkerStore: ops.Workers}
+	ops.Workers = store
+	m := NewManager(ops)
+	t.Cleanup(func() { m.Close(context.Background()) })
+
+	var waiting sync.WaitGroup
+	for range 10 {
+		waiting.Go(func() {
+			if _, err := m.lookAtWorker(t.Context(), linkWorkerID); err == nil {
+				t.Error("a failed list read as a Worker")
+			}
+		})
+	}
+	waiting.Wait()
+	if got := store.lists.Load(); got != 1 {
+		t.Errorf("10 waiting links listed %d times", got)
+	}
+}
+
 // A worker idle for longer than its timeout once looked overdue as soon as a
 // message was queued for it.
 func TestAFollowUpStartsANewTurnClock(t *testing.T) {

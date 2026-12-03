@@ -31,7 +31,26 @@ func linkFresh(w cluster.Worker) bool {
 type linkLooks struct {
 	mu      sync.Mutex
 	at      time.Time
+	err     error // how the last list ended
 	workers map[string]cluster.Worker
+}
+
+// relist refreshes looks, which the caller holds.
+func (m *Manager) relist(ctx context.Context) {
+	// The read is everyone's, so it does not end with this request.
+	listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), linkListLimit)
+	defer cancel()
+	items, err := m.workers.List(listCtx)
+	// Stamped when the read ends: a slow failure still holds off the next.
+	m.looks.at, m.looks.err = time.Now(), nil
+	if err != nil {
+		m.looks.err = fmt.Errorf("list the linked workers: %w", err)
+		return
+	}
+	m.looks.workers = make(map[string]cluster.Worker, len(items))
+	for i := range items {
+		m.looks.workers[items[i].Metadata.Name] = items[i]
+	}
 }
 
 // lookAtWorker returns a worker as of the last linkLookEvery at most.
@@ -39,17 +58,11 @@ func (m *Manager) lookAtWorker(ctx context.Context, name string) (cluster.Worker
 	m.looks.mu.Lock()
 	defer m.looks.mu.Unlock()
 	if time.Since(m.looks.at) >= linkLookEvery {
-		// The read is everyone's, so it does not end with this request.
-		listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), linkListLimit)
-		defer cancel()
-		items, err := m.workers.List(listCtx)
-		if err != nil {
-			return cluster.Worker{}, fmt.Errorf("list the linked workers: %w", err)
-		}
-		m.looks.at, m.looks.workers = time.Now(), make(map[string]cluster.Worker, len(items))
-		for i := range items {
-			m.looks.workers[items[i].Metadata.Name] = items[i]
-		}
+		m.relist(ctx)
+	}
+	// A failed list is shared too, so that waiting links do not each retry it.
+	if m.looks.err != nil {
+		return cluster.Worker{}, m.looks.err
 	}
 	if w, ok := m.looks.workers[name]; ok {
 		return w, nil
