@@ -311,37 +311,51 @@ func (m *model) applyShellMsg(msg shellMsg) bool {
 	}
 	if msg.err != nil {
 		if !msg.probe {
-			m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
-			m.shellW, m.shellH = 0, 0
-			m.shellShownPin = -1
+			m.dropShellRender()
 		}
 		return true
 	}
-	// Track the newest render's scrollback count so ED 3 (\x1b[3J) clears do
-	// not leave shellBack stuck above the server's actual scrollback.
-	if msg.lines != nil && msg.seq >= m.shellBackSeq {
-		m.shellBack = msg.back
-		m.shellBackSeq = msg.seq
-		if m.shellPinned && m.shellPin >= m.shellBack {
-			m.shellPinned, m.shellPin = false, 0
-			m.shellNeedRender = true
-		}
+	m.trackShellBack(msg)
+	if !m.hidden && msg.lines != nil {
+		m.showShellRender(msg)
 	}
-	if m.hidden || msg.lines == nil {
-		return false
+	return false
+}
+
+// dropShellRender forgets the screen on show.
+func (m *model) dropShellRender() {
+	m.shellLines, m.shellPod, m.shellTerm = nil, "", ""
+	m.shellW, m.shellH = 0, 0
+	m.shellShownPin = -1
+}
+
+// trackShellBack tracks the newest render's scrollback count so ED 3 (\x1b[3J)
+// clears do not leave shellBack stuck above the server's actual scrollback.
+func (m *model) trackShellBack(msg shellMsg) {
+	if msg.lines == nil || msg.seq < m.shellBackSeq {
+		return
 	}
-	if m.shellRenderFresh(msg.scroll, msg.back) {
-		m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
-		m.shellShownPin = msg.back - msg.scroll
-		m.shellNeedRender = false
-		return false
+	m.shellBack = msg.back
+	m.shellBackSeq = msg.seq
+	if m.shellPinned && m.shellPin >= m.shellBack {
+		m.shellPinned, m.shellPin = false, 0
+		m.shellNeedRender = true
 	}
+}
+
+// showShellRender puts a render on show if it answers where the view is.
+func (m *model) showShellRender(msg shellMsg) {
+	fresh := m.shellRenderFresh(msg.scroll, msg.back)
 	// While a scroll move is pending, show a probe's scrolled rows right away
 	// instead of freezing while live output grows scrollback; keep
 	// shellNeedRender set so one follow-up probe locks onto the exact pin.
-	if msg.probe && m.shellNeedRender && m.shellPinned && msg.scroll > 0 {
-		m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
-		m.shellShownPin = msg.back - msg.scroll
+	pending := msg.probe && m.shellNeedRender && m.shellPinned && msg.scroll > 0
+	if !fresh && !pending {
+		return
 	}
-	return false
+	m.shellLines, m.shellPod, m.shellTerm = msg.lines, msg.pod, msg.term
+	m.shellShownPin = msg.back - msg.scroll
+	if fresh {
+		m.shellNeedRender = false
+	}
 }
