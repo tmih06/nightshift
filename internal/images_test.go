@@ -1,14 +1,17 @@
 package internal_test
 
 import (
+	"context"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Each service image copies only the directories it names, so a new import can
@@ -82,4 +85,65 @@ func firstPartyImports(t *testing.T, dir string) []string {
 		}
 	}
 	return out
+}
+
+// Stable-only agents must continue rejecting pre-releases while ompig-slim
+// opts into pre-releases (for durable --resident and link) and check.sh rejects
+// binaries lacking either capability.
+func TestOmpigSlimImageAllowsPrereleaseAndChecksDurableCapabilities(t *testing.T) {
+	root := repoRoot(t)
+	agentScript := filepath.Join(root, "images", "agent", "agent.sh")
+	checkScript := filepath.Join(root, "images", "agent", "agents", "ompig-slim", "check.sh")
+
+	runScript := func(ctx context.Context, binDir, script, agent, version string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "sh", "-c",
+			`if [ -n "$BIN" ]; then chmod 700 "$BIN"/*; PATH="$BIN:$PATH"; fi; if [ -n "$AGENT" ]; then exec bash "$SCRIPT" install "$AGENT" "$VERSION"; else exec bash "$SCRIPT"; fi`)
+		cmd.Env = append(os.Environ(),
+			"BIN="+binDir,
+			"SCRIPT="+script,
+			"AGENT="+agent,
+			"VERSION="+version,
+		)
+		return cmd.CombinedOutput()
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	// Stable-only agent refuses a pre-release before running any installer.
+	out, err := runScript(ctx, "", agentScript, "pi", "1.2.3-beta.1")
+	if err == nil || !strings.Contains(string(out), "refusing non-stable version") {
+		t.Errorf("stable agent accepted prerelease: err=%v out=%s", err, out)
+	}
+	// ompig-slim still refuses non-semver garbage.
+	out, err = runScript(ctx, "", agentScript, "ompig-slim", "not-a-version")
+	if err == nil || !strings.Contains(string(out), "refusing invalid version") {
+		t.Errorf("ompig-slim accepted invalid version: err=%v out=%s", err, out)
+	}
+
+	// check.sh passes on a binary supporting durable run --resident and durable link.
+	goodDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(goodDir, "ompig-slim"), []byte("#!/bin/sh\necho '--state is required' >&2\nexit 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runScript(ctx, goodDir, checkScript, "", ""); err != nil {
+		t.Errorf("check.sh failed on capable binary: %v\n%s", err, out)
+	}
+
+	// check.sh fails on an 0.2.7-like binary lacking durable link.
+	oldDir := t.TempDir()
+	oldStub := `#!/bin/sh
+if [ "$2" = "link" ]; then
+  echo 'unknown durable command "link"' >&2
+else
+  echo '--state is required' >&2
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(oldDir, "ompig-slim"), []byte(oldStub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runScript(ctx, oldDir, checkScript, "", ""); err == nil {
+		t.Errorf("check.sh accepted binary without durable link: %s", out)
+	}
 }

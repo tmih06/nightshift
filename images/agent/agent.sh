@@ -14,20 +14,25 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+prerelease_semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
 die() { echo "agent.sh: $*" >&2; exit 1; }
 
 load() {
   dir=$here/agents/$1
   [ -f "$dir/agent.env" ] || die "unsupported agent: $1"
-  COMMAND="" NPM_PACKAGE=""
+  COMMAND="" NPM_PACKAGE="" ALLOW_PRERELEASE=""
   # shellcheck source=/dev/null
   . "$dir/agent.env"
   [ -n "$COMMAND" ] || die "$1: agent.env sets no COMMAND"
 }
 
-stable() {
-  echo "$1" | grep -Eq "$semver" || die "refusing non-stable version: '$1'"
+validate_version() {
+  if [ "${ALLOW_PRERELEASE:-}" = "1" ]; then
+    echo "$1" | grep -Eq "$prerelease_semver" || die "refusing invalid version: '$1'"
+  else
+    echo "$1" | grep -Eq "$semver" || die "refusing non-stable version: '$1'"
+  fi
   echo "$1"
 }
 
@@ -48,11 +53,11 @@ case "${1:-}" in
     else
       v=$(bash "$dir/latest.sh")
     fi
-    stable "$v"
+    validate_version "$v"
     ;;
   install)
     load "${2:?agent}"
-    VERSION=$(stable "${3:?version}")
+    VERSION=$(validate_version "${3:?version}")
     export VERSION
     if [ -n "$NPM_PACKAGE" ]; then
       npm install --global "$NPM_PACKAGE@$VERSION"
@@ -61,6 +66,9 @@ case "${1:-}" in
       bash "$dir/install.sh"
     fi
     "$COMMAND" --version | grep -F "$VERSION"
+    if [ -f "$dir/check.sh" ]; then
+      bash "$dir/check.sh"
+    fi
     echo "$2 $VERSION" > /etc/nightshift-agent
     ;;
   *)

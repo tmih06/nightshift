@@ -28,8 +28,12 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   (`ompig-slim`), OpenCode, or Devin sandbox warm. `warmpool.sh` generates it
   (`make warmpool`) from the agent directories under `images/agent/agents`;
   never edit it by hand. An agy sandbox boots with its
-  first-run setup done, its folders trusted, and approvals off, and a Devin
-  sandbox with approvals and self-updates off; the egress proxy swaps Devin's
+  first-run setup done, its folders trusted, and approvals off, a Devin
+  sandbox with approvals and self-updates off, and an `ompig-slim` sandbox
+  with its `~/.pi/agent/auth.json` seeded from Devin's placeholder login when
+  present; every `SandboxTemplate` sets a proxy-only `networkPolicy` so
+  warm-pool and volume sandboxes alike can reach only the egress proxy on
+  TCP 8080; the egress proxy swaps Devin's
   token in inside its protobuf requests too (`proto_bodies` in
   `egress.yaml`). Each pod is capped at
   1000m CPU and 2Gi memory. `claim.yaml` claims a Pi sandbox by default.
@@ -70,8 +74,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   names, models, and task command). `images/agent/README.md` says how to add
   one; `images/egress/` and `images/auth/` build the static distroless
   containers for `cmd/egress-proxy` and `cmd/nightshift-auth`. The image
-  workflow watches stable npm releases and the agy, ompig-slim, and Devin
-  release feeds, and publishes to GHCR. Check
+  workflow watches stable npm releases and the agy, ompig-slim (including
+  pre-releases via `ALLOW_PRERELEASE=1`, checked for `durable run --resident`
+  and `durable link`), and Devin release feeds, and publishes to GHCR. Check
   registry access before applying `k8s/warmpool.yaml`; see
   `images/agent/README.md`.
 - Nightshift is two programs with one contract between them
