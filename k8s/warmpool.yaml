@@ -15,6 +15,20 @@ metadata:
   name: agy-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
@@ -89,6 +103,20 @@ metadata:
   name: claude-code-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
@@ -151,6 +179,20 @@ metadata:
   name: codex-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
@@ -213,6 +255,20 @@ metadata:
   name: devin-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
@@ -284,6 +340,20 @@ metadata:
   name: ompig-slim-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
@@ -298,6 +368,24 @@ spec:
           c=/etc/nightshift/creds/creds.tar
           if [ -f "$c" ]; then
             tar -xf "$c" -C "$HOME" 2>/dev/null || true
+          fi
+          # Seed ompig-slim's auth.json from the Devin placeholder when present,
+          # so ompig-slim adopts it on first start without an interactive login.
+          f=$HOME/.local/share/devin/credentials.toml
+          d=$HOME/.pi/agent
+          if [ -f "$f" ] && [ ! -f "$d/agent.db" ] &&
+            [ ! -f "$d/auth.json" ]; then
+            k=$(awk -F'"' '/windsurf_api_key/{print $2; exit}' "$f")
+            if [ -n "$k" ]; then
+              mkdir -p "$d"
+              chmod 700 "$d"
+              jq -n --arg k "$k" \
+                '{devin:{type:"oauth",access:$k,refresh:$k,
+                  expires:9007199254740991,email:"nightshift@proxy.local"}}' \
+                > "$d/auth.json.tmp"
+              chmod 600 "$d/auth.json.tmp"
+              mv "$d/auth.json.tmp" "$d/auth.json"
+            fi
           fi
           exec sleep infinity
         resources:
@@ -346,6 +434,20 @@ metadata:
   name: opencode-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
@@ -408,6 +510,20 @@ metadata:
   name: pi-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure
