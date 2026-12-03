@@ -127,8 +127,21 @@ func TestAWholeBlockOfTagsIsFoundInOneParse(t *testing.T) {
 	}
 }
 
+// Code that Markdown would find once a block of tags above it is escaped keeps
+// its own text, however it is opened.
 func TestCodeAfterABlockOfTagsKeepsItsOwn(t *testing.T) {
-	m := saying(t, "<div>\n<p>one</p>\n```\n<b>code</b>\n```")
-	expect(t, m, "<div>", "<p>one</p>", "<b>code</b>")
-	refuse(t, m, "&lt;")
+	for name, said := range map[string]string{
+		"a fence":              "<div>\n<p>one</p>\n```\n<b>code</b>\n```",
+		"a fence in a list":    "<div>\n<p>one</p>\n- ```\n  <b>code</b>\n  ```",
+		"tildes in a list":     "<div>\n<p>one</p>\n1. ~~~\n   <b>code</b>\n   ~~~",
+		"a span over lines":    "<div>\n<p>one</p>\na `\n<b>code</b>\n` b",
+		"a span a tag opens":   "<div>\n<p>one</p> `\n<b>code</b>\n` b",
+		"a fence in a meaning": "<div>\n<p>one</p>\n: ~~~\n  <b>code</b>\n  ~~~",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := saying(t, said)
+			expect(t, m, "<div>", "<p>one</p>", "<b>code</b>")
+			refuse(t, m, "&lt;")
+		})
+	}
 }

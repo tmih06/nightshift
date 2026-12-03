@@ -514,12 +514,15 @@ func parseEvents(chunk []byte, at int64, skip bool) []v1.WorkerEvent {
 // eventsScript prints up to limit bytes of the first events file found in dirs,
 // from the 1-based byte start.
 func eventsScript(start int64, limit int, dirs ...string) string {
-	// head ends the pipe early, so its status says nothing of the file: the
-	// first read is the one that fails on a file that cannot be read.
+	// One command reads the range, so its status is the read's: a pipeline
+	// would report only its last command's. fullblock keeps a short read from
+	// passing for the end of the file.
 	return fmt.Sprintf(`for d in %s; do
   f="$d/events.jsonl"
-  if [ -f "$f" ]; then head -c 1 "$f" >/dev/null || exit 1; tail -c +%d "$f" | head -c %d; exit 0; fi
-done`, strings.Join(dirs, " "), start, limit)
+  if [ -f "$f" ]; then
+    exec dd if="$f" bs=65536 iflag=fullblock,skip_bytes,count_bytes skip=%d count=%d status=none
+  fi
+done`, strings.Join(dirs, " "), start-1, limit)
 }
 
 // readEvents reads whole events after the offset after from the run's volume.

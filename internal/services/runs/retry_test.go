@@ -133,6 +133,45 @@ func TestAnUnreadableEventsFileIsAnError(t *testing.T) {
 	}
 }
 
+// A read that fails partway must not pass for the end of the file, so the
+// reading command's own status is the script's.
+func TestAFailedReadOfTheEventsFileIsAnError(t *testing.T) {
+	dir, bin := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, eventsName), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := exec.LookPath("false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reader := range []string{"tail", "dd"} {
+		if err := os.Symlink(broken, filepath.Join(bin, reader)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := shell(t.Context(), eventsScript(1, 100, checkout.Quote(dir)), env); err == nil {
+		t.Errorf("a failed read passed for %q", out)
+	}
+}
+
+// A read starts at the byte asked for and gives no more than the limit.
+func TestTheEventsScriptReadsTheBytesAsked(t *testing.T) {
+	dir := t.TempDir()
+	content := strings.Repeat("0123456789", 20000)
+	if err := os.WriteFile(filepath.Join(dir, eventsName), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []struct{ start, limit int }{{1, 4}, {8, 150000}, {199999, 100}, {200001, 100}} {
+		out, err := shell(t.Context(), eventsScript(int64(read.start), read.limit, checkout.Quote(dir)), nil)
+		from := min(read.start-1, len(content))
+		want := content[from:min(from+read.limit, len(content))]
+		if err != nil || string(out) != want {
+			t.Errorf("from %d up to %d: %d bytes, want %d, %v", read.start, read.limit, len(out), len(want), err)
+		}
+	}
+}
+
 // Two creates of one name race a delete that keeps the volume: the later
 // Create looked for a tombstone before there was one.
 func TestACreateThatLostToAKeepingDeleteIsWithdrawn(t *testing.T) {

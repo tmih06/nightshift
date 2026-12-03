@@ -103,8 +103,11 @@ func fit(drawn string, width int) []string {
 }
 
 var (
-	reference = regexp.MustCompile(`&(#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);?`)
-	colors    = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+	// opensBlock matches a line that, once the tags above it are escaped, could
+	// open a block whose contents must be left as written.
+	opensBlock = regexp.MustCompile(`^(~~~|([-+*:>]|\d{1,9}[.)])([ \t\r\n]|$))`)
+	reference  = regexp.MustCompile(`&(#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);?`)
+	colors     = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 )
 
 // literal readies a worker's Markdown for glamour, which would turn a character
@@ -163,19 +166,23 @@ func htmlTags(source []byte, doc gmast.Node) []int {
 
 // blockTags is where the lines of an HTML block start that must be escaped: the
 // first, and each that could open a block once it is. Finding them all at once
-// keeps a long paste of tags from being parsed again for every line.
+// keeps a long paste of tags from being parsed again for every line. It stops
+// where the next parse has to say what the lines are: at a list, a quote, or a
+// fence, and after a backquote, which may open code.
 func blockTags(source []byte, lines *text.Segments) []int {
 	var starts []int
 	for i := range lines.Len() {
 		at := lines.At(i)
 		line := string(source[at.Start:at.Stop])
 		opening := strings.TrimLeft(line, " ")
-		// A fence ends the paragraph escaping makes, and holds code to leave be.
-		if strings.HasPrefix(opening, "```") || strings.HasPrefix(opening, "~~~") {
+		if i > 0 && opensBlock.MatchString(opening) {
 			break
 		}
 		if i == 0 || (strings.HasPrefix(opening, "<") && len(line)-len(opening) < 4) {
 			starts = append(starts, at.Start)
+		}
+		if strings.Contains(line, "`") {
+			break
 		}
 	}
 	return starts

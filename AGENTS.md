@@ -344,11 +344,12 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
   - **Why**: The link appended to transcript logs nobody was reading, past their
     byte limit (PR #26 review).
   - **Enforced by**: `TestTheLinkCannotGrowACachedLogPastItsBound`.
-- **Rule**: Check that a file can be read before piping it, since a pipeline
-  reports only its last command's failure.
-  - **Why**: An unreadable events file read as an empty transcript, which a kept
-    run's cache then went on serving (PR #26 review).
-  - **Enforced by**: `TestAnUnreadableEventsFileIsAnError`.
+- **Rule**: Read a file with one command whose exit status is the read's, never
+  through a pipeline, which reports only its last command's failure.
+  - **Why**: A failed read of the events file looked like an empty transcript,
+    which a kept run's cache then went on serving (PR #26 review).
+  - **Enforced by**: `TestAnUnreadableEventsFileIsAnError`,
+    `TestAFailedReadOfTheEventsFileIsAnError`.
 - **Rule**: Number repeated requests in the TUI and apply an answer only when it
   is newer than the last one applied.
   - **Why**: An older session list moved the selection off the thread being read
