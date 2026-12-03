@@ -313,6 +313,8 @@ spec:
           value: /var/lib/egress/usage.db
         - name: EGRESS_USAGE_HISTORY
           value: /var/lib/egress/usage-history.json
+        - name: GOMEMLIMIT
+          value: 200MiB
         envFrom:
         - secretRef:
             name: egress-secrets
@@ -327,8 +329,8 @@ spec:
             cpu: 10m
             memory: 32Mi
           limits:
-            cpu: 200m
-            memory: 128Mi
+            cpu: 500m
+            memory: 256Mi
         readinessProbe:
           httpGet:
             path: /healthz

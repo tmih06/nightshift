@@ -294,6 +294,15 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     and making the linker retry until killed.
   - **Enforced by**: `TestLinkStopsCleanlyWhenWorkerIsDeleted`,
     `TestWorkerLinkStopsCleanlyWhenWorkerDisappears`.
+- **Rule**: Stream MITM responses through bounded buffers, never read whole
+  response bodies to EOF in memory.
+  - **Why**: `captureResponse` called `io.ReadAll` on every MITM reply, so
+    large `git-upload-pack` fetches OOMKilled `egress-proxy` into
+    `CrashLoopBackOff` and stalled streaming LLM responses until EOF.
+  - **Enforced by**: `TestProxyStreamsResponsesWithoutBufferingToEOF`,
+    `TestProtoEnvelopeStreamScrubsFrameByFrame`,
+    `TestScrubReaderRedactsSecretsSplitAcrossChunkBoundaries`,
+    `TestProxyStreamsLargeBinaryResponseWithScrubbing`.
 
 ## Commit messages
 

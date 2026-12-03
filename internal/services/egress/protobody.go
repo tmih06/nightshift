@@ -174,7 +174,6 @@ func rewriteMessage(msg []byte, fn func([]byte) ([]byte, bool), depth int) ([]by
 }
 
 func walkMessage(msg []byte, fn func([]byte) ([]byte, bool), depth int) (out []byte, changed, ok bool) {
-	out = make([]byte, 0, len(msg))
 	for i := 0; i < len(msg); {
 		tag, n := binary.Uvarint(msg[i:])
 		if n <= 0 || tag>>3 == 0 {
@@ -188,7 +187,9 @@ func walkMessage(msg []byte, fn func([]byte) ([]byte, bool), depth int) (out []b
 				return nil, false, false
 			}
 			i += size
-			out = append(out, msg[start:i]...)
+			if changed {
+				out = append(out, msg[start:i]...)
+			}
 			continue
 		}
 		payload, used, pok := lengthDelimited(msg[i:])
@@ -197,10 +198,16 @@ func walkMessage(msg []byte, fn func([]byte) ([]byte, bool), depth int) (out []b
 		}
 		i += used
 		next, hit := rewriteField(payload, fn, depth+1)
-		out = append(out, msg[start:start+n]...)
-		out = appendVarintLen(out, len(next))
-		out = append(out, next...)
-		changed = changed || hit
+		if hit && !changed {
+			out = make([]byte, 0, len(msg))
+			out = append(out, msg[:start]...)
+			changed = true
+		}
+		if changed {
+			out = append(out, msg[start:start+n]...)
+			out = appendVarintLen(out, len(next))
+			out = append(out, next...)
+		}
 	}
 	return out, changed, true
 }

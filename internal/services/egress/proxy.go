@@ -385,24 +385,31 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	tok, scrubbed, err := p.inspectResponse(resp, bindings, rule, snap)
+	rs, err := p.prepareResponse(r, resp, bindings, rule, snap)
 	if err != nil {
 		http.Error(w, "failed reading upstream response", http.StatusBadGateway)
 		return
 	}
 
 	copyHeaders(w.Header(), resp.Header)
+	if rs.streaming {
+		w.Header().Del("Content-Length")
+	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	if responseHasBody(r, resp) {
+		if err := copyFlushing(w, resp.Body); err != nil {
+			log.Printf("egress proxy: stream http response: %v", err)
+		}
+	}
 
 	p.recordTelemetry(r.Context(), AuditEvent{
 		Action: "ALLOW", Mode: "http", Client: r.RemoteAddr,
 		Method: r.Method, Host: host, Port: port, Path: r.URL.Path,
 		Rule: rule.Name, Status: resp.StatusCode,
 		SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
-		Scrubbed:   scrubbed,
+		Scrubbed:   rs.scrubbed(),
 		DurationMS: time.Since(started).Milliseconds(),
-	}, bindings, tok)
+	}, bindings, rs.tokens())
 }
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
@@ -596,8 +603,8 @@ func (s mitmSession) deny(ctx context.Context, req *http.Request, ruleName, reas
 
 func (s mitmSession) forward(ctx context.Context, fr forwardReq) bool {
 	resp, bindings, err := s.proxy.roundTripWithFailover(fr)
-	reqCloseErr := fr.req.Body.Close()
 	if err != nil {
+		closeCloser(fr.req.Body)
 		status := http.StatusBadGateway
 		if strings.Contains(err.Error(), "egress blocked:") {
 			status = http.StatusForbidden
@@ -612,24 +619,34 @@ func (s mitmSession) forward(ctx context.Context, fr forwardReq) bool {
 		return false
 	}
 
-	tok, scrubbed, err := s.proxy.inspectResponse(resp, bindings, fr.rule, fr.snap)
+	rs, err := s.proxy.prepareResponse(fr.req, resp, bindings, fr.rule, fr.snap)
 	if err != nil {
 		drainResponseBody(resp)
+		closeCloser(fr.req.Body)
 		replySimpleError(s.conn, fr.req, http.StatusBadGateway, "failed reading upstream response\n")
 		return false
 	}
 
-	s.proxy.recordTelemetry(ctx, AuditEvent{
-		Action: "ALLOW", Mode: string(ModeMITM), Client: s.clientAddr,
-		Method: fr.req.Method, Host: s.host, Port: s.port, Path: fr.req.URL.Path,
-		Rule: fr.rule.Name, Status: resp.StatusCode,
-		SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
-		Scrubbed:   scrubbed,
-		DurationMS: time.Since(fr.started).Milliseconds(),
-	}, bindings, tok)
+	recorded := false
+	record := func() {
+		if recorded {
+			return
+		}
+		recorded = true
+		s.proxy.recordTelemetry(ctx, AuditEvent{
+			Action: "ALLOW", Mode: string(ModeMITM), Client: s.clientAddr,
+			Method: fr.req.Method, Host: s.host, Port: s.port, Path: fr.req.URL.Path,
+			Rule: fr.rule.Name, Status: resp.StatusCode,
+			SecretsInjected: bindingSecrets(bindings), Account: primaryAccountLabel(bindings),
+			Scrubbed:   rs.scrubbed(),
+			DurationMS: time.Since(fr.started).Milliseconds(),
+		}, bindings, rs.tokens())
+	}
 
-	writeErr := resp.Write(s.conn)
+	writeErr := writeMITMResponse(s.conn, fr.req, resp, rs.streaming, record)
 	respCloseErr := resp.Body.Close()
+	reqCloseErr := fr.req.Body.Close()
+	record()
 	return writeErr == nil && reqCloseErr == nil && respCloseErr == nil && !fr.req.Close && !resp.Close
 }
 
@@ -682,29 +699,6 @@ type forwardReq struct {
 	secrets    []string
 	started    time.Time
 	upstream   string
-}
-
-func (p *Proxy) inspectResponse(resp *http.Response, bindings []injectedBinding, rule *Rule, snap *policySnapshot) (tok TokenMetrics, scrubbed bool, err error) {
-	for _, b := range bindings {
-		p.quota.observeHeaders(b.secret, b.account, b.label, resp.Header)
-	}
-	wantScrub := p.cfg.ShouldScrubResponses()
-	wantTokens := len(bindings) > 0 && resp.StatusCode < http.StatusBadRequest
-	var proto *protoReply
-	if rule != nil && rule.ProtoBodies {
-		proto = &protoReply{email: rule.ProtoEmail}
-	}
-	if !wantScrub && !wantTokens && (proto == nil || proto.email == "") {
-		return TokenMetrics{}, false, nil
-	}
-	body, scrubbed, err := snap.engine.captureResponse(resp, wantScrub, proto)
-	if err != nil {
-		return TokenMetrics{}, scrubbed, err
-	}
-	if wantTokens && len(body) > 0 {
-		tok = extractTokenMetrics(resp.Header.Get("Content-Type"), body)
-	}
-	return tok, scrubbed, nil
 }
 
 func (p *Proxy) buildOutboundRequest(fr forwardReq) *http.Request {

@@ -91,8 +91,10 @@ func hashAccount(h hash.Hash, acct resolvedAccount) {
 // SecretEngine swaps opaque placeholders for real credentials on authorized
 // outbound requests and scrubs real secret values from inbound responses.
 type SecretEngine struct {
-	byName map[string]resolvedSecret
-	all    []resolvedSecret
+	byName     map[string]resolvedSecret
+	all        []resolvedSecret
+	scrubForms [][]byte
+	maxFormLen int
 }
 
 // fileSecretsReader resolves secret files from the filesystem.
@@ -153,7 +155,26 @@ func newSecretEngine(bindings map[string]SecretBinding, read func(string) ([]byt
 		eng.byName[name] = rs
 		eng.all = append(eng.all, rs)
 	}
+	eng.scrubForms, eng.maxFormLen = flattenScrubForms(eng.all)
 	return eng
+}
+
+func flattenScrubForms(all []resolvedSecret) (forms [][]byte, maxLen int) {
+	seen := map[string]struct{}{}
+	for _, rs := range all {
+		for _, f := range rs.scrubForms {
+			if _, ok := seen[string(f)]; ok {
+				continue
+			}
+			seen[string(f)] = struct{}{}
+			forms = append(forms, f)
+		}
+	}
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	if len(forms) > 0 {
+		maxLen = len(forms[0])
+	}
+	return forms, maxLen
 }
 
 func loadBindingAccounts(name string, b SecretBinding, read func(string) ([]byte, error), getenv func(string) string) []resolvedAccount {
@@ -405,8 +426,9 @@ func injectProtoBody(req *http.Request, active []activeSecret, used map[string]r
 		return
 	}
 	hit := map[string]resolvedAccount{}
+	matches := matchesFor(active, false)
 	out, changed, err := rewriteProtoBody(req.Header, body, func(s []byte) ([]byte, bool) {
-		return swapPlaceholders(s, active, hit)
+		return resolvePlaceholders(s, matches, hit)
 	})
 	if err != nil || !changed {
 		out = body
@@ -422,10 +444,11 @@ func injectProtoBody(req *http.Request, active []activeSecret, used map[string]r
 // placeholderMatch is one placeholder and the value and owner it resolves
 // to, in the form one scanning pass needs.
 type placeholderMatch struct {
-	placeholder string
-	value       string
-	secret      string
-	account     resolvedAccount
+	placeholder      string
+	placeholderBytes []byte
+	value            string
+	secret           string
+	account          resolvedAccount
 }
 
 // matchesFor flattens the active secrets, companions included, into one match
@@ -441,10 +464,16 @@ func matchesFor(active []activeSecret, escapeValues bool) []placeholderMatch {
 		if escapeValues {
 			value = url.QueryEscape(value)
 		}
-		out = append(out, placeholderMatch{placeholder: placeholder, value: value, secret: secret, account: account})
+		out = append(out, placeholderMatch{
+			placeholder: placeholder, placeholderBytes: []byte(placeholder),
+			value: value, secret: secret, account: account,
+		})
 		if escapeValues {
 			if esc := url.QueryEscape(placeholder); esc != placeholder {
-				out = append(out, placeholderMatch{placeholder: esc, value: value, secret: secret, account: account})
+				out = append(out, placeholderMatch{
+					placeholder: esc, placeholderBytes: []byte(esc),
+					value: value, secret: secret, account: account,
+				})
 			}
 		}
 	}
@@ -462,7 +491,11 @@ func matchesFor(active []activeSecret, escapeValues bool) []placeholderMatch {
 // eats it, and the bytes a replacement writes are never scanned again, so a
 // credential that looks like a placeholder passes through as itself.
 func resolvePlaceholders(s []byte, matches []placeholderMatch, used map[string]resolvedAccount) ([]byte, bool) {
+	if len(s) == 0 || len(matches) == 0 || !hasAnyPlaceholder(s, matches) {
+		return s, false
+	}
 	var out bytes.Buffer
+	out.Grow(len(s))
 	changed := false
 	i := 0
 	for i < len(s) {
@@ -490,6 +523,15 @@ func resolvePlaceholders(s []byte, matches []placeholderMatch, used map[string]r
 		return s, false
 	}
 	return out.Bytes(), true
+}
+
+func hasAnyPlaceholder(s []byte, matches []placeholderMatch) bool {
+	for i := range matches {
+		if bytes.Contains(s, matches[i].placeholderBytes) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveString is resolvePlaceholders for immutable strings.
@@ -589,21 +631,10 @@ func swapBasicAuth(headerVal string, active []activeSecret) (swapped string, use
 // ScrubBytes replaces any loaded real secret (raw or encoded) in data with
 // [REDACTED]. Returns the original slice when nothing matched.
 func (e *SecretEngine) ScrubBytes(data []byte) ([]byte, bool) {
-	if e == nil || len(e.all) == 0 || len(data) == 0 {
+	if e == nil || len(e.scrubForms) == 0 || len(data) == 0 {
 		return data, false
 	}
-	changed := false
-	out := data
-	marker := []byte(redactedMarker)
-	for _, rs := range e.all {
-		for _, form := range rs.scrubForms {
-			if bytes.Contains(out, form) {
-				out = bytes.ReplaceAll(out, form, marker)
-				changed = true
-			}
-		}
-	}
-	return out, changed
+	return scrubAllForms(data, e.scrubForms)
 }
 
 // ScrubResponse scans and redacts any reflected real secrets from response
