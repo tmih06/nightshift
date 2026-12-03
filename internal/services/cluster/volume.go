@@ -274,6 +274,20 @@ func volumeSandboxManifestWithEgress(template string, podTemplate map[string]any
 	if !ok {
 		return nil, fmt.Errorf("sandboxtemplate %s has no pod spec", template)
 	}
+	// The agent-sandbox controller does not copy Sandbox metadata labels onto
+	// its pod, so the pod template itself must carry VolumeLabel for
+	// sandbox-volume-egress to match.
+	podMeta, ok := pod["metadata"].(map[string]any)
+	if !ok || podMeta == nil {
+		podMeta = map[string]any{}
+		pod["metadata"] = podMeta
+	}
+	podLabels, ok := podMeta[labelsKey].(map[string]any)
+	if !ok || podLabels == nil {
+		podLabels = map[string]any{}
+		podMeta[labelsKey] = podLabels
+	}
+	podLabels[VolumeLabel] = volume
 	volumes, _ := spec["volumes"].([]any)
 	spec["volumes"] = append(volumes, map[string]any{
 		"name":                  "repo",

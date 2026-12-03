@@ -33,6 +33,10 @@ func (s *Server) linkWorker(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp, authorized, err := links.Link(r.Context(), r.PathValue("worker"), token, req)
 	if err != nil {
+		if problemOf(err).Status == http.StatusNotFound {
+			writeJSON(w, http.StatusOK, v1.LinkResponse{Messages: []v1.LinkMessage{}, Stop: true})
+			return nil
+		}
 		return fmt.Errorf("worker link: %w", err)
 	}
 	if !authorized {
