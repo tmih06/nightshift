@@ -281,6 +281,19 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
   - **Why**: A failed token delete after the Worker's left the token for good
     (#23).
   - **Enforced by**: `TestAFailedTokenDeleteLeavesTheWorkerToRetry`.
+- **Rule**: Label every generated Sandbox or Job pod template so a sandbox
+  NetworkPolicy selects it, never the outer Sandbox alone.
+  - **Why**: `agent-sandbox` does not copy Sandbox metadata labels onto the pod,
+    so volume and worker pods bypassed `sandbox-volume-egress` and reached
+    `nightshiftd` and the Kubernetes API server directly.
+  - **Enforced by**: `TestVolumeSandboxLabelsItsPodForTheVolumeNetworkPolicy`,
+    `TestWarmPoolTemplatesRestrictEgressToTheProxy`.
+- **Rule**: Answer a link poll for a deleted Worker with a final stop, never a
+  5xx or 404.
+  - **Why**: A deleted Worker returned HTTP 500 to its held link, logging errors
+    and making the linker retry until killed.
+  - **Enforced by**: `TestLinkStopsCleanlyWhenWorkerIsDeleted`,
+    `TestWorkerLinkStopsCleanlyWhenWorkerDisappears`.
 
 ## Commit messages
 

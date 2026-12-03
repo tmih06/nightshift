@@ -32,8 +32,11 @@ pool will be. `agent.sh` reads it; nothing else in the image build changes.
 1. Write `agents/<name>/agent.env` with `COMMAND`, the CLI the image puts on
    `PATH`. For an npm package, add `NPM_PACKAGE`. Otherwise add an
    `install.sh` that installs `$VERSION` for `$TARGETARCH` and checks the
-   published checksum, and a `latest.sh` that prints the latest stable
-   release. `agent.env` may also set `PULL_POLICY` (default `Always`) and
+   published checksum, and a `latest.sh` that prints the latest release
+   (`ALLOW_PRERELEASE=1` opts an agent into semver pre-releases; by default
+   only stable `major.minor.patch` versions are accepted). Add an optional
+   `check.sh` to verify required CLI capabilities during the image build.
+   `agent.env` may also set `PULL_POLICY` (default `Always`) and
    `MEMORY_REQUEST` (default `128Mi`) for its template.
 2. Add a `boot.sh` beside it if the sandbox must prepare the agent at start,
    such as turning approvals off. `k8s/warmpool.sh` inlines it.
@@ -89,9 +92,10 @@ ghcr.io/tmih06/nightshift-devin:<agent-version>
 
 Each agent also has a `latest` tag. The workflow checks the npm registry's
 `latest` distribution tag for the npm agents and each binary agent's own
-release feed daily, accepts only plain stable `major.minor.patch` versions,
-and builds an agent image when that version tag is absent. It builds only the current `latest`, not every intermediate release
-or prerelease. A failed build is retried on the next run. Changes to image
+release feed daily, accepts plain stable `major.minor.patch` versions (or
+semver pre-releases for agents that set `ALLOW_PRERELEASE=1`, such as
+`ompig-slim`), and builds an agent image when that version tag is absent. It
+builds only the current `latest`, not every intermediate release. A failed build is retried on the next run. Changes to image
 files on `main`, or a manual workflow dispatch on `main`, rebuild all current
 agent versions against the new base. Consequently version tags are mutable;
 pin an image digest for reproducible deployments. A base refresh on the daily

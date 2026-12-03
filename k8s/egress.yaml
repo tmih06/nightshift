@@ -406,10 +406,9 @@ spec:
     - protocol: TCP
       port: 8080
 ---
-# Let every sandbox pod in nightshift reach the egress proxy. The agent-sandbox
-# controller generates per-template NetworkPolicies that deny all private
-# IP egress, which would otherwise make the proxy unreachable; network
-# policies are union-permissive, so this additive allow is enough.
+# Let every template-backed sandbox pod in nightshift reach the egress proxy on
+# TCP 8080. SandboxTemplates also declare this same proxy-only NetworkPolicy so
+# direct internet, cluster internals, and DNS are all dropped.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -437,11 +436,11 @@ spec:
     - protocol: TCP
       port: 8080
 ---
-# Lock down checkout sandboxes (and clone Jobs) in nightshift so their ONLY
-# permitted outbound destination is the egress proxy on TCP 8080. Direct
-# internet, cluster internals, cloud metadata, and UDP/TCP 53 DNS are dropped
-# (Nightshift sets HTTP_PROXY/HTTPS_PROXY to the proxy's ClusterIP so all DNS
-# resolution happens inside the egress proxy).
+# Lock down checkout, worker, and clone-Job pods in nightshift so their ONLY
+# permitted outbound destination is the egress proxy on TCP 8080 and all
+# ingress is denied. Direct internet, cluster internals, cloud metadata, and
+# UDP/TCP 53 DNS are dropped (Nightshift sets HTTP_PROXY/HTTPS_PROXY to the
+# proxy's ClusterIP so all DNS resolution happens inside the egress proxy).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -453,6 +452,7 @@ spec:
     - key: nightshift.dev/volume
       operator: Exists
   policyTypes:
+  - Ingress
   - Egress
   egress:
   - to:

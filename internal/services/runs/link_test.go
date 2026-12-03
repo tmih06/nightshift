@@ -370,3 +370,42 @@ func TestALinkedTurnStillTimesOut(t *testing.T) {
 		t.Errorf("a freshly linked worker got %d execs", n)
 	}
 }
+
+func TestLinkStopsCleanlyWhenWorkerIsDeleted(t *testing.T) {
+	t.Run("deleted while poll is held", func(t *testing.T) {
+		m, c := linkedController(t, cluster.WorkerStatus{State: v1.RunWaiting, EventsOffset: 42})
+		m.linkHold = time.Minute
+		deleted := make(chan struct{})
+		time.AfterFunc(30*time.Millisecond, func() {
+			defer close(deleted)
+			if err := c.store.Delete(context.Background(), linkWorkerID); err != nil {
+				t.Error(err)
+			}
+		})
+		resp, authorized, err := m.Link(t.Context(), linkWorkerID, linkToken, v1.LinkRequest{Status: map[string]any{}})
+		<-deleted
+		if err != nil || !authorized {
+			t.Fatalf("Link after delete = %+v, authorized %v, err %v", resp, authorized, err)
+		}
+		if !resp.Stop || resp.AckedOffset != 42 {
+			t.Errorf("Link after delete = %+v, want Stop=true AckedOffset=42", resp)
+		}
+	})
+
+	t.Run("deleted before link records", func(t *testing.T) {
+		m, c := linkedController(t, cluster.WorkerStatus{State: v1.RunWaiting, EventsOffset: 42})
+		if err := c.store.Delete(t.Context(), linkWorkerID); err != nil {
+			t.Fatal(err)
+		}
+		resp, authorized, err := m.Link(t.Context(), linkWorkerID, linkToken, v1.LinkRequest{
+			Events: []v1.WorkerEvent{{Offset: 99}},
+			Status: map[string]any{},
+		})
+		if err != nil || !authorized {
+			t.Fatalf("Link on deleted worker = %+v, authorized %v, err %v", resp, authorized, err)
+		}
+		if !resp.Stop || resp.AckedOffset != 0 {
+			t.Errorf("Link on deleted worker = %+v, want Stop=true and AckedOffset=0 (unrecorded events must not be acked)", resp)
+		}
+	})
+}

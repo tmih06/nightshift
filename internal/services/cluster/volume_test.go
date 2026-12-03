@@ -1,9 +1,16 @@
 package cluster
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func decode(t *testing.T, raw []byte) map[string]any {
@@ -232,5 +239,124 @@ func TestEgressWiringDoesNotRepeatWhatTheTemplateAlreadyHas(t *testing.T) {
 	}
 	if count(dig(spec, "volumes"), "name", "repo") != 1 {
 		t.Error("the repo volume went missing")
+	}
+}
+
+// The agent-sandbox controller does not copy Sandbox metadata labels onto the
+// pod it creates, so the pod template itself must carry nightshift.dev/volume
+// (merged with any template pod labels) for sandbox-volume-egress to match.
+func TestVolumeSandboxLabelsItsPodForTheVolumeNetworkPolicy(t *testing.T) {
+	pod := map[string]any{
+		"metadata": map[string]any{
+			"labels": map[string]any{"custom.example/role": "worker"},
+		},
+		"spec": map[string]any{
+			"restartPolicy": "OnFailure",
+			"containers":    []any{map[string]any{"name": "agent", "image": "ghcr.io/x/ompig-slim:latest"}},
+		},
+	}
+	raw, err := volumeSandboxManifestWithEgress("ompig-slim-template", pod, "run-abc", "/home/node/workspace/repo", "http://10.96.0.42:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := decode(t, raw)
+	podLabels, ok := dig(m, "spec", "podTemplate", "metadata", "labels").(map[string]any)
+	if !ok {
+		t.Fatalf("podTemplate has no metadata.labels: %v", dig(m, "spec", "podTemplate"))
+	}
+	if podLabels[VolumeLabel] != "run-abc" {
+		t.Errorf("podTemplate label %s = %v, want run-abc", VolumeLabel, podLabels[VolumeLabel])
+	}
+	if podLabels["custom.example/role"] != "worker" {
+		t.Errorf("template pod label lost: %v", podLabels)
+	}
+	// Caller's template pod labels must not be mutated.
+	origLabels, ok := dig(pod, "metadata", "labels").(map[string]any)
+	if !ok {
+		t.Fatalf("caller podTemplate lost metadata.labels: %v", pod)
+	}
+	if _, leaked := origLabels[VolumeLabel]; leaked {
+		t.Error("volumeSandboxManifestWithEgress mutated the caller's podTemplate labels")
+	}
+
+	// Clone jobs must also label their pod template with nightshift.dev/volume.
+	jobM := decode(t, cloneJobManifestWithEgress("run-abc", "ghcr.io/x/ompig-slim:latest", "git clone x .", "http://10.96.0.42:8080"))
+	jobLabels, ok := dig(jobM, "spec", "template", "metadata", "labels").(map[string]any)
+	if !ok || jobLabels[VolumeLabel] != "run-abc" {
+		t.Errorf("clone job pod template labels = %v, want %s=run-abc", jobLabels, VolumeLabel)
+	}
+
+	// Both pod templates must match an Egress NetworkPolicy in k8s/egress.yaml.
+	rawPolicy, err := os.ReadFile("../../../k8s/egress.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type netPol struct {
+		Kind     string `yaml:"kind"`
+		Metadata struct {
+			Name      string `yaml:"name"`
+			Namespace string `yaml:"namespace"`
+		} `yaml:"metadata"`
+		Spec struct {
+			PolicyTypes []string `yaml:"policyTypes"`
+			PodSelector struct {
+				MatchLabels      map[string]string `yaml:"matchLabels"`
+				MatchExpressions []struct {
+					Key      string   `yaml:"key"`
+					Operator string   `yaml:"operator"`
+					Values   []string `yaml:"values"`
+				} `yaml:"matchExpressions"`
+			} `yaml:"podSelector"`
+		} `yaml:"spec"`
+	}
+	var policies []netPol
+	dec := yaml.NewDecoder(bytes.NewReader(rawPolicy))
+	for {
+		var doc netPol
+		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if doc.Kind == "NetworkPolicy" && doc.Metadata.Namespace == Namespace && slices.Contains(doc.Spec.PolicyTypes, "Egress") {
+			policies = append(policies, doc)
+		}
+	}
+	matchesPolicy := func(labels map[string]any) bool {
+		for _, p := range policies {
+			matched := true
+			for k, want := range p.Spec.PodSelector.MatchLabels {
+				if labels[k] != want {
+					matched = false
+					break
+				}
+			}
+			for _, expr := range p.Spec.PodSelector.MatchExpressions {
+				val, present := labels[expr.Key]
+				switch expr.Operator {
+				case "Exists":
+					if !present {
+						matched = false
+					}
+				case "In":
+					s, ok := val.(string)
+					if !present || !ok || !slices.Contains(expr.Values, s) {
+						matched = false
+					}
+				default:
+					matched = false
+				}
+			}
+			if matched {
+				return true
+			}
+		}
+		return false
+	}
+	if !matchesPolicy(podLabels) {
+		t.Errorf("volume sandbox pod labels %v match no Egress NetworkPolicy in k8s/egress.yaml", podLabels)
+	}
+	if !matchesPolicy(jobLabels) {
+		t.Errorf("clone job pod labels %v match no Egress NetworkPolicy in k8s/egress.yaml", jobLabels)
 	}
 }

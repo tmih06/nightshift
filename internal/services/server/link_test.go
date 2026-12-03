@@ -7,11 +7,17 @@ import (
 
 	"github.com/tmih06/nightshift/api/client"
 	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/services/checkout"
 )
 
-type fakeWorkerLinks struct{}
+type fakeWorkerLinks struct {
+	err error
+}
 
-func (fakeWorkerLinks) Link(_ context.Context, worker, token string, req v1.LinkRequest) (v1.LinkResponse, bool, error) {
+func (f fakeWorkerLinks) Link(_ context.Context, worker, token string, req v1.LinkRequest) (v1.LinkResponse, bool, error) {
+	if f.err != nil {
+		return v1.LinkResponse{}, true, f.err
+	}
 	if worker != "wk-a" || token != "worker-token" {
 		return v1.LinkResponse{}, false, nil
 	}
@@ -50,5 +56,19 @@ func TestWorkerLinkAcceptsItsTokenAndRejectsAnother(t *testing.T) {
 	}
 	if _, err := c.DoLink(t.Context(), "wk-a", "other-token", body); !client.IsUnauthorized(err) {
 		t.Fatalf("wrong worker token error = %v, want unauthorized", err)
+	}
+}
+
+func TestWorkerLinkStopsCleanlyWhenWorkerDisappears(t *testing.T) {
+	ts := newTestServer(t, &fake{}, func(c *Config) {
+		c.WorkerLinks = fakeWorkerLinks{err: checkout.ErrNotFound}
+	})
+	c := newClient(t, ts, token)
+	resp, err := c.DoLink(t.Context(), "wk-a", "worker-token", v1.LinkRequest{Status: map[string]any{}})
+	if err != nil {
+		t.Fatalf("DoLink on deleted worker returned error %v, want 200 with stop=true", err)
+	}
+	if !resp.Stop || resp.AckedOffset != 0 {
+		t.Errorf("DoLink on deleted worker = %+v, want Stop=true AckedOffset=0", resp)
 	}
 }

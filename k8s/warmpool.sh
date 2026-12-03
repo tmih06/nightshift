@@ -47,6 +47,20 @@ metadata:
   name: $name-template
   namespace: nightshift
 spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
   podTemplate:
     spec:
       restartPolicy: OnFailure

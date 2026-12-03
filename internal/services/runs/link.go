@@ -98,6 +98,9 @@ func (m *Manager) Link(ctx context.Context, worker, token string, req v1.LinkReq
 	// Recorded before anything is acknowledged: the worker never resends an
 	// event at or below ackedOffset.
 	w, err := m.recordLink(ctx, worker, req, status)
+	if cluster.IsNotFound(err) {
+		return v1.LinkResponse{Messages: []v1.LinkMessage{}, Stop: true}, true, nil
+	}
 	if err != nil {
 		return v1.LinkResponse{}, true, err
 	}
@@ -173,6 +176,9 @@ func (m *Manager) holdLink(ctx context.Context, w cluster.Worker, req v1.LinkReq
 		}
 		var err error
 		if w, err = m.lookAtWorker(ctx, w.Metadata.Name); err != nil {
+			if cluster.IsNotFound(err) {
+				return v1.LinkResponse{AckedOffset: resp.AckedOffset, Messages: []v1.LinkMessage{}, Stop: true}, nil
+			}
 			return v1.LinkResponse{}, err
 		}
 	}
