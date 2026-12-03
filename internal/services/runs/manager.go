@@ -743,13 +743,14 @@ func (m *Manager) destroyResources(id string) error {
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 	defer cancel()
-	if err := m.workers.Delete(ctx, id); err != nil && !cluster.IsNotFound(err) {
-		return fmt.Errorf("delete worker %s: %w", id, err)
-	}
+	// The token goes first: a retry starts from the Worker.
 	if m.ops.DeleteLinkToken != nil {
 		if err := m.ops.DeleteLinkToken(ctx, id); err != nil && !cluster.IsNotFound(err) {
 			return fmt.Errorf("delete worker link token %s: %w", id, err)
 		}
+	}
+	if err := m.workers.Delete(ctx, id); err != nil && !cluster.IsNotFound(err) {
+		return fmt.Errorf("delete worker %s: %w", id, err)
 	}
 	return nil
 }

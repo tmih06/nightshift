@@ -400,7 +400,8 @@ func setStartTimes(st *cluster.WorkerStatus, now time.Time) {
 }
 
 // linkPlaceholder makes sure worker has a link token and returns what its
-// sandbox sends in its place, or nothing when the cluster has no links.
+// sandbox sends in its place. It is empty when there is no token to be had: the
+// worker then runs without a link and the controller execs.
 func (m *Manager) linkPlaceholder(wctx context.Context, worker string) (string, error) {
 	if m.ops.EnsureWorkerLinkToken == nil {
 		return "", nil
@@ -408,12 +409,12 @@ func (m *Manager) linkPlaceholder(wctx context.Context, worker string) (string, 
 	ctx, cancel := context.WithTimeout(wctx, storeTimeout)
 	defer cancel()
 	token, err := m.ops.EnsureWorkerLinkToken(ctx, worker)
-	// No Secret means no egress proxy, which is what routes a link.
-	if cluster.IsNotFound(err) {
-		return "", nil
-	}
 	if err != nil {
-		return "", fmt.Errorf("create the link token: %w", err)
+		if wctx.Err() != nil {
+			return "", fmt.Errorf("create the link token: %w", err)
+		}
+		log.Warn("runs: the worker runs without a link", "worker", worker, "err", err)
+		return "", nil
 	}
 	return v1.LinkPlaceholder(worker, token), nil
 }

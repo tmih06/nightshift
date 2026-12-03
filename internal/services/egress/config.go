@@ -167,7 +167,7 @@ func (c *Config) Validate() error {
 			}
 		}
 		if r.Mode == "" {
-			if len(r.Secrets) > 0 || len(r.Methods) > 0 || len(r.PathPrefixes) > 0 || len(r.Answers) > 0 {
+			if r.WorkerLinks || len(r.Secrets) > 0 || len(r.Methods) > 0 || len(r.PathPrefixes) > 0 || len(r.Answers) > 0 {
 				r.Mode = ModeMITM
 			} else {
 				r.Mode = ModeTunnel
@@ -181,6 +181,9 @@ func (c *Config) Validate() error {
 		}
 		if err := r.validateAnswers(); err != nil {
 			return err
+		}
+		if r.WorkerLinks && r.Mode != ModeMITM {
+			return fmt.Errorf("rule %q enables worker_links, which needs mode: mitm", r.Name)
 		}
 		if r.WorkerLinks && r.Upstream == "" {
 			return fmt.Errorf("rule %q enables worker_links without an upstream", r.Name)

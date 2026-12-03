@@ -12,7 +12,12 @@ import (
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
 
-const workerLinkPath = "/v1/link/"
+const (
+	workerLinkPath = "/v1/link/"
+	// workerTokenReadGap is the least time between reads of the token Secret: a
+	// sandbox decides how often a bearer misses the cache.
+	workerTokenReadGap = 500 * time.Millisecond
+)
 
 // workerTokens caches the link tokens, keyed by worker name. A request the
 // cache cannot answer rereads the secret, so a worker's first request, which
@@ -21,9 +26,10 @@ type workerTokens struct {
 	source  SecretObjectSource
 	refresh sync.Mutex // one read of the secret at a time
 
-	mu     sync.RWMutex
-	tokens map[string][]byte
-	readAt time.Time
+	mu      sync.RWMutex
+	tokens  map[string][]byte
+	readAt  time.Time // when the last read began
+	readErr error     // how it ended
 }
 
 // match is worker's token when placeholder stands for it.
@@ -38,7 +44,8 @@ func (t *workerTokens) match(worker, placeholder string) (string, time.Time) {
 }
 
 // lookup is match, after rereading the secret when the cache does not match. It
-// returns "" with no error only once a read begun after the call says so.
+// returns "" with no error only once a read begun after the call says so, and
+// every call that is waiting shares that read.
 func (t *workerTokens) lookup(ctx context.Context, worker, placeholder string) (string, error) {
 	asked := time.Now()
 	if token, _ := t.match(worker, placeholder); token != "" {
@@ -46,18 +53,39 @@ func (t *workerTokens) lookup(ctx context.Context, worker, placeholder string) (
 	}
 	t.refresh.Lock()
 	defer t.refresh.Unlock()
-	if token, readAt := t.match(worker, placeholder); token != "" || readAt.After(asked) {
+	// readAt and readErr change only under refresh, which this call holds.
+	token, readAt := t.match(worker, placeholder)
+	if token != "" {
 		return token, nil
 	}
+	if readAt.After(asked) {
+		return "", t.readErr
+	}
+	if wait := time.Until(readAt.Add(workerTokenReadGap)); wait > 0 {
+		gap := time.NewTimer(wait)
+		defer gap.Stop()
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("wait to read worker link tokens: %w", ctx.Err())
+		case <-gap.C:
+		}
+	}
 	started := time.Now()
-	data, err := t.source.SecretData(ctx)
+	// The read is everyone's, so it does not end with this request.
+	data, err := t.source.SecretData(context.WithoutCancel(ctx))
 	if err != nil {
-		return "", fmt.Errorf("read worker link tokens: %w", err)
+		err = fmt.Errorf("read worker link tokens: %w", err)
 	}
 	t.mu.Lock()
-	t.tokens, t.readAt = data, started
+	t.readAt, t.readErr = started, err
+	if err == nil {
+		t.tokens = data
+	}
 	t.mu.Unlock()
-	token, _ := t.match(worker, placeholder)
+	if err != nil {
+		return "", err
+	}
+	token, _ = t.match(worker, placeholder)
 	return token, nil
 }
 

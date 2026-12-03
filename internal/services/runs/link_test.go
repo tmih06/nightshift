@@ -170,11 +170,16 @@ func TestLinkHoldsAnIdleRequestAndWakesForAMessage(t *testing.T) {
 	}
 }
 
-// countingStore counts the reads of single Workers.
+// countingStore counts reads of the cluster's Workers.
 type countingStore struct {
 	WorkerStore
 
-	gets atomic.Int64
+	gets, lists atomic.Int64
+}
+
+func (s *countingStore) List(ctx context.Context) ([]cluster.Worker, error) {
+	s.lists.Add(1)
+	return s.WorkerStore.List(ctx)
 }
 
 func (s *countingStore) Get(ctx context.Context, name string) (cluster.Worker, error) {
@@ -216,6 +221,64 @@ func TestHeldLinksShareOneClusterRead(t *testing.T) {
 	if got := store.gets.Load(); got >= int64(2*len(ids)) {
 		t.Errorf("%d held links read single workers %d times", len(ids), got)
 	}
+	// One list per look between them all, with room for a slow machine.
+	if got := store.lists.Load(); got > int64(len(ids)) {
+		t.Errorf("%d held links listed the workers %d times in 3 looks", len(ids), got)
+	}
+}
+
+// A worker idle for longer than its timeout once looked overdue as soon as a
+// message was queued for it.
+func TestAFollowUpStartsANewTurnClock(t *testing.T) {
+	old := time.Now().UTC().Add(-3 * time.Hour)
+	m, c := linkedController(t, cluster.WorkerStatus{State: v1.RunWaiting, TurnStartedAt: &old, StartedAt: &old},
+		cluster.WorkerInboxMessage{Seq: 1, ID: "m1", Text: "follow up"})
+	// The worker has not been handed the message yet.
+	waiting := v1.LinkRequest{Status: map[string]any{"status": "placed", "waiting": true}}
+	link(t, m, waiting)
+	first := stored(t, c)
+	if first.State != v1.RunWorking || first.TurnStartedAt == nil || time.Since(*first.TurnStartedAt) > time.Minute {
+		t.Fatalf("a queued follow-up left %s with a turn started %v", first.State, first.TurnStartedAt)
+	}
+	// Reporting again must not push the deadline back.
+	link(t, m, waiting)
+	if got := stored(t, c).TurnStartedAt; got == nil || !got.Equal(*first.TurnStartedAt) {
+		t.Errorf("a report moved the turn start from %v to %v", first.TurnStartedAt, got)
+	}
+}
+
+func TestAFailedTokenDeleteLeavesTheWorkerToRetry(t *testing.T) {
+	c := newFakeResidentCluster()
+	if _, _, err := c.store.Create(t.Context(), cluster.Worker{
+		Metadata: cluster.WorkerMetadata{Name: linkWorkerID},
+		Spec:     cluster.WorkerSpec{Resident: true},
+		Status:   cluster.WorkerStatus{State: v1.RunDone, CreatedAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failing, deleted := true, 0
+	ops := c.ops("link", nil)
+	ops.DeleteLinkToken = func(context.Context, string) error {
+		if failing {
+			return errors.New("api down")
+		}
+		deleted++
+		return nil
+	}
+	m := NewManager(ops)
+	t.Cleanup(func() { m.Close(context.Background()) })
+
+	if err := m.Delete(linkWorkerID); err == nil {
+		t.Fatal("Delete reported success with the token left behind")
+	}
+	// Another replica, or a restart, can only retry from the Worker.
+	if _, err := c.store.Get(t.Context(), linkWorkerID); err != nil {
+		t.Fatalf("the Worker went before its token: %v", err)
+	}
+	failing = false
+	if err := m.Delete(linkWorkerID); err != nil || deleted != 1 {
+		t.Errorf("the retry: %v, token deleted %d times", err, deleted)
+	}
 }
 
 func TestLinkRejectsAnotherWorkersToken(t *testing.T) {
@@ -226,23 +289,31 @@ func TestLinkRejectsAnotherWorkersToken(t *testing.T) {
 	}
 }
 
-// The egress proxy is optional, and without it there is no token Secret.
-func TestAWorkerLaunchesWithoutTheLinkSecret(t *testing.T) {
-	c := newFakeResidentCluster()
-	ops := c.ops("ctrl-no-link", nil)
-	ops.EnsureWorkerLinkToken = func(context.Context, string) (string, error) {
-		return "", errors.New("(NotFound)")
-	}
-	m := NewManager(ops)
-	m.poll = 5 * time.Millisecond
-	t.Cleanup(func() { m.Close(context.Background()) })
-	m.Resume()
+// The link is optional: the egress proxy, and so the token Secret, may be
+// missing, or the services may not be allowed to write it.
+func TestAWorkerLaunchesWithoutALinkToken(t *testing.T) {
+	for name, failure := range map[string]string{
+		"no-secret": "(NotFound)",
+		"refused":   "(Forbidden)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeResidentCluster()
+			ops := c.ops("ctrl-no-link", nil)
+			ops.EnsureWorkerLinkToken = func(context.Context, string) (string, error) {
+				return "", errors.New(failure)
+			}
+			m := NewManager(ops)
+			m.poll = 5 * time.Millisecond
+			t.Cleanup(func() { m.Close(context.Background()) })
+			m.Resume()
 
-	run, err := m.Create(residentReq("lead-1", "unlinked"))
-	if err != nil {
-		t.Fatal(err)
+			run, err := m.Create(residentReq("lead-1", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			until(t, m, run.ID, inState(v1.RunWorking))
+		})
 	}
-	until(t, m, run.ID, inState(v1.RunWorking))
 }
 
 func TestALinkedTurnStillTimesOut(t *testing.T) {

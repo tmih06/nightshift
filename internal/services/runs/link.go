@@ -193,11 +193,17 @@ func applyLink(w *cluster.Worker, req v1.LinkRequest, status linkStatus, now tim
 		return
 	}
 	st.UpdatedAt = now
+	waited := st.State == v1.RunWaiting
 	if req.After > st.DeliveredSeq {
 		st.State, st.DeliveredSeq, st.TurnStartedAt, st.Question = v1.RunWorking, req.After, &now, ""
 	}
 	if status.Status != "" {
 		applyLinkedStatus(w, status)
+	}
+	// A worker leaving waiting starts a turn, whether or not it has the message
+	// that woke it, so the last turn's start never times this one out.
+	if waited && st.State == v1.RunWorking {
+		st.TurnStartedAt = &now
 	}
 }
 

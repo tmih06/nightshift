@@ -45,6 +45,20 @@ func shippedPolicy(t *testing.T) Config {
 	return Config{}
 }
 
+// A tunnel would dial the made-up host and swap no token.
+func TestAWorkerLinkRuleIsAlwaysMITM(t *testing.T) {
+	rule := Rule{Name: "worker-link", Hosts: []string{"nightshiftd.link.internal"}, WorkerLinks: true, Upstream: "svc:7777"}
+	cfg := Config{Rules: []Rule{rule}}
+	if err := cfg.Validate(); err != nil || cfg.Rules[0].Mode != ModeMITM {
+		t.Errorf("a rule with no mode: %q, %v, want mitm", cfg.Rules[0].Mode, err)
+	}
+	rule.Mode = ModeTunnel
+	cfg = Config{Rules: []Rule{rule}}
+	if err := cfg.Validate(); err == nil {
+		t.Error("a tunnelled worker link rule was accepted")
+	}
+}
+
 func TestShippedPolicyRoutesOnlyTheWorkerLinkHost(t *testing.T) {
 	cfg := shippedPolicy(t)
 	r, ok := cfg.MatchHostPort("nightshiftd.link.internal", 443)

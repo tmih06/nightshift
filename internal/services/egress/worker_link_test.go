@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
@@ -124,5 +126,43 @@ func TestProxySwapsOnlyAWorkersOwnPlaceholder(t *testing.T) {
 	secrets.set("", "", errors.New("api down"))
 	if status, got := post("wk-late", "x"); status != http.StatusBadGateway || got != "" {
 		t.Errorf("status %d, forwarded %q, want 502 and nothing forwarded", status, got)
+	}
+}
+
+// countingSecrets counts how often the Secret is read.
+type countingSecrets struct {
+	workerLinkSecrets
+
+	reads atomic.Int64
+}
+
+func (s *countingSecrets) SecretData(ctx context.Context) (map[string][]byte, error) {
+	s.reads.Add(1)
+	return s.workerLinkSecrets.SecretData(ctx)
+}
+
+// A sandbox can send any bearer it likes, as fast as it likes.
+func TestBadPlaceholdersCannotHammerTheSecret(t *testing.T) {
+	for name, failure := range map[string]error{"readable": nil, "unreadable": errors.New("api down")} {
+		t.Run(name, func(t *testing.T) {
+			source := &countingSecrets{workerLinkSecrets: workerLinkSecrets{data: map[string][]byte{}, err: failure}}
+			tokens := &workerTokens{source: source}
+			started := time.Now()
+			var asking sync.WaitGroup
+			for range 4 {
+				asking.Go(func() {
+					for range 2 {
+						token, err := tokens.lookup(t.Context(), "wk-a", "guess")
+						if token != "" || (err != nil) != (failure != nil) {
+							t.Errorf("lookup = %q, %v", token, err)
+						}
+					}
+				})
+			}
+			asking.Wait()
+			if got, allowed := source.reads.Load(), int64(time.Since(started)/workerTokenReadGap)+1; got > allowed {
+				t.Errorf("8 bad requests read the secret %d times, want at most %d", got, allowed)
+			}
+		})
 	}
 }

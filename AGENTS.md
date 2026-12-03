@@ -261,11 +261,26 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
   - **Why**: The egress proxy started importing `api/v1`, which every test
     passed and only `docker build` caught (issue #18).
   - **Enforced by**: `TestImagesCopyEveryPackageTheirProgramImports`.
-- **Rule**: Launch a worker without any feature whose optional component the
-  cluster lacks, never fail the launch.
+- **Rule**: Launch a worker without an optional feature whose component is
+  missing or whose setup fails, never fail the launch.
   - **Why**: Without the egress proxy there is no link token Secret, and every
     resident worker would have stayed at `starting` (issue #18).
-  - **Enforced by**: `TestAWorkerLaunchesWithoutTheLinkSecret`.
+  - **Enforced by**: `TestAWorkerLaunchesWithoutALinkToken`.
+- **Rule**: Restart the turn clock whenever any channel moves a worker out of
+  `waiting`.
+  - **Why**: A link report with a message queued marked an idle worker working
+    with its last turn's start time, ready to time out (#23).
+  - **Enforced by**: `TestAFollowUpStartsANewTurnClock`.
+- **Rule**: Rate-limit and share any cluster read that a sandbox's request can
+  trigger.
+  - **Why**: Each link request with a made-up bearer read the token Secret
+    (#23).
+  - **Enforced by**: `TestBadPlaceholdersCannotHammerTheSecret`.
+- **Rule**: Delete what belongs to an object before the object a retry starts
+  from.
+  - **Why**: A failed token delete after the Worker's left the token for good
+    (#23).
+  - **Enforced by**: `TestAFailedTokenDeleteLeavesTheWorkerToRetry`.
 
 ## Commit messages
 
