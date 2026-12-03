@@ -69,9 +69,30 @@ func shown(t *testing.T, f *fakeAPI, width, height int) Model {
 	m := New(*ghtheme.DefaultTheme, f)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	m, _ = m.SetHidden(false)
-	m, _ = m.Update(sessionsMsg{sessions: f.sessions})
+	m = listed(m, f.sessions)
 	t.Cleanup(func() { m.SetHidden(true) })
 	return m
+}
+
+// listed is m with the newest list request answered.
+func listed(m Model, sessions []v1.Session) Model {
+	m, _ = m.Update(sessionsMsg{asked: m.listsAsked, sessions: sessions})
+	return m
+}
+
+// endAtCleanup ends the stream m follows when the test returns: shown only
+// knows the one it started.
+func endAtCleanup(t *testing.T, m Model) {
+	t.Helper()
+	last := m.follow
+	t.Cleanup(func() {
+		m.SetHidden(true)
+		select {
+		case <-last.done:
+		case <-time.After(5 * time.Second):
+			t.Error("the stream outlived the test")
+		}
+	})
 }
 
 // deliver has the stream send page and the tab take it in.
@@ -294,6 +315,7 @@ func TestLeavingTheTabEndsTheStream(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream outlived its selection")
 	}
+	endAtCleanup(t, m)
 	refuse(t, m, "fix the parser")
 	deliver(t, m, f, v1.SessionThread{Parent: "lead-2", Participants: []v1.ThreadParticipant{{ID: "lead-2", Role: v1.RoleLead}}})
 	if followed := f.streams(); followed[len(followed)-1] != "lead-2 " {

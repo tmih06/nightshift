@@ -48,6 +48,10 @@ type Model struct {
 	sessions []v1.Session
 	loaded   bool
 	listErr  error
+	// listsAsked numbers the list requests, and listsSettled is the newest
+	// whose answer counts no more: an older one is stale.
+	listsAsked   int
+	listsSettled int
 
 	selected row
 	listTop  int
@@ -93,6 +97,7 @@ func New(theme ghtheme.Theme, api API) Model {
 // Messages the tab owns; the root model routes them here and nowhere else.
 type (
 	sessionsMsg struct {
+		asked    int
 		sessions []v1.Session
 		err      error
 	}
@@ -125,8 +130,11 @@ func (m Model) SetHidden(hidden bool) (Model, tea.Cmd) {
 		m.stopFollowing()
 		return m, nil
 	}
+	// Answers asked for in an earlier showing are not for this one.
+	m.listsSettled = m.listsAsked
 	follow := m.followSelected()
-	return m, tea.Batch(m.listSessions(), m.tick(), follow)
+	list := m.listSessions()
+	return m, tea.Batch(list, m.tick(), follow)
 }
 
 func (m *Model) stopFollowing() {
@@ -155,13 +163,14 @@ func (m *Model) followSelected() tea.Cmd {
 	return m.follow.next()
 }
 
-func (m Model) listSessions() tea.Cmd {
-	api := m.api
+func (m *Model) listSessions() tea.Cmd {
+	m.listsAsked++
+	api, asked := m.api, m.listsAsked
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), fetchWindow)
 		defer cancel()
 		sessions, err := api.Sessions(ctx)
-		return sessionsMsg{sessions: sessions, err: err}
+		return sessionsMsg{asked: asked, sessions: sessions, err: err}
 	}
 }
 
@@ -184,7 +193,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.gen != m.gen || !m.shown {
 			return m, nil
 		}
-		return m, tea.Batch(m.listSessions(), m.tick())
+		list := m.listSessions()
+		return m, tea.Batch(list, m.tick())
 	case pageMsg:
 		return m.onPage(msg)
 	case tea.KeyPressMsg:
@@ -196,6 +206,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 func (m Model) onSessions(msg sessionsMsg) (Model, tea.Cmd) {
+	if !m.shown || msg.asked <= m.listsSettled {
+		return m, nil
+	}
+	m.listsSettled = msg.asked
 	m.listErr = msg.err
 	if msg.err != nil {
 		return m, nil
@@ -224,16 +238,21 @@ func (m Model) onPage(msg pageMsg) (Model, tea.Cmd) {
 	}
 	m.thread.err = msg.err
 	if msg.err == nil {
-		m.thread.add(msg.page)
+		// A worker that took a replaced one's name starts with its calls closed.
+		for _, id := range m.thread.add(msg.page) {
+			delete(m.open, id)
+		}
 		m.followWorkers()
 	}
 	m.rebuild()
+	m.keepRowInView()
 	cmd := m.follow.next()
 	return m, cmd
 }
 
-func (t *thread) add(page v1.SessionThread) {
-	t.drop(page.Participants)
+// add takes in a page, and returns the IDs of the entries it replaced.
+func (t *thread) add(page v1.SessionThread) (dropped []string) {
+	dropped = t.drop(page.Participants)
 	t.loaded, t.participants, t.cursor = true, page.Participants, page.Next
 	for i := range page.Entries {
 		if id := page.Entries[i].ID; !t.seen[id] {
@@ -241,11 +260,13 @@ func (t *thread) add(page v1.SessionThread) {
 			t.entries = append(t.entries, page.Entries[i])
 		}
 	}
+	return dropped
 }
 
 // drop forgets the entries of a worker that left the session, or that a new one
-// of the same name replaced: the services send that name's from the start.
-func (t *thread) drop(now []v1.ThreadParticipant) {
+// of the same name replaced: the services send that name's from the start. It
+// returns the IDs it forgot.
+func (t *thread) drop(now []v1.ThreadParticipant) (dropped []string) {
 	made := map[string]time.Time{}
 	for i := range now {
 		if now[i].Role == v1.RoleWorker {
@@ -260,17 +281,19 @@ func (t *thread) drop(now []v1.ThreadParticipant) {
 		}
 	}
 	if len(gone) == 0 {
-		return
+		return nil
 	}
 	kept := t.entries[:0]
 	for i := range t.entries {
 		if gone[t.entries[i].Thread] {
 			delete(t.seen, t.entries[i].ID)
+			dropped = append(dropped, t.entries[i].ID)
 			continue
 		}
 		kept = append(kept, t.entries[i])
 	}
 	t.entries = kept
+	return dropped
 }
 
 // followWorkers keeps the selection on a row that is still there.
@@ -393,7 +416,8 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "r":
 		m.stopFollowing()
 		follow := m.followSelected()
-		return m, tea.Batch(m.listSessions(), follow)
+		list := m.listSessions()
+		return m, tea.Batch(list, follow)
 	case "pgdown", "ctrl+d":
 		m.scroll(m.bodyHeight() / 2)
 	case "pgup", "ctrl+u":

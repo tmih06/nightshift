@@ -148,8 +148,8 @@ func htmlTags(source []byte, doc gmast.Node) []int {
 		case *gmast.RawHTML:
 			add(n.Segments.At(0).Start)
 		case *gmast.HTMLBlock:
-			if n.Lines().Len() > 0 {
-				add(n.Lines().At(0).Start)
+			for _, at := range blockTags(source, n.Lines()) {
+				add(at)
 			}
 		}
 		return gmast.WalkContinue, nil
@@ -159,6 +159,26 @@ func htmlTags(source []byte, doc gmast.Node) []int {
 	}
 	slices.Sort(tags)
 	return slices.Compact(tags)
+}
+
+// blockTags is where the lines of an HTML block start that must be escaped: the
+// first, and each that could open a block once it is. Finding them all at once
+// keeps a long paste of tags from being parsed again for every line.
+func blockTags(source []byte, lines *text.Segments) []int {
+	var starts []int
+	for i := range lines.Len() {
+		at := lines.At(i)
+		line := string(source[at.Start:at.Stop])
+		opening := strings.TrimLeft(line, " ")
+		// A fence ends the paragraph escaping makes, and holds code to leave be.
+		if strings.HasPrefix(opening, "```") || strings.HasPrefix(opening, "~~~") {
+			break
+		}
+		if i == 0 || (strings.HasPrefix(opening, "<") && len(line)-len(opening) < 4) {
+			starts = append(starts, at.Start)
+		}
+	}
+	return starts
 }
 
 // onlyColors keeps the colors of drawn text and no other escape sequence, so a

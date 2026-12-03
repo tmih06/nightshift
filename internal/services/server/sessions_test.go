@@ -134,7 +134,9 @@ func TestTheClientFollowsAThread(t *testing.T) {
 		t.Errorf("followed %v, %v", got, err)
 	}
 
-	sessions.failAt = 2
+	// A server of its own: the first stream's handler may still be reading.
+	failing := newTestServer(t, &fake{}, func(c *Config) { c.Sessions = &fakeSessions{failAt: 2} })
+	c = newClient(t, failing, token)
 	got = nil
 	err = c.FollowThread(ctx, "lead-1", "1", func(thread v1.SessionThread) error {
 		got = append(got, thread.Next)

@@ -325,6 +325,7 @@ func (p *page) lead() {
 func exchange(entries []v1.ThreadEntry) []*v1.ThreadEntry {
 	var out []*v1.ThreadEntry
 	reply := map[string]*v1.ThreadEntry{}
+	asked := map[string]bool{}
 	for i := range entries {
 		switch e := &entries[i]; e.Kind {
 		case v1.EntryMessage, v1.EntryAnswer:
@@ -332,9 +333,14 @@ func exchange(entries []v1.ThreadEntry) []*v1.ThreadEntry {
 		case v1.EntryQuestion:
 			out = append(out, e)
 			delete(reply, e.Thread)
+			asked[e.Thread] = true
 		case v1.EntryText:
-			reply[e.Thread] = e
+			// What follows a question in its turn is not a reply either.
+			if !asked[e.Thread] {
+				reply[e.Thread] = e
+			}
 		case v1.EntryTurnEnd:
+			delete(asked, e.Thread)
 			if last, ok := reply[e.Thread]; ok {
 				out = append(out, last)
 				delete(reply, e.Thread)
@@ -357,7 +363,6 @@ type toolCalls struct {
 
 func (p *page) toolCalls(id string) toolCalls {
 	calls := toolCalls{results: map[string]*v1.ThreadEntry{}, called: map[string]bool{}}
-	picked, newest := "", ""
 	for i := range p.m.thread.entries {
 		e := &p.m.thread.entries[i]
 		if e.Thread != id {
@@ -366,19 +371,32 @@ func (p *page) toolCalls(id string) toolCalls {
 		switch e.Kind {
 		case v1.EntryToolResult:
 			calls.results[e.CallID] = e
-		case v1.EntryToolCall:
-			calls.called[e.CallID], newest = true, e.ID
-		case v1.EntryQuestion:
+		case v1.EntryToolCall, v1.EntryQuestion:
 			calls.called[e.CallID] = true
 		}
+	}
+	if p.m.inThread {
+		calls.marked = p.marked(id, calls.called)
+	}
+	return calls
+}
+
+// marked is the call picked among those drawn for a worker, else the newest. A
+// result whose call is missing is drawn as a call of its own.
+func (p *page) marked(id string, called map[string]bool) string {
+	picked, newest := "", ""
+	for i := range p.m.thread.entries {
+		e := &p.m.thread.entries[i]
+		drawn := e.Kind == v1.EntryToolCall || (e.Kind == v1.EntryToolResult && !called[e.CallID])
+		if e.Thread != id || !drawn {
+			continue
+		}
+		newest = e.ID
 		if e.ID == p.m.call {
 			picked = e.ID
 		}
 	}
-	if p.m.inThread {
-		calls.marked = cmp.Or(picked, newest)
-	}
-	return calls
+	return cmp.Or(picked, newest)
 }
 
 // openTurn is the turn being drawn, if one is, and what it has used.

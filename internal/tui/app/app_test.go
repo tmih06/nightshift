@@ -63,14 +63,18 @@ func sized(m Model, w, h int) Model {
 
 // fakeAccounts stands in for the Nightshift services: it answers the Pods tab
 // with an empty fleet and the Credentials tab with one account, and counts reads.
-type fakeAccounts struct{ fetches, lists int }
+type fakeAccounts struct {
+	fetches, lists int
+	// ended receives when a followed thread's stream is cancelled.
+	ended chan struct{}
+}
 
 func (f *fakeAccounts) Sessions(context.Context) ([]v1.Session, error) {
 	f.lists++
 	return []v1.Session{{Parent: "lead-7", Workers: 1, Active: 1}}, nil
 }
 
-func (*fakeAccounts) FollowThread(ctx context.Context, parent, _ string, fn func(v1.SessionThread) error) error {
+func (f *fakeAccounts) FollowThread(ctx context.Context, parent, _ string, fn func(v1.SessionThread) error) error {
 	err := fn(v1.SessionThread{
 		Version: v1.ThreadVersion, Parent: parent, Next: "1",
 		Participants: []v1.ThreadParticipant{{ID: parent, Role: v1.RoleLead}, {ID: "w1", Role: v1.RoleWorker, State: v1.RunWorking}},
@@ -80,6 +84,10 @@ func (*fakeAccounts) FollowThread(ctx context.Context, parent, _ string, fn func
 		return err
 	}
 	<-ctx.Done()
+	select {
+	case f.ended <- struct{}{}:
+	default:
+	}
 	return ctx.Err()
 }
 
@@ -143,7 +151,7 @@ func newModel(t *testing.T) (Model, *fakePRs) {
 
 func newModelWithAccounts(t *testing.T) (Model, *fakePRs, *fakeAccounts) {
 	t.Helper()
-	f, acc := &fakePRs{}, &fakeAccounts{}
+	f, acc := &fakePRs{}, &fakeAccounts{ended: make(chan struct{}, 1)}
 	return sized(New(*ghtheme.DefaultTheme, f, nil, acc), 120, 40), f, acc
 }
 
@@ -413,5 +421,10 @@ func TestTheSessionsTabShowsAThreadOnceOpened(t *testing.T) {
 	next, cmd = m.Update(key("tab")) // Pods, which ends the stream
 	if got := run(t, asModel(t, next), cmd); got.active != TabSandboxes {
 		t.Errorf("tab left the Sessions tab for %d", got.active)
+	}
+	select {
+	case <-svc.ended:
+	case <-time.After(5 * time.Second):
+		t.Error("the stream stayed open behind another tab")
 	}
 }

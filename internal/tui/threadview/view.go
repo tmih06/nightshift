@@ -77,7 +77,9 @@ func (m Model) threadLine(first, y, width int) string {
 	}
 	if len(m.lines) == 0 {
 		note := m.empty()
-		if at := y - headerRows - 1; at >= 0 && at < len(note) {
+		// A blank line parts the note from the rule, where there is room.
+		gap := min(1, m.bodyHeight()-1)
+		if at := y - headerRows - gap; at >= 0 && at < len(note) {
 			return "  " + m.st.faint.Render(note[at])
 		}
 	}
@@ -171,7 +173,12 @@ func (m Model) listLine(rows []row, y, width int) string {
 		}
 		return spread(" "+m.st.title.Render(fmt.Sprintf("Sessions (%d)", len(m.sessions))), note, width, plain)
 	case 1:
-		return m.rule(width, !m.inThread, "", "")
+		// The rows of an earlier answer stay up, so a failed refresh is said here.
+		failed := ""
+		if m.listErr != nil && len(rows) > 0 {
+			failed = m.st.bad.Render("stale: " + oneLine(m.listErr.Error()))
+		}
+		return m.rule(width, !m.inThread, failed, "")
 	}
 	if at := m.listTop + y - headerRows; at < len(rows) {
 		return m.rowLine(rows, at, width)
