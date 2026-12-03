@@ -21,6 +21,21 @@ import (
 // A volume cloned before resident workers kept their workdesk on it gets the
 // state directory before a sandbox mounts it.
 func TestAClonedVolumeGetsItsStateDirBeforeAResidentSandbox(t *testing.T) {
+	for _, upgrade := range []struct {
+		name, mounted string
+		want          []string
+	}{
+		{name: "no sandbox", want: []string{"job mkdir -p state", "sandbox"}},
+		{name: "a sandbox holds the volume", mounted: "sbx-old", want: nil},
+	} {
+		t.Run(upgrade.name, func(t *testing.T) { setUpClonedVolume(t, upgrade.mounted, upgrade.want) })
+	}
+}
+
+// setUpClonedVolume sets up a resident worker on a volume cloned already, which
+// the sandbox mounted holds, and checks what was done until it was working.
+func setUpClonedVolume(t *testing.T, mounted string, want []string) {
+	t.Helper()
 	c := newFakeResidentCluster()
 	var mu sync.Mutex
 	var did []string
@@ -46,24 +61,29 @@ func TestAClonedVolumeGetsItsStateDirBeforeAResidentSandbox(t *testing.T) {
 	req := residentReq("lead-1", "upgraded")
 	id := workerName(req.Parent, req.Name)
 	c.volumes[id], c.cloned[id] = true, true
+	if mounted != "" {
+		c.sandboxes[id] = mounted
+	}
 	if _, err := m.Create(req); err != nil {
 		t.Fatal(err)
 	}
 	m.Resume()
 
-	want := []string{"job mkdir -p state", "sandbox"}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		mu.Lock()
-		got := slices.Clone(did)
-		mu.Unlock()
-		if slices.Equal(got, want) {
-			return
+		w, err := c.store.Get(t.Context(), id)
+		if err == nil && w.Status.State == v1.RunWorking {
+			break
 		}
-		if len(got) >= len(want) || time.Now().After(deadline) {
-			t.Fatalf("did %q, want %q", got, want)
+		if time.Now().After(deadline) {
+			t.Fatalf("the worker never started: %+v, %v", w.Status, err)
 		}
 		pause(context.Background(), 5*time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(did, want) {
+		t.Errorf("did %q, want %q", did, want)
 	}
 }
 

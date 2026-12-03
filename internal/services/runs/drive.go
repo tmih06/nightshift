@@ -171,7 +171,9 @@ func (m *Manager) prepareClone(wctx context.Context, e *entry, w cluster.Worker,
 	}
 	script := cloneScript(id, source)
 	if cloned {
-		if !w.Spec.Resident {
+		// A sandbox that already holds the volume was made with what it needs,
+		// and a job could not mount the volume beside it on every storage.
+		if !w.Spec.Resident || m.findExistingSandbox(id) != "" {
 			return pod, nil
 		}
 		// A volume cloned before resident workers kept their workdesk on it has

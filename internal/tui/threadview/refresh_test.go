@@ -41,6 +41,7 @@ func TestAFailedRefreshShowsOverTheRowsItLeft(t *testing.T) {
 	f := newFakeAPI("lead-1")
 	m := shown(t, f, 130, 30)
 	m = press(m, "r")
+	endAtCleanup(t, m)
 	m, _ = m.Update(sessionsMsg{asked: m.listsAsked, err: errors.New("forbidden")})
 	expect(t, m, "lead-1", "stale: forbidden")
 }

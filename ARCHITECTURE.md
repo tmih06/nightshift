@@ -436,7 +436,8 @@ and ends within minutes. A session thread is built from these transcripts alone:
 its cursor records how far the reader got with each worker.
 
 A volume cloned before resident workers had `state/` gets it from a short Job
-before a sandbox is made on it, for the same reason.
+before a sandbox is made on it, for the same reason. A sandbox that already
+holds the volume is left as it is.
 
 `DELETE /v1/runs/{id}?keep=true` keeps the volume, marked with what the run was,
 so its transcript still reads and its name stays taken until the run is deleted
