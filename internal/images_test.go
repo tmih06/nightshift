@@ -1,7 +1,12 @@
 package internal_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -88,8 +93,9 @@ func firstPartyImports(t *testing.T, dir string) []string {
 }
 
 // Stable-only agents must continue rejecting pre-releases while ompig-slim
-// opts into pre-releases (for durable --resident and link) and check.sh rejects
-// binaries lacking either capability.
+// opts into pre-releases (for durable --resident), and check.sh rejects a
+// missing, stale, or unpinning ompig-nightshift-worker rather than falling
+// back to ompig-slim's retired built-in durable link.
 func TestOmpigSlimImageAllowsPrereleaseAndChecksDurableCapabilities(t *testing.T) {
 	root := repoRoot(t)
 	agentScript := filepath.Join(root, "images", "agent", "agent.sh")
@@ -121,29 +127,193 @@ func TestOmpigSlimImageAllowsPrereleaseAndChecksDurableCapabilities(t *testing.T
 		t.Errorf("ompig-slim accepted invalid version: err=%v out=%s", err, out)
 	}
 
-	// check.sh passes on a binary supporting durable run --resident and durable link.
-	goodDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(goodDir, "ompig-slim"), []byte("#!/bin/sh\necho '--state is required' >&2\nexit 1\n"), 0o600); err != nil {
-		t.Fatal(err)
+	slimStub := "#!/bin/sh\necho '--state is required' >&2\nexit 1\n"
+	workerStub := func(version, pin, fallback string) []byte {
+		return []byte("#!/bin/sh\ncase \"${1:-}\" in\n" +
+			"  --version) echo " + version + "; exit 0;;\n" +
+			"  --extension-id) echo " + pin + "; exit 0;;\n" +
+			"esac\n" + fallback)
 	}
-	if out, err := runScript(ctx, goodDir, checkScript, "", ""); err != nil {
-		t.Errorf("check.sh failed on capable binary: %v\n%s", err, out)
+	capable := "echo '--state is required' >&2\nexit 1\n"
+	writePair := func(t *testing.T, worker []byte) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "ompig-slim"), []byte(slimStub), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if worker != nil {
+			if err := os.WriteFile(filepath.Join(dir, "ompig-nightshift-worker"), worker, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
 	}
 
-	// check.sh fails on an 0.2.7-like binary lacking durable link.
-	oldDir := t.TempDir()
-	oldStub := `#!/bin/sh
-if [ "$2" = "link" ]; then
-  echo 'unknown durable command "link"' >&2
-else
-  echo '--state is required' >&2
-fi
-exit 1
+	// check.sh passes on a capable ompig-slim beside a worker of the exact
+	// version that pins nightshift-worker@1 and answers its probes.
+	if out, err := runScript(ctx, writePair(t, workerStub("1.2.3", "nightshift-worker@1", capable)), checkScript, "", "1.2.3"); err != nil {
+		t.Errorf("check.sh failed on an exact pinned worker: %v\n%s", err, out)
+	}
+
+	// check.sh fails without a worker binary, on a stale one, on a wrong pin,
+	// and on one whose CLI lacks the extension commands.
+	incapable := "echo 'error: unknown command' >&2\nexit 1\n"
+	for name, worker := range map[string][]byte{
+		"missing":    nil,
+		"stale":      workerStub("1.2.2", "nightshift-worker@1", capable),
+		"wrong pin":  workerStub("1.2.3", "other-extension@2", capable),
+		"no pin":     workerStub("1.2.3", "", capable),
+		"no durable": workerStub("1.2.3", "nightshift-worker@1", incapable),
+	} {
+		if out, err := runScript(ctx, writePair(t, worker), checkScript, "", "1.2.3"); err == nil {
+			t.Errorf("check.sh accepted a %s worker: %s", name, out)
+		}
+	}
+}
+
+// install.sh must fetch the worker archive the exact release publishes, check
+// it against the published SHA-256, and lay it down at the archive's own path.
+// A corrupt or missing archive, or an unsupported architecture, fails the
+// image build rather than falling back to any older mechanism.
+func TestOmpigSlimInstallVerifiesTheWorkerArchive(t *testing.T) {
+	root := repoRoot(t)
+	installScript := filepath.Join(root, "images", "agent", "agents", "ompig-slim", "install.sh")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	curlStubPath := filepath.Join(t.TempDir(), "curl-fixture.sh")
+	curlStub := `curl() {
+out="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift 2;;
+    -*) shift;;
+    *) url=$1; shift;;
+  esac
+done
+file="$FIXTURE_DIR/$(basename "$url")"
+if [ ! -f "$file" ]; then echo "curl: (22) no such release asset" >&2; exit 22; fi
+if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
+}
 `
-	if err := os.WriteFile(filepath.Join(oldDir, "ompig-slim"), []byte(oldStub), 0o600); err != nil {
+	if err := os.WriteFile(curlStubPath, []byte(curlStub), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runScript(ctx, oldDir, checkScript, "", ""); err == nil {
-		t.Errorf("check.sh accepted binary without durable link: %s", out)
+
+	// The double of ompig-slim's own release installer drops a fake ompig-slim
+	// into the --dir it is handed, as the piped real installer would.
+	installerDouble := `#!/usr/bin/env bash
+dir=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dir) dir=$2; shift 2;;
+    *) shift;;
+  esac
+done
+mkdir -p "$dir"
+printf '#!/bin/sh\necho slim-double\n' > "$dir/ompig-slim"
+chmod 755 "$dir/ompig-slim"
+`
+
+	writeFixture := func(t *testing.T, arches ...string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte(installerDouble), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, arch := range arches {
+			name := "ompig-nightshift-worker-linux-" + arch + ".tar.gz"
+			archive := workerArchive(t, "worker-linux-"+arch)
+			if err := os.WriteFile(filepath.Join(dir, name), archive, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(archive)
+			if err := os.WriteFile(filepath.Join(dir, name+".sha256"), []byte(hex.EncodeToString(sum[:])+"  "+name+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
 	}
+
+	run := func(fixtureDir, targetArch string) (string, []byte, error) {
+		binDir := t.TempDir()
+		cmd := exec.CommandContext(ctx, "bash", "-c", `exec bash "$WORKER_INSTALL_SCRIPT"`)
+		cmd.Env = append(os.Environ(),
+			"BASH_ENV="+curlStubPath,
+			"FIXTURE_DIR="+fixtureDir,
+			"WORKER_INSTALL_SCRIPT="+installScript,
+			"VERSION=1.2.3",
+			"TARGETARCH="+targetArch,
+			"BIN_DIR="+binDir,
+		)
+		out, err := cmd.CombinedOutput()
+		return binDir, out, err
+	}
+
+	for target, releaseArch := range map[string]string{"amd64": "x64", "arm64": "arm64"} {
+		binDir, out, err := run(writeFixture(t, "x64", "arm64"), target)
+		if err != nil {
+			t.Fatalf("install.sh failed for %s: %v\n%s", target, err, out)
+		}
+		worker := filepath.Join(binDir, "ompig-nightshift-worker")
+		want := "worker-linux-" + releaseArch
+		verify := exec.CommandContext(ctx, "bash", "-c", `exec "$WORKER_BINARY"`)
+		verify.Env = append(os.Environ(), "WORKER_BINARY="+worker)
+		if got, err := verify.CombinedOutput(); err != nil || strings.TrimSpace(string(got)) != want {
+			t.Errorf("worker for %s: %q %v, want %q from the linux-%s archive", target, got, err, want, releaseArch)
+		}
+		if _, err := os.Stat(filepath.Join(binDir, "ompig-slim")); err != nil {
+			t.Errorf("ompig-slim itself was not installed for %s: %v", target, err)
+		}
+	}
+
+	// A corrupt archive fails its SHA-256 check and installs nothing.
+	fixture := writeFixture(t, "x64")
+	if err := os.WriteFile(filepath.Join(fixture, "ompig-nightshift-worker-linux-x64.tar.gz.sha256"),
+		[]byte(strings.Repeat("0", 64)+"  ompig-nightshift-worker-linux-x64.tar.gz\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binDir, out, err := run(fixture, "amd64")
+	if err == nil {
+		t.Errorf("install.sh accepted a corrupt worker archive: %s", out)
+	}
+	if _, statErr := os.Stat(filepath.Join(binDir, "ompig-nightshift-worker")); !os.IsNotExist(statErr) {
+		t.Errorf("a corrupt archive left a worker binary behind: %v", statErr)
+	}
+
+	// A release without the worker asset fails rather than falling back.
+	if _, out, err := run(writeFixture(t), "amd64"); err == nil {
+		t.Errorf("install.sh continued without the worker archive: %s", out)
+	}
+
+	// An unsupported architecture never reaches the network.
+	if _, out, err := run(writeFixture(t, "x64"), "ppc64"); err == nil || !strings.Contains(string(out), "TARGETARCH") {
+		t.Errorf("install.sh accepted ppc64: err=%v out=%s", err, out)
+	}
+}
+
+// workerArchive is the release layout: one directory holding the binary.
+func workerArchive(t *testing.T, output string) []byte {
+	t.Helper()
+	body := []byte("#!/bin/sh\necho " + output + "\n")
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "ompig-nightshift-worker/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: "ompig-nightshift-worker/ompig-nightshift-worker", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

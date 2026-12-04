@@ -453,8 +453,8 @@ func TestStartingAResidentWorkerHoldsNoConnectionOpen(t *testing.T) {
 	c.mu.Lock()
 	script := c.launchScripts["sbx-"+run.ID]
 	c.mu.Unlock()
-	if !strings.Contains(script, "ompig-slim durable run --resident") {
-		t.Errorf("launch script missing resident command: %q", script)
+	if !strings.Contains(script, "ompig-nightshift-worker durable run --resident --extension nightshift-worker@1") {
+		t.Errorf("launch script missing the pinned resident command: %q", script)
 	}
 }
 
@@ -872,9 +872,10 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
 	// The agent outlasts the link's start, so that a link is seen if one ran.
-	stub := "#!/bin/sh\nif [ \"$2\" = link ]; then touch \"$HOME/linked\"; exit 0; fi\n" +
-		"printf '%s|' \"$@\" > \"$HOME/ompig.args\"\ntouch \"$HOME/.nightshift/workdesk/job.json\"\nsleep 0.3\n"
-	if err := os.WriteFile(filepath.Join(home, "ompig-slim"), []byte(stub), 0o600); err != nil {
+	stub := "#!/bin/sh\nif [ \"$1\" = link ]; then touch \"$HOME/linked\"; exit 0; fi\n" +
+		"printf '%s|' \"$@\" >> \"$HOME/ompig.args\"; echo >> \"$HOME/ompig.args\"\n" +
+		"touch \"$HOME/.nightshift/workdesk/job.json\"\nsleep 0.3\n"
+	if err := os.WriteFile(filepath.Join(home, "ompig-nightshift-worker"), []byte(stub), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(home, ".nightshift")
@@ -892,7 +893,7 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	runOnce := func() string {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "sh", "-c", `chmod 700 "$HOME/ompig-slim" && rm -f "$HOME/.nightshift/exit" && bash "$HOME/.nightshift/run.sh"`)
+		cmd := exec.CommandContext(ctx, "sh", "-c", `chmod 700 "$HOME/ompig-nightshift-worker" && rm -f "$HOME/.nightshift/exit" && bash "$HOME/.nightshift/run.sh"`)
 		cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+home+":"+os.Getenv("PATH"))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("run.sh: %v\n%s", err, out)
@@ -905,15 +906,23 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	}
 
 	first := runOnce()
-	if !strings.Contains(first, "durable|run|--resident|") || !strings.Contains(first, "|--|initial task|") {
-		t.Errorf("first boot args = %q, want durable run --resident with -- before prompt", first)
+	if !strings.Contains(first, "durable|run|--resident|--extension|nightshift-worker@1|") || !strings.Contains(first, "|--|initial task|") {
+		t.Errorf("first boot args = %q, want durable run --resident pinned at nightshift-worker@1 with -- before prompt", first)
 	}
+	if strings.Contains(first, "durable|enable|") {
+		t.Errorf("a fresh workdesk must not be migrated before it exists, got %q", first)
+	}
+	if err := os.Remove(filepath.Join(home, "ompig.args")); err != nil {
+		t.Fatal(err)
+	}
+
 	second := runOnce()
-	if !strings.Contains(second, "durable|resume|--resident|") {
-		t.Errorf("second boot args = %q, want durable resume --resident", second)
+	resume := "durable|resume|--state|" + filepath.Join(home, ".nightshift", "workdesk") + "|"
+	if !strings.Contains(second, resume+"\n") {
+		t.Errorf("second boot args = %q, want exactly %q reading the persisted pin without repeated flags", second, resume)
 	}
-	if strings.Contains(second, "|--cwd|") {
-		t.Errorf("durable resume must not pass --cwd, got %q", second)
+	if !strings.Contains(second, "durable|enable|--extension|nightshift-worker@1|--state|") {
+		t.Errorf("second boot args = %q, want the idempotent durable enable migration before resume", second)
 	}
 	if _, err := fs.Stat(os.DirFS(home), "linked"); err != nil {
 		t.Errorf("no link ran beside the agent: %v", err)
