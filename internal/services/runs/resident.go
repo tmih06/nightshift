@@ -42,8 +42,12 @@ mkdir -p "$w"
 if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l)" -eq 0 ]; then printf '\n' >> "$f"; fi
 cat >> "$f"`
 
-// residentAgentScript starts ompig-slim in resident durable mode, or resumes an
-// existing workdesk if the sandbox restarted on the same volume.
+// residentAgentScript starts the ompig-nightshift-worker binary in resident
+// durable mode, or resumes an existing workdesk if the sandbox restarted on
+// the same volume. The worker binary carries the pinned nightshift-worker@1
+// extension (its progress and ask_lead tools) and the controller link, which
+// plain ompig-slim no longer ships. A resumed workdesk is first migrated with
+// `durable enable`, which is idempotent for one already pinned.
 func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string {
 	qDir := checkout.Quote(dir)
 	qID := checkout.Quote(id)
@@ -65,11 +69,13 @@ func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string
 		`p=$(cat "$d/` + promptFile + `")`,
 		`: > "$d/log"`,
 		`if [ -f "$w/job.json" ]; then`,
-		`  ompig-slim durable resume --resident --state "$w"` +
-			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl"` +
+		// Migrating before resume is what lets a workdesk an older image
+		// started carry on under the pin; a pinned one is a no-op.
+		`  ompig-nightshift-worker durable enable --extension nightshift-worker@1 --state "$w" >> "$d/log" 2>&1 || exit 1`,
+		`  ompig-nightshift-worker durable resume --state "$w"` +
 			` < /dev/null >> "$d/log" 2>&1 &`,
 		"else",
-		`  ompig-slim durable run --resident --state "$w" --cwd ` + qDir +
+		`  ompig-nightshift-worker durable run --resident --extension nightshift-worker@1 --state "$w" --cwd ` + qDir +
 			` --model ` + qModel + ` --request-id ` + qID +
 			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl" -- "$p"` +
 			` < /dev/null >> "$d/log" 2>&1 &`,
@@ -77,8 +83,8 @@ func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string
 		"agent=$!",
 		// Without a token there is nothing to link with; the controller execs.
 		`if [ -s "$d/link-token" ]; then`,
-		`link_args=(durable link --state "$w" --url ` + checkout.Quote(linkURL) + ` --token-file "$d/link-token" --events-file "$w/events.jsonl" --control-file "$w/control.jsonl")`,
-		`ompig-slim "${link_args[@]}" < /dev/null >> "$d/link.log" 2>&1 &`,
+		`ompig-nightshift-worker link --state "$w" --url ` + checkout.Quote(linkURL) + ` --token-file "$d/link-token"` +
+			` < /dev/null >> "$d/link.log" 2>&1 &`,
 		"link=$!",
 		"fi",
 		`tail -n +1 -f --pid="$agent" "$d/log"`,
@@ -108,7 +114,7 @@ func residentStatusScript(dir string) string {
 		`if [ ! -f "$d/run.sh" ]; then if [ -f "$w/job.json" ]; then echo 'LOST'; else echo 'GONE'; fi; exit 0; fi`,
 		`echo 'ALIVE'`,
 		`echo '` + residentStatusMarker + `'`,
-		`ompig-slim durable status --state "$w" --events-file "$w/events.jsonl" 2>/dev/null || true`,
+		`ompig-nightshift-worker durable status --state "$w" 2>/dev/null || true`,
 		`echo ''`,
 		`echo '` + residentBranchMarker + `'`,
 		`git -C ` + qDir + ` rev-parse --abbrev-ref HEAD 2>/dev/null || true`,
@@ -117,7 +123,7 @@ func residentStatusScript(dir string) string {
 	}, "\n")
 }
 
-// controlLine is one JSONL record written to ompig-slim's control.jsonl.
+// controlLine is one JSONL record written to the worker's control.jsonl.
 type controlLine struct {
 	Seq     int64  `json:"seq"`
 	ID      string `json:"id,omitempty"`

@@ -75,8 +75,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   one; `images/egress/` and `images/auth/` build the static distroless
   containers for `cmd/egress-proxy` and `cmd/nightshift-auth`. The image
   workflow watches stable npm releases and the agy, ompig-slim (including
-  pre-releases via `ALLOW_PRERELEASE=1`, checked for `durable run --resident`
-  and `durable link`), and Devin release feeds, and publishes to GHCR. Check
+  pre-releases via `ALLOW_PRERELEASE=1`), and Devin release feeds, and publishes
+  to GHCR. The ompig-slim image also installs the worker binary from the exact
+  same release and checks `nightshift-worker@1`. Check
   registry access before applying `k8s/warmpool.yaml`; see
   `images/agent/README.md`.
 - Nightshift is two programs with one contract between them
@@ -106,8 +107,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   on `/v1/mcp`; see `docs/api.md`. Resident workers report over their own outbound link,
   `POST /v1/link/{worker}`, which the egress proxy routes from
   `nightshiftd.link.internal`; it needs an `ompig-slim` image with
-  `durable link`, and an older one, or a cluster without the egress proxy,
-  falls back to status execs. Clusters upgrading from pre-existing PVC-annotation runs
+  `ompig-nightshift-worker`. Without the egress proxy, Nightshift falls back
+  to status execs. Clusters upgrading from pre-existing PVC-annotation runs
   must drain or delete those plain runs via `/v1/runs` before upgrading
   `nightshiftd` to `Worker` CR mode, and verify none remain unmanaged with
   `kubectl -n nightshift get pvc -l nightshift.dev/run`,
