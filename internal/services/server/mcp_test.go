@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -772,38 +773,69 @@ func TestMCPNeedsAToken(t *testing.T) {
 	problem(t, resp, raw, 401, v1.CodeUnauthorized)
 }
 
-func TestFiftyConcurrentWaitersStayWithinRSSBudget(t *testing.T) {
-	const waiters = 50
-	runs, ts, toks := mcpFixture(t)
-	runs.set(worker("w-a", "lead", v1.RunWorking))
-	entered := make(chan struct{}, waiters)
-	runs.waits = entered
+const (
+	rssWaiters = 50
+	rssLoadURL = "NIGHTSHIFT_TEST_MCP_LOAD_URL"
+)
 
+func TestFiftyConcurrentWaitersStayWithinRSSBudget(t *testing.T) {
+	runs, ts, _ := mcpFixture(t)
+	runs.set(worker("w-a", "lead", v1.RunWorking))
+	entered := make(chan struct{}, rssWaiters)
+	runs.mu.Lock()
+	runs.waits = entered
+	runs.mu.Unlock()
+
+	// Count the HTTP server's memory, not fifty HTTP clients and their RPC decoders.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", `exec "$MCP_TEST_BINARY" -test.run=^TestMCPWaiterLoad$`)
+	cmd.Env = append(os.Environ(), "MCP_TEST_BINARY="+binary, rssLoadURL+"="+ts.URL)
 	runtime.GC()
 	before := residentKiB(t)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	for range waiters {
-		wg.Go(func() {
-			resp := callTool(t, ts, toks.full, "wait_for_workers", `{"workers":["w-a"],"timeout":3}`)
-			text, failed := resp.text(t)
-			if failed || !strings.HasPrefix(text, "timed out") {
-				t.Errorf("waiter got %q, want a clean timeout", text)
-			}
-		})
-	}
+	var group sync.WaitGroup
+	defer group.Wait()
+	group.Go(func() {
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("MCP waiter clients: %v\n%s", err, out)
+		}
+	})
 	deadline := time.NewTimer(2 * time.Second)
 	defer deadline.Stop()
-	for range waiters {
+	for range rssWaiters {
 		select {
 		case <-entered:
 		case <-deadline.C:
+			cancel()
 			t.Fatal("not all requests entered the backend wait")
 		}
 	}
 	if growth := residentKiB(t) - before; growth > 10*1024 {
 		t.Errorf("active waits grew RSS by %d KiB, over 10 MiB", growth)
 	}
+}
+
+func TestMCPWaiterLoad(t *testing.T) {
+	url := os.Getenv(rssLoadURL)
+	if url == "" {
+		return
+	}
+	ts := &httptest.Server{URL: url}
+	var group sync.WaitGroup
+	for range rssWaiters {
+		group.Go(func() {
+			resp := callTool(t, ts, token, "wait_for_workers", `{"workers":["w-a"],"timeout":3}`)
+			text, failed := resp.text(t)
+			if failed || !strings.HasPrefix(text, "timed out") {
+				t.Errorf("waiter got %q, want a clean timeout", text)
+			}
+		})
+	}
+	group.Wait()
 }
 
 func residentKiB(t *testing.T) int {
