@@ -153,6 +153,7 @@ func (m *Manager) Resume() {
 		m.wg.Go(m.resumeLegacyLoop)
 		return
 	}
+	m.ensureWatcherSync()
 	m.wg.Go(m.leaderLoop)
 }
 
@@ -438,6 +439,9 @@ func (m *Manager) resolveExistingWorker(ctx context.Context, want cluster.Worker
 }
 
 func (m *Manager) matchExistingWorker(existing, want cluster.Worker) (v1.Run, error) {
+	if existing.Spec.Parent != want.Spec.Parent {
+		return v1.Run{}, checkout.ErrNoRun
+	}
 	if existing.Spec.Digest != want.Spec.Digest {
 		return v1.Run{}, &checkout.ConflictError{Reason: "this idempotencyKey belongs to a different request"}
 	}
@@ -1128,31 +1132,40 @@ func workerToRun(w cluster.Worker) v1.Run {
 	if state == "" {
 		state = v1.RunQueued
 	}
+	if state == v1.RunWaiting && hasUndelivered(w) {
+		state = v1.RunWorking
+	}
+	var question string
+	if state == v1.RunWaiting {
+		question = w.Status.Question
+	}
 	return v1.Run{
-		ID:             w.Metadata.Name,
-		State:          state,
-		Source:         w.Spec.Source,
-		Pool:           w.Spec.Pool,
-		Model:          w.Spec.Model,
-		ExternalRef:    w.Spec.ExternalRef,
-		TimeoutSeconds: w.Spec.TimeoutSeconds,
-		Sandbox:        w.Status.Sandbox,
-		ExitCode:       w.Status.ExitCode,
-		Output:         w.Status.Output,
-		Error:          w.Status.Error,
-		CreatedAt:      w.Status.CreatedAt,
-		UpdatedAt:      w.Status.UpdatedAt,
-		StartedAt:      w.Status.StartedAt,
-		Parent:         w.Spec.Parent,
-		Name:           w.Spec.Name,
-		Resident:       w.Spec.Resident,
-		Turn:           w.Status.Turn,
-		Question:       w.Status.Question,
-		Report:         w.Status.Report,
-		Progress:       w.Status.Progress,
-		Branch:         w.Status.Branch,
-		DiffStat:       w.Status.DiffStat,
-		Node:           w.Status.Node,
+		ID:              w.Metadata.Name,
+		State:           state,
+		Source:          w.Spec.Source,
+		Pool:            w.Spec.Pool,
+		Model:           w.Spec.Model,
+		ExternalRef:     w.Spec.ExternalRef,
+		TimeoutSeconds:  w.Spec.TimeoutSeconds,
+		Sandbox:         w.Status.Sandbox,
+		ExitCode:        w.Status.ExitCode,
+		Output:          w.Status.Output,
+		Error:           w.Status.Error,
+		CreatedAt:       w.Status.CreatedAt,
+		UpdatedAt:       w.Status.UpdatedAt,
+		StartedAt:       w.Status.StartedAt,
+		Parent:          w.Spec.Parent,
+		Name:            w.Spec.Name,
+		Resident:        w.Spec.Resident,
+		Turn:            w.Status.Turn,
+		Question:        question,
+		Report:          w.Status.Report,
+		Progress:        w.Status.Progress,
+		Branch:          w.Status.Branch,
+		DiffStat:        w.Status.DiffStat,
+		Node:            w.Status.Node,
+		ResourceVersion: w.Metadata.ResourceVersion,
+		UID:             w.Metadata.UID,
 	}
 }
 

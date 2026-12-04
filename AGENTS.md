@@ -378,6 +378,12 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     not be told from them, and the session's row showed no replies (issue #25).
   - **Enforced by**: `TestEachSpeakerIsNamedOverWhatTheySaid`.
 
+- **Rule**: Keep the latest matching runs during a CLI worker watch, and
+  build the output slice only when the wait ends.
+  - **Why**: Rebuilding the snapshot on every update grew allocations with
+    both the fleet size and the event count (issue #19).
+  - **Enforced by**: `BenchmarkWorkerWatch`.
+
 ## Commit messages
 
 Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/). The format is `type(scope): subject`.

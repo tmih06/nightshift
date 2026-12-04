@@ -97,6 +97,8 @@ Nightshift builds on these projects:
 
 ### The factory
 
+- [x] Let a lead start and steer its own workers, answer their questions,
+      and review their changes
 - [ ] Pick up tickets from an issue tracker
 - [ ] Start a workspace and an agent for each ticket on its own
 - [ ] Have the agent open a pull request when the task is done

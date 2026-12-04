@@ -47,15 +47,21 @@ type Runs interface {
 	List(externalRef string) ([]v1.Run, error)
 	// Watch is where a run stands, and a channel that closes when that changes.
 	Watch(id string) (v1.Run, <-chan struct{}, error)
+	// WatchWorkers calls fn with each worker change for parent at or after a
+	// Kubernetes resourceVersion, until ctx ends or fn fails.
+	WatchWorkers(ctx context.Context, parent, after string, fn func(v1.Run) error) error
 	Message(id string, req v1.RunMessageRequest) (v1.RunMessage, error)
+	Transcript(ctx context.Context, id string, query v1.TranscriptQuery) (v1.RunTranscript, error)
+	Diff(id string, stat bool) (v1.RunDiff, error)
+	// Wait blocks until any or all of ids are waiting, moving, done, or failed.
+	// The caller's context carries the timeout.
+	Wait(ctx context.Context, ids []string, all bool) ([]v1.Run, error)
 	// Delete stops a run. keep leaves its volume, and so its transcript.
 	Delete(id string, keep bool) error
 }
 
 // Sessions reads what the workers of a session committed.
 type Sessions interface {
-	// Transcript is one page of a run's events after a byte offset.
-	Transcript(ctx context.Context, id string, after int64, limit int) (v1.RunTranscript, error)
 	Sessions(ctx context.Context) ([]v1.Session, error)
 	// Thread is one page of the thread of a parent's workers after a cursor.
 	Thread(ctx context.Context, parent, after string) (v1.SessionThread, error)

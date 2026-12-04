@@ -17,6 +17,7 @@ import (
 // fakeSessions has one run and a thread that grows by an entry each time it is
 // read to its end, up to three.
 type fakeSessions struct {
+	fakeRuns
 	mu     sync.Mutex
 	asked  []string
 	failAt int
@@ -34,12 +35,12 @@ func (f *fakeSessions) seen() []string {
 	return append([]string(nil), f.asked...)
 }
 
-func (f *fakeSessions) Transcript(_ context.Context, id string, after int64, limit int) (v1.RunTranscript, error) {
-	f.note("transcript", id, strconv.FormatInt(after, 10), strconv.Itoa(limit))
+func (f *fakeSessions) Transcript(_ context.Context, id string, query v1.TranscriptQuery) (v1.RunTranscript, error) {
+	f.note("transcript", id, strconv.FormatInt(query.After, 10), strconv.Itoa(query.Limit))
 	if id != "run-1" {
 		return v1.RunTranscript{}, checkout.ErrNoRun
 	}
-	return v1.RunTranscript{Events: []v1.WorkerEvent{{Offset: after + 1, Type: "text"}}, Next: after + 1, Truncated: true}, nil
+	return v1.RunTranscript{Events: []v1.WorkerEvent{{Offset: query.After + 1, Type: "text"}}, Next: query.After + 1, Truncated: true}, nil
 }
 
 func (f *fakeSessions) Sessions(context.Context) ([]v1.Session, error) {
@@ -69,7 +70,7 @@ func (f *fakeSessions) Thread(_ context.Context, parent, after string) (v1.Sessi
 
 func TestTheClientReadsTranscriptsAndThreads(t *testing.T) {
 	sessions := &fakeSessions{}
-	ts := newTestServer(t, &fake{}, func(c *Config) { c.Sessions = sessions })
+	ts := newTestServer(t, &fake{}, func(c *Config) { c.Sessions, c.Runs = sessions, sessions })
 	c := newClient(t, ts, token)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

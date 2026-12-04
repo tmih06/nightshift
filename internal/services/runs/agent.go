@@ -101,7 +101,9 @@ func branchOf(id string, s v1.RunSource) string {
 }
 
 // cloneScript runs at the volume's root in the clone Job. Only https is
-// allowed, redirects included.
+// allowed, redirects included. The base commit is recorded on the clone, so
+// the diff endpoint can measure the worker's committed and uncommitted work
+// against the commit its branch started from.
 func cloneScript(id string, s v1.RunSource) string {
 	lines := append([]string{"export GIT_ALLOW_PROTOCOL=https"}, checkout.CloneLines(s.CloneURL)...)
 	if s.Ref == "" {
@@ -111,5 +113,5 @@ func cloneScript(id string, s v1.RunSource) string {
 	}
 	// Beside the clone, and made by the sandbox's user so that it can write
 	// there: where a resident worker keeps its workdesk.
-	return strings.Join(append(lines, "mkdir -p ../"+cluster.VolumeStateDir), "\n")
+	return strings.Join(append(lines, `git config nightshift.base "$(git rev-parse HEAD)"`, "mkdir -p ../"+cluster.VolumeStateDir), "\n")
 }

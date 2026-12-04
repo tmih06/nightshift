@@ -95,6 +95,30 @@ func (f *fakeRuns) Delete(id string, keep bool) error {
 	return nil
 }
 
+func (f *fakeRuns) WatchWorkers(ctx context.Context, parent, after string, fn func(v1.Run) error) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeRuns) Transcript(_ context.Context, id string, query v1.TranscriptQuery) (v1.RunTranscript, error) {
+	if id != "run-1" {
+		return v1.RunTranscript{}, checkout.ErrNoRun
+	}
+	return v1.RunTranscript{Events: []v1.WorkerEvent{}, Next: query.After}, nil
+}
+
+func (f *fakeRuns) Diff(id string, stat bool) (v1.RunDiff, error) {
+	if id != "run-1" {
+		return v1.RunDiff{}, checkout.ErrNoRun
+	}
+	return v1.RunDiff{Stat: " 1 file changed"}, nil
+}
+
+func (f *fakeRuns) Wait(ctx context.Context, ids []string, all bool) ([]v1.Run, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 func TestTheClientDrivesRuns(t *testing.T) {
 	runs := &fakeRuns{}
 	ts := newTestServer(t, &fake{}, func(c *Config) { c.Runs = runs })

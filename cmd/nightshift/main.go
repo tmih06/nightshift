@@ -39,6 +39,7 @@ type options struct {
 	openPR     string
 	startRepos bool
 	api, token string
+	args       []string
 }
 
 func parseOptions(args []string) (options, error) {
@@ -52,6 +53,7 @@ func parseOptions(args []string) (options, error) {
 	if err := fs.Parse(args); err != nil {
 		return o, fmt.Errorf("arguments: %w", err)
 	}
+	o.args = fs.Args()
 	return o, nil
 }
 
@@ -108,6 +110,9 @@ func logTo(path string) (closeLog func(), err error) {
 }
 
 func run(o options) error {
+	if len(o.args) > 0 && o.args[0] == "workers" {
+		return runWorkers(o, o.args[1:])
+	}
 	var start *zgh.PRRef
 	if o.openPR != "" {
 		ref, err := zgh.ParsePRRef(o.openPR)

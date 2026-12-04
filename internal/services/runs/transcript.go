@@ -167,8 +167,8 @@ func (m *Manager) subjectOf(ctx context.Context, id string) (transcriptSubject, 
 
 // Transcript is one page of the events a run's worker committed, after the byte
 // offset after. A run that is not resident has none.
-func (m *Manager) Transcript(ctx context.Context, id string, after int64, limit int) (v1.RunTranscript, error) {
-	if after < 0 || after > v1.MaxLinkOffset {
+func (m *Manager) Transcript(ctx context.Context, id string, query v1.TranscriptQuery) (v1.RunTranscript, error) {
+	if query.After < 0 || query.After > v1.MaxLinkOffset {
 		return v1.RunTranscript{}, &checkout.InvalidError{Reason: "after is not an event offset"}
 	}
 	if m.legacy {
@@ -180,7 +180,10 @@ func (m *Manager) Transcript(ctx context.Context, id string, after int64, limit 
 	if err != nil {
 		return v1.RunTranscript{}, err
 	}
-	return m.transcriptPage(ctx, subject, after, limit)
+	if query.Parent != "" && query.Parent != subject.run.Parent {
+		return v1.RunTranscript{}, checkout.ErrNoRun
+	}
+	return m.transcriptPage(ctx, subject, query.After, query.Limit)
 }
 
 func (m *Manager) transcriptPage(ctx context.Context, s transcriptSubject, after int64, limit int) (v1.RunTranscript, error) {
