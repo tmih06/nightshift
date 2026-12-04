@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"charm.land/log/v2"
@@ -89,7 +90,13 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := runs.Delete(r.PathValue("id")); err != nil {
+	keep := false
+	if raw := r.URL.Query().Get("keep"); raw != "" {
+		if keep, err = strconv.ParseBool(raw); err != nil {
+			return invalid("keep must be true or false")
+		}
+	}
+	if err := runs.Delete(r.PathValue("id"), keep); err != nil {
 		return fmt.Errorf("delete run: %w", err)
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -54,20 +54,29 @@ func WatchScreenFor(r Watch) (View, error) {
 			return View{}, err
 		}
 	} else if wait > 0 && !v.scrollChanged(scroll) {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-v.dirty:
-		case <-v.done:
-			return View{}, errors.New("hc viewer closed")
-		case <-timer.C:
-			return View{}, nil
+		changed, err := v.awaitChange(wait)
+		if err != nil || !changed {
+			return View{}, err
 		}
 	}
 	v.screenMu.Lock()
 	defer v.screenMu.Unlock()
 	v.lastScroll = scroll
 	return viewport(v.screen, h, scroll), nil
+}
+
+// awaitChange waits up to wait for the terminal to change.
+func (v *viewer) awaitChange(wait time.Duration) (bool, error) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-v.dirty:
+		return true, nil
+	case <-v.done:
+		return false, errors.New("hc viewer closed")
+	case <-timer.C:
+		return false, nil
+	}
 }
 
 // scrollChanged reports whether scroll differs from what the last render

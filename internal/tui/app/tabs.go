@@ -23,6 +23,7 @@ var tabIcons = [...]string{
 	TabSandboxes: "\uf1b2", // fa-cube
 	TabGitHub:    "\uf09b", // fa-github: gh-dash covers PRs, issues, and notifications
 	TabAccounts:  "\uf084", // fa-key: the credentials
+	TabSessions:  "\uf086", // fa-comments: the threads of leads and workers
 }
 
 type span struct{ from, to int }

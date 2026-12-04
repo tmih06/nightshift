@@ -31,6 +31,11 @@ const (
 	maxParentName      = 100
 	maxWorkerName      = 100
 	maxMessageID       = 200
+
+	// MaxTranscriptEvents is the most events one transcript page returns.
+	MaxTranscriptEvents = 100
+	// MaxTranscriptBytes bounds one transcript page's encoded events.
+	MaxTranscriptBytes = 64 << 10
 )
 
 // RunSource is the git repository a run works on. Any host that serves git
@@ -146,6 +151,15 @@ type Run struct {
 	DiffStat string `json:"diffStat,omitempty"`
 	// Node is the Kubernetes node running the worker's sandbox.
 	Node string `json:"node,omitempty"`
+}
+
+// RunTranscript is one bounded page of a worker's committed events. After and
+// Next are byte offsets in the events file; a page whose Next does not advance
+// has no more committed events now.
+type RunTranscript struct {
+	Events    []WorkerEvent `json:"events"`
+	Next      int64         `json:"next"`
+	Truncated bool          `json:"truncated"`
 }
 
 // Finished is whether the run has ended, either way.

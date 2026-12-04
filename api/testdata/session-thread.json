@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "parent": "lead-1",
+  "participants": [
+    {
+      "id": "lead-1",
+      "role": "lead"
+    },
+    {
+      "id": "wk-build",
+      "role": "worker",
+      "name": "build",
+      "parent": "lead-1",
+      "state": "waiting",
+      "pool": "ompig-slim-pool",
+      "createdAt": "2026-01-02T03:05:00Z"
+    },
+    {
+      "id": "wk-review",
+      "role": "worker",
+      "name": "review",
+      "parent": "lead-1",
+      "state": "done",
+      "pool": "ompig-slim-pool",
+      "createdAt": "2026-01-02T03:05:01Z"
+    }
+  ],
+  "entries": [
+    {
+      "id": "wk-build@90/start",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "turn_start",
+      "turn": 1,
+      "at": "2026-01-02T03:05:01Z"
+    },
+    {
+      "id": "wk-build@90",
+      "thread": "wk-build",
+      "from": "lead-1",
+      "to": "wk-build",
+      "kind": "message",
+      "turn": 1,
+      "at": "2026-01-02T03:05:01Z",
+      "text": "build it"
+    },
+    {
+      "id": "wk-build@165",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "text",
+      "turn": 1,
+      "at": "2026-01-02T03:05:02Z",
+      "text": "Running the build."
+    },
+    {
+      "id": "wk-build@270",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "tool_call",
+      "turn": 1,
+      "at": "2026-01-02T03:05:02Z",
+      "callId": "c1",
+      "tool": "bash",
+      "input": {
+        "command": "make"
+      }
+    },
+    {
+      "id": "wk-build@488",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "usage",
+      "turn": 1,
+      "at": "2026-01-02T03:05:02Z",
+      "usage": {
+        "provider": "fixture",
+        "model": "m",
+        "input": 120,
+        "output": 7,
+        "cacheRead": 100,
+        "cacheWrite": 3,
+        "costUsd": 0.5
+      }
+    },
+    {
+      "id": "wk-build@625",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "tool_result",
+      "turn": 1,
+      "at": "2026-01-02T03:05:03Z",
+      "callId": "c1",
+      "tool": "bash",
+      "output": "ok\nbuilt"
+    },
+    {
+      "id": "wk-build@692",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "text",
+      "turn": 1,
+      "at": "2026-01-02T03:05:04Z",
+      "text": "It builds."
+    },
+    {
+      "id": "wk-build@904",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "usage",
+      "turn": 1,
+      "at": "2026-01-02T03:05:04Z",
+      "usage": {
+        "provider": "fixture",
+        "model": "m",
+        "input": 120,
+        "output": 7,
+        "cacheRead": 100,
+        "cacheWrite": 3,
+        "costUsd": 0.5
+      }
+    },
+    {
+      "id": "wk-build@904/end",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "turn_end",
+      "turn": 1,
+      "at": "2026-01-02T03:05:04Z"
+    },
+    {
+      "id": "wk-build@997/start",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "turn_start",
+      "turn": 2,
+      "at": "2026-01-02T03:05:09Z"
+    },
+    {
+      "id": "wk-build@997",
+      "thread": "wk-build",
+      "from": "lead-1",
+      "to": "wk-build",
+      "kind": "message",
+      "turn": 2,
+      "at": "2026-01-02T03:05:09Z",
+      "text": "add tests"
+    },
+    {
+      "id": "wk-build@1060",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "text",
+      "turn": 2,
+      "at": "2026-01-02T03:05:10Z",
+      "text": "Added."
+    },
+    {
+      "id": "wk-build@1272",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "usage",
+      "turn": 2,
+      "at": "2026-01-02T03:05:10Z",
+      "usage": {
+        "provider": "fixture",
+        "model": "m",
+        "input": 120,
+        "output": 7,
+        "cacheRead": 100,
+        "cacheWrite": 3,
+        "costUsd": 0.5
+      }
+    },
+    {
+      "id": "wk-build@1272/end",
+      "thread": "wk-build",
+      "from": "wk-build",
+      "kind": "turn_end",
+      "turn": 2,
+      "at": "2026-01-02T03:05:10Z"
+    },
+    {
+      "id": "wk-review@92/start",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "turn_start",
+      "turn": 1,
+      "at": "2026-01-02T03:05:01Z"
+    },
+    {
+      "id": "wk-review@92",
+      "thread": "wk-review",
+      "from": "lead-1",
+      "to": "wk-review",
+      "kind": "message",
+      "turn": 1,
+      "at": "2026-01-02T03:05:01Z",
+      "text": "review it"
+    },
+    {
+      "id": "wk-review@211",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "to": "lead-1",
+      "kind": "question",
+      "turn": 1,
+      "at": "2026-01-02T03:05:05Z",
+      "text": "Which branch?",
+      "callId": "q1",
+      "tool": "ask_lead"
+    },
+    {
+      "id": "wk-review@429",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "usage",
+      "turn": 1,
+      "at": "2026-01-02T03:05:05Z",
+      "usage": {
+        "provider": "fixture",
+        "model": "m",
+        "input": 120,
+        "output": 7,
+        "cacheRead": 100,
+        "cacheWrite": 3,
+        "costUsd": 0.5
+      }
+    },
+    {
+      "id": "wk-review@565",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "tool_result",
+      "turn": 1,
+      "at": "2026-01-02T03:05:05Z",
+      "callId": "q1",
+      "tool": "ask_lead",
+      "output": "asked"
+    },
+    {
+      "id": "wk-review@565/end",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "turn_end",
+      "turn": 1,
+      "at": "2026-01-02T03:05:05Z"
+    },
+    {
+      "id": "wk-review@654/start",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "turn_start",
+      "turn": 2,
+      "at": "2026-01-02T03:05:08Z"
+    },
+    {
+      "id": "wk-review@654",
+      "thread": "wk-review",
+      "from": "lead-1",
+      "to": "wk-review",
+      "kind": "answer",
+      "turn": 2,
+      "at": "2026-01-02T03:05:08Z",
+      "text": "main"
+    },
+    {
+      "id": "wk-review@723",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "text",
+      "turn": 2,
+      "at": "2026-01-02T03:05:09Z",
+      "text": "Looks right."
+    },
+    {
+      "id": "wk-review@935",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "usage",
+      "turn": 2,
+      "at": "2026-01-02T03:05:09Z",
+      "usage": {
+        "provider": "fixture",
+        "model": "m",
+        "input": 120,
+        "output": 7,
+        "cacheRead": 100,
+        "cacheWrite": 3,
+        "costUsd": 0.5
+      }
+    },
+    {
+      "id": "wk-review@935/end",
+      "thread": "wk-review",
+      "from": "wk-review",
+      "kind": "turn_end",
+      "turn": 2,
+      "at": "2026-01-02T03:05:09Z"
+    }
+  ],
+  "next": "eyJ3ay1idWlsZCI6eyJ1IjoidWlkLW9mLXciLCJvIjoxMjcyLCJ0IjoyfSwid2stcmV2aWV3Ijp7InUiOiJ1aWQtb2YtdyIsIm8iOjkzNSwidCI6Mn19",
+  "truncated": false
+}

@@ -102,8 +102,14 @@ type request struct {
 
 func (c *Client) do(ctx context.Context, rq request) (*http.Response, error) {
 	u := *c.base
-	u.Path = strings.TrimRight(u.Path, "/") + rq.path
-	u.RawPath = ""
+	// rq.path arrives escaped, with its names run through esc. Both forms are
+	// set so that URL.String sends it as it is rather than escaping it again.
+	escaped := strings.TrimRight(u.EscapedPath(), "/") + rq.path
+	path, err := url.PathUnescape(escaped)
+	if err != nil {
+		return nil, fmt.Errorf("%q is not a path: %w", rq.path, err)
+	}
+	u.Path, u.RawPath = path, escaped
 	if len(rq.query) > 0 {
 		u.RawQuery = rq.query.Encode()
 	}

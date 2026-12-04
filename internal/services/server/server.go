@@ -47,6 +47,7 @@ type Config struct {
 	Terminals   Terminals
 	Accounts    Accounts
 	Runs        Runs
+	Sessions    Sessions
 	WorkerLinks WorkerLinks
 }
 
@@ -98,7 +99,7 @@ func (s *Server) Routes() []string {
 
 func (s *Server) routes() []route {
 	var rs []route
-	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes()} {
+	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.sessionRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes()} {
 		rs = append(rs, group...)
 	}
 	return rs
@@ -209,6 +210,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) error {
 		{v1.CapCheckouts, s.cfg.Checkouts != nil},
 		{v1.CapTerminals, s.cfg.Terminals != nil},
 		{v1.CapRuns, s.cfg.Runs != nil},
+		{v1.CapSessions, s.cfg.Sessions != nil},
 	} {
 		if c.has {
 			caps = append(caps, c.name)

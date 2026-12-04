@@ -302,7 +302,7 @@ func TestAFailedTokenDeleteLeavesTheWorkerToRetry(t *testing.T) {
 	m := NewManager(ops)
 	t.Cleanup(func() { m.Close(context.Background()) })
 
-	if err := m.Delete(linkWorkerID); err == nil {
+	if err := m.Delete(linkWorkerID, false); err == nil {
 		t.Fatal("Delete reported success with the token left behind")
 	}
 	// Another replica, or a restart, can only retry from the Worker.
@@ -310,7 +310,7 @@ func TestAFailedTokenDeleteLeavesTheWorkerToRetry(t *testing.T) {
 		t.Fatalf("the Worker went before its token: %v", err)
 	}
 	failing = false
-	if err := m.Delete(linkWorkerID); err != nil || deleted != 1 {
+	if err := m.Delete(linkWorkerID, false); err != nil || deleted != 1 {
 		t.Errorf("the retry: %v, token deleted %d times", err, deleted)
 	}
 }

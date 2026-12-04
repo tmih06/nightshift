@@ -147,6 +147,10 @@ anywhere repeats a step without doubling its effect.
   another node and starts a new turn with the last report and progress. The
   work of the turn in flight is lost; earlier turns are not.
 
+A resident worker's journal and events file are on its volume too, so a pod
+that is replaced resumes the same conversation, and the events file serves the
+transcript and the session thread (see `docs/api.md`).
+
 **Losing a replica or the leader.** Leads reconnect through the load balancer
 to another replica, whose informer already holds every Worker. A new leader
 takes the Lease within its lease duration and reconciles from the objects.

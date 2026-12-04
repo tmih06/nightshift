@@ -48,7 +48,17 @@ type Runs interface {
 	// Watch is where a run stands, and a channel that closes when that changes.
 	Watch(id string) (v1.Run, <-chan struct{}, error)
 	Message(id string, req v1.RunMessageRequest) (v1.RunMessage, error)
-	Delete(id string) error
+	// Delete stops a run. keep leaves its volume, and so its transcript.
+	Delete(id string, keep bool) error
+}
+
+// Sessions reads what the workers of a session committed.
+type Sessions interface {
+	// Transcript is one page of a run's events after a byte offset.
+	Transcript(ctx context.Context, id string, after int64, limit int) (v1.RunTranscript, error)
+	Sessions(ctx context.Context) ([]v1.Session, error)
+	// Thread is one page of the thread of a parent's workers after a cursor.
+	Thread(ctx context.Context, parent, after string) (v1.SessionThread, error)
 }
 
 // WorkerLinks is the dial-out endpoint used by resident workers. The bool is

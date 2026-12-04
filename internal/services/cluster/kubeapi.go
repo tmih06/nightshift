@@ -22,8 +22,9 @@ const (
 	contentTypeMerge     = "application/merge-patch+json"
 	contentTypeJSONPatch = "application/json-patch+json"
 
-	kubectlGet  = "get"
-	kubectlJSON = "json"
+	kubectlGet    = "get"
+	kubectlCreate = "create"
+	kubectlJSON   = "json"
 
 	maxAPIReply = 4 << 20
 )

@@ -313,6 +313,71 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     `TestScrollbackShrinkDoesNotDeadlockScrolling`,
     `TestScrollProbeAppliesWhileOutputGrowsScrollback`.
 
+- **Rule**: Give `url.URL.Path` unescaped text and `RawPath` its escaped form;
+  never assign an escaped path to `Path`.
+  - **Why**: The API client escaped every path twice, so a session parent
+    holding `/`, `#`, or a space asked for a different session (issue #25).
+  - **Enforced by**: `TestTheClientReadsTranscriptsAndThreads`.
+- **Rule**: Mount a worker's volume to read it without a `subPath`, and only
+  once the worker has had a sandbox.
+  - **Why**: A transcript read during setup made kubelet create `state/` as
+    root before the clone did, so the agent exited at once (issue #25).
+  - **Enforced by**: `TestTranscriptReaderIsAReadOnlyShortLivedJob`,
+    `TestNothingMountsAVolumeBeforeItsSandbox`.
+- **Rule**: Make a `subPath` directory as the sandbox's user before a pod mounts
+  it, on volumes cloned by an earlier release too.
+  - **Why**: A volume cloned before `state/` existed would have had kubelet make
+    it as root under a resident worker (PR #26 review).
+  - **Enforced by**: `TestAClonedVolumeGetsItsStateDirBeforeAResidentSandbox`.
+- **Rule**: Leave nothing that reads as running behind a launch that failed to
+  start.
+  - **Why**: The run script of a failed `hc run` made a lost resident agent look
+    alive, so nothing launched it again (PR #26 review).
+  - **Enforced by**: `TestAFailedLaunchStaysRetryable`.
+- **Rule**: Look again, after creating an object, for what would have forbidden
+  creating it.
+  - **Why**: A create that looked for a tombstone before a concurrent
+    `keep=true` delete wrote one took over the kept volume (PR #26 review).
+  - **Enforced by**: `TestACreateThatLostToAKeepingDeleteIsWithdrawn`,
+    `TestAKeptVolumeIsNeverSetUpAgain`.
+- **Rule**: Enforce a cache's bound where it grows, not only where it is read.
+  - **Why**: The link appended to transcript logs nobody was reading, past their
+    byte limit (PR #26 review).
+  - **Enforced by**: `TestTheLinkCannotGrowACachedLogPastItsBound`.
+- **Rule**: Read a file with one command whose exit status is the read's, never
+  through a pipeline, which reports only its last command's failure.
+  - **Why**: A failed read of the events file looked like an empty transcript,
+    which a kept run's cache then went on serving (PR #26 review).
+  - **Enforced by**: `TestAnUnreadableEventsFileIsAnError`,
+    `TestAFailedReadOfTheEventsFileIsAnError`.
+- **Rule**: Number repeated requests in the TUI and apply an answer only when it
+  is newer than the last one applied.
+  - **Why**: An older session list moved the selection off the thread being read
+    (PR #26 review).
+  - **Enforced by**: `TestAnOlderListAnswerChangesNothing`.
+- **Rule**: Give a test's second scenario a fake of its own rather than mutate
+  one a server handler may still be reading.
+  - **Why**: `TestTheClientWatchesTheFleet` raced its own handler and failed the
+    full gate now and then.
+  - **Enforced by**: `go test -race` in `make gate-full`.
+- **Rule**: Draw the Sessions tab's turn rules and dividers in the theme's
+  `PrimaryBorder`, never in `FaintBorder`.
+  - **Why**: `FaintBorder` is all but the background of a dark terminal, so
+    turn separators and the pane divider were invisible (issue #25).
+  - **Enforced by**: `TestNothingIsDrawnInTheInvisibleBorderColor`.
+- **Rule**: Draw a worker's text with glamour only through
+  `internal/tui/threadview/markup.go`, which neutralizes character references
+  and HTML first and keeps only color sequences after.
+  - **Why**: Glamour dropped `Vec<String>`'s type from agent text and turned
+    `&#27;` into a real escape character (issue #25).
+  - **Enforced by**: `TestMarkdownHidesNothingAnAgentWrote`,
+    `TestMarkdownCannotMakeEscapeSequences`.
+- **Rule**: Put the speaker's role and name over every block of a thread,
+  and cover it in tests with the participants the services send.
+  - **Why**: Only the lead's messages were headed, so a worker's reply could
+    not be told from them, and the session's row showed no replies (issue #25).
+  - **Enforced by**: `TestEachSpeakerIsNamedOverWhatTheySaid`.
+
 ## Commit messages
 
 Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/). The format is `type(scope): subject`.

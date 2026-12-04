@@ -35,6 +35,24 @@ type linkLooks struct {
 	workers map[string]cluster.Worker
 }
 
+// forget makes the next look list the Workers again.
+func (l *linkLooks) forget() {
+	l.mu.Lock()
+	l.at = time.Time{}
+	l.mu.Unlock()
+}
+
+// lookAtWorkers is every Worker as of the last linkLookEvery at most. The map
+// is replaced, never changed, so it is safe to read.
+func (m *Manager) lookAtWorkers(ctx context.Context) (map[string]cluster.Worker, error) {
+	m.looks.mu.Lock()
+	defer m.looks.mu.Unlock()
+	if time.Since(m.looks.at) >= linkLookEvery {
+		m.relist(ctx)
+	}
+	return m.looks.workers, m.looks.err
+}
+
 // relist refreshes looks, which the caller holds.
 func (m *Manager) relist(ctx context.Context) {
 	// The read is everyone's, so it does not end with this request.
@@ -104,6 +122,9 @@ func (m *Manager) Link(ctx context.Context, worker, token string, req v1.LinkReq
 	if err != nil {
 		return v1.LinkResponse{}, true, err
 	}
+	// What was just uploaded saves whoever is reading the transcript a read of
+	// the volume.
+	m.transcripts.feed(worker, w.Metadata.UID, req.From, req.Events)
 	resp, err := m.holdLink(ctx, w, req)
 	return resp, true, err
 }

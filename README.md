@@ -92,6 +92,8 @@ Nightshift builds on these projects:
       how much each has been used
 - [x] Drive the same workspaces from any frontend, not only the terminal, and
       run the services in the cluster for a whole team
+- [x] Follow a lead's conversation with its workers live, and reread it after
+      a worker is gone
 
 ### The factory
 

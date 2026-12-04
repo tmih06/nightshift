@@ -17,6 +17,7 @@ import (
 	"github.com/tmih06/nightshift/internal/tui/accountsview"
 	"github.com/tmih06/nightshift/internal/tui/dashboard"
 	"github.com/tmih06/nightshift/internal/tui/repoview"
+	"github.com/tmih06/nightshift/internal/tui/threadview"
 	zgh "github.com/tmih06/nightshift/internal/zenocto/gh"
 	zapp "github.com/tmih06/nightshift/internal/zenocto/tui/app"
 )
@@ -28,6 +29,7 @@ const (
 	TabSandboxes Tab = iota
 	TabGitHub
 	TabAccounts
+	TabSessions
 )
 
 type ghScreen int
@@ -42,6 +44,7 @@ var tabLabels = [...]string{
 	TabSandboxes: "Pods",
 	TabGitHub:    "GitHub",
 	TabAccounts:  "Credentials",
+	TabSessions:  "Sessions",
 }
 
 // GitHub is the model behind the GitHub tab: gh-dash's root.
@@ -64,6 +67,9 @@ type Model struct {
 
 	// accounts is the Credentials tab.
 	accounts accountsview.Model
+
+	// sessions is the Sessions tab: the workers of each lead and their threads.
+	sessions threadview.Model
 
 	// gh is nil when gh-dash could not start; ghErr then says why.
 	gh    GitHub
@@ -107,6 +113,7 @@ type Model struct {
 type Services interface {
 	dashboard.API
 	accountsview.API
+	threadview.API
 }
 
 // New builds the root model over gh-dash's theme. gh is nil when ghErr says
@@ -118,6 +125,7 @@ func New(theme ghtheme.Theme, gh GitHub, ghErr error, svc Services) Model {
 		styles:    context.InitStyles(theme),
 		sandboxes: dashboard.New(theme, svc),
 		accounts:  accountsview.New(theme, svc),
+		sessions:  threadview.New(theme, svc),
 		gh:        gh,
 		ghErr:     ghErr,
 		newPRClient: func() (PullRequests, error) {
@@ -150,6 +158,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		body := tea.WindowSizeMsg{Width: msg.Width, Height: max(0, msg.Height-barHeight)}
 		m.accounts, _ = m.accounts.Update(body)
+		m.sessions, _ = m.sessions.Update(body)
 		return m.broadcast(body)
 
 	case tea.KeyPressMsg:
@@ -272,6 +281,8 @@ func (m Model) capturing() bool {
 		return m.sandboxes.Capturing()
 	case TabAccounts:
 		return m.accounts.Capturing()
+	case TabSessions:
+		return false // it holds no text box, so tab always leaves it
 	case TabGitHub:
 		switch m.ghScreen {
 		case ghScreenPR:
@@ -285,14 +296,15 @@ func (m Model) capturing() bool {
 	return false
 }
 
-// goTo makes tab the active one. The Accounts tab polls only while it is shown,
-// so leaving and entering it start and stop that.
+// goTo makes tab the active one. The Accounts and Sessions tabs read only while
+// they are shown, so leaving and entering them start and stop that.
 func (m Model) goTo(tab Tab) (Model, tea.Cmd) {
 	m.active = tab
 	m.sandboxes = m.sandboxes.SetHidden(tab != TabSandboxes)
-	var cmd tea.Cmd
-	m.accounts, cmd = m.accounts.SetHidden(tab != TabAccounts)
-	return m, cmd
+	var accountsCmd, sessionsCmd tea.Cmd
+	m.accounts, accountsCmd = m.accounts.SetHidden(tab != TabAccounts)
+	m.sessions, sessionsCmd = m.sessions.SetHidden(tab != TabSessions)
+	return m, tea.Batch(accountsCmd, sessionsCmd)
 }
 
 func (m Model) toActive(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -302,6 +314,8 @@ func (m Model) toActive(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sandboxes, cmd = m.sandboxes.Update(msg)
 	case TabAccounts:
 		m.accounts, cmd = m.accounts.Update(msg)
+	case TabSessions:
+		m.sessions, cmd = m.sessions.Update(msg)
 	case TabGitHub:
 		switch m.ghScreen {
 		case ghScreenPR:
@@ -325,6 +339,11 @@ func (m Model) broadcast(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if accountsview.Owns(msg) {
 		var cmd tea.Cmd
 		m.accounts, cmd = m.accounts.Update(msg)
+		return m, cmd
+	}
+	if threadview.Owns(msg) {
+		var cmd tea.Cmd
+		m.sessions, cmd = m.sessions.Update(msg)
 		return m, cmd
 	}
 	var sandboxCmd, ghCmd tea.Cmd
@@ -388,6 +407,9 @@ func (m Model) body() tea.View {
 	}
 	if m.active == TabAccounts {
 		return tea.NewView(m.accounts.View())
+	}
+	if m.active == TabSessions {
+		return tea.NewView(m.sessions.View())
 	}
 	switch m.ghScreen {
 	case ghScreenPR:

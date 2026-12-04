@@ -36,7 +36,7 @@ cmd/nightshiftd the services as a daemon
 cmd/nightshift  the terminal UI: a client, it runs nothing else
 cmd/nightshift-auth  the login service: signs accounts in, renews, publishes
 internal/services/{cluster,session,accounts,checkout,runs,server,live,daemon,egress,auth}
-internal/tui/{app,dashboard,accountsview,repoview,dialog,fleet}
+internal/tui/{app,dashboard,accountsview,threadview,repoview,dialog,fleet}
 ```
 
 Everything runs in the cluster, each part in its own pod: the services
@@ -401,6 +401,49 @@ worker has its own token in the `worker-link-tokens` Secret; its sandbox holds
 only a placeholder derived from that token, which the proxy swaps after reading
 the Secret. Any replica can serve a link, since the request is recorded on the
 `Worker` object before it is answered.
+
+### Transcripts and session threads
+
+A resident worker's journal and events file are on its volume, in `state/`
+beside the clone, mounted at its workdesk. A replaced pod therefore resumes the
+same conversation: the controller finds the workdesk without its run script and
+starts the agent again.
+
+The events file is the only record of a conversation. What a replica holds of
+it, from the link or from a read, is a bounded cache, and any page the cache
+cannot answer is read from the volume, so every replica answers alike and a
+restart loses nothing.
+
+```mermaid
+flowchart LR
+  Reader[Frontend] -->|transcript or thread| API[Any nightshiftd replica]
+  Link[Worker link] -->|events with offsets| API
+  API --> Cache[(Bounded event cache)]
+  API -->|exec, while its sandbox answers| Pod[Worker sandbox]
+  API -->|exec, once the sandbox is gone or the run is over| Job[Short-lived reader Job]
+  Pod --> Vol[(Volume: state/events.jsonl)]
+  Job -->|read-only| Vol
+```
+
+A running worker is never read through a reader Job, which would hold its
+volume, and an active worker with no sandbox yet has nothing to read: its volume
+is the clone's to mount. The reader mounts the whole volume read-only rather
+than `state/` alone, because kubelet creates a missing `subPath` as root, which
+the agent could then not write. The reader's name is derived from the volume, so replicas share one; it
+has no service account token, falls under the volume sandboxes' NetworkPolicy,
+and ends within minutes. A session thread is built from these transcripts alone:
+`GET /v1/sessions/{parent}/thread` turns each worker's events into entries, and
+its cursor records how far the reader got with each worker.
+
+A volume cloned before resident workers had `state/` gets it from a short Job
+before a sandbox is made on it, for the same reason. A sandbox that already
+holds the volume is left as it is.
+
+`DELETE /v1/runs/{id}?keep=true` keeps the volume, marked with what the run was,
+so its transcript still reads and its name stays taken until the run is deleted
+without `keep`. A create looks for that mark both before and after making its
+`Worker`, so one that races such a delete is withdrawn, and a marked volume is
+never set up again.
 
 Clusters upgrading from pre-existing
 PVC-annotation runs should drain or delete those plain runs via `/v1/runs`

@@ -42,6 +42,14 @@ func (s *stream) event(name string, v any) error {
 	return nil
 }
 
+// eventWithID sends an event that carries the id a client resumes from.
+func (s *stream) eventWithID(name, id string, v any) error {
+	if _, err := fmt.Fprintf(s.w, "id: %s\n", id); err != nil {
+		return fmt.Errorf("event: %w", err)
+	}
+	return s.event(name, v)
+}
+
 // fail ends the stream with the error as a Problem. The client may already
 // be gone, which is nothing to report.
 func (s *stream) fail(err error) {

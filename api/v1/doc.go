@@ -38,4 +38,6 @@ const (
 	// CapRuns means a task can be handed to a coding agent and followed to its
 	// result.
 	CapRuns = "runs"
+	// CapSessions means run transcripts and session threads can be read.
+	CapSessions = "sessions"
 )
