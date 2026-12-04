@@ -782,7 +782,7 @@ func TestResidentWorkerLifecycleAndMultiTurn(t *testing.T) {
 	}
 
 	// Delete cleans up sandbox, volume, and Worker CR.
-	if err := m.Delete(run.ID); err != nil {
+	if err := m.Delete(run.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.store.Get(context.Background(), run.ID); !cluster.IsNotFound(err) {

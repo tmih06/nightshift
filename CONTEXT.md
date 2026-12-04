@@ -97,8 +97,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   a pull request, issue, or branch on its own volume and a sandbox on it,
   `runs` reconciles `workers.nightshift.dev` resources under a
   `coordination.k8s.io` Lease for both one-turn runs and multi-turn resident
-  `ompig-slim` workers (the `/v1/runs` and `/v1/runs/{id}/messages` endpoints;
-  see `docs/api.md`). Resident workers report over their own outbound link,
+  `ompig-slim` workers. Leads use the `/v1/runs` endpoints, the parent-scoped
+  `/v1/runs/watch` stream, or the six worker tools on `/v1/mcp`; see
+  `docs/api.md`. Resident workers report over their own outbound link,
   `POST /v1/link/{worker}`, which the egress proxy routes from
   `nightshiftd.link.internal`; it needs an `ompig-slim` image with
   `durable link`, and an older one, or a cluster without the egress proxy,
@@ -117,8 +118,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   routes input to the active tab. `dashboard` is the Pods tab, `accountsview`
   the Credentials tab, `repoview` the Repo view, `dialog` the shared widgets, and
 `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
-  a client: it needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`) and
-  runs nothing else. The services run in the cluster as the `nightshiftd` pod
+  a client: it opens the TUI by default and mirrors the lead worker tools with
+  `nightshift workers`. It needs `-api` (or `NIGHTSHIFT_API` and
+  `NIGHTSHIFT_TOKEN`) and runs nothing else. The services run in the cluster as the `nightshiftd` pod
   (`k8s/nightshiftd.yaml`, `k8s/nightshiftd-setup.sh`). `NIGHTSHIFT_CONTEXT` picks the cluster,
   `NIGHTSHIFT_CONTEXT=-` means the one the services run in. The TUI logs
   through charm's log, never the standard one, which would draw over it.

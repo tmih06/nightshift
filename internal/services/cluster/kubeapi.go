@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -31,7 +33,8 @@ const (
 // KubeClient talks directly to the in-cluster Kubernetes API over HTTPS when
 // running in-cluster, and falls back to kubectl for out-of-cluster development.
 type KubeClient struct {
-	api *kubeAPI
+	api     *kubeAPI
+	listing singleflight.Group
 }
 
 // NewKubeClient returns a KubeClient configured for the current environment.
@@ -88,22 +91,9 @@ func (a *kubeAPI) request(ctx context.Context, method, path, contentType string,
 		}
 		rd = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path, rd)
-	if err != nil {
-		return 0, nil, fmt.Errorf("build %s %s: %w", method, path, err)
-	}
-	token, err := a.readToken()
+	resp, err := a.open(ctx, method, path, contentType, rd)
 	if err != nil {
 		return 0, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	req.Header.Set("Accept", contentTypeJSON)
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	resp, err := a.hc.Do(req)
-	if err != nil {
-		return 0, nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAPIReply+1))
 	if cerr := resp.Body.Close(); rerr == nil {
@@ -116,6 +106,27 @@ func (a *kubeAPI) request(ctx context.Context, method, path, contentType string,
 		return 0, nil, fmt.Errorf("response from %s exceeds %d bytes", path, maxAPIReply)
 	}
 	return resp.StatusCode, raw, nil
+}
+
+func (a *kubeAPI) open(ctx context.Context, method, path, contentType string, rd io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path, rd)
+	if err != nil {
+		return nil, fmt.Errorf("build %s %s: %w", method, path, err)
+	}
+	token, err := a.readToken()
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	req.Header.Set("Accept", contentTypeJSON)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := a.hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	return resp, nil
 }
 
 // statusError carries an HTTP error returned by the Kubernetes API server.

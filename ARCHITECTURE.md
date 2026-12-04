@@ -402,11 +402,20 @@ only a placeholder derived from that token, which the proxy swaps after reading
 the Secret. Any replica can serve a link, since the request is recorded on the
 `Worker` object before it is answered.
 
+A lead is not a cluster object. It is the `parent` string on a Worker and the
+scope of a derived `workers` bearer token. `/v1/mcp` serves that lead six
+stateless tools over streamable HTTP: spawn, message, wait, get, list, and
+stop. The API server authenticates the token, wraps the runs backend in the
+token's parent scope, and the same backend methods serve the CLI, the REST
+routes, and the tools. Worker transcripts and diffs are bounded reads from the
+worker sandbox; worker watches use each Worker object's `resourceVersion` as
+the resume cursor. See `docs/api.md` for the contract and its limits.
+
 Clusters upgrading from pre-existing
 PVC-annotation runs should drain or delete those plain runs via `/v1/runs`
 before upgrading `nightshiftd` and verify with
 `kubectl -n nightshift get pvc -l nightshift.dev/run` that none remain
-unmanaged. See `docs/api.md` for the contract and its limits.
+unmanaged.
 
 ## Operating the cluster
 

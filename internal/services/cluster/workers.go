@@ -97,7 +97,8 @@ type Worker struct {
 
 type workerList struct {
 	Metadata struct {
-		Continue string `json:"continue,omitempty"`
+		Continue        string `json:"continue,omitempty"`
+		ResourceVersion string `json:"resourceVersion,omitempty"`
 	} `json:"metadata"`
 	Items []Worker `json:"items"`
 }
@@ -106,23 +107,53 @@ const workerListPageLimit = 100
 
 // ListWorkers returns all active Worker resources in Nightshift's namespace.
 func (c *KubeClient) ListWorkers(ctx context.Context) ([]Worker, error) {
-	ctx, cancel := boundedCtx(ctx)
-	defer cancel()
+	items, _, err := c.workerSnapshot(ctx)
+	return items, err
+}
+
+type workerSnapshot struct {
+	items  []Worker
+	cursor string
+}
+
+func (c *KubeClient) workerSnapshot(ctx context.Context) (items []Worker, cursor string, err error) {
+	result := c.listing.DoChan("workers", func() (any, error) {
+		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), runCallTimeout)
+		defer cancel()
+		items, cursor, err := c.readWorkerSnapshot(shared)
+		return workerSnapshot{items: items, cursor: cursor}, err
+	})
+	select {
+	case <-ctx.Done():
+		return nil, "", fmt.Errorf("list workers: %w", ctx.Err())
+	case reply := <-result:
+		if reply.Err != nil {
+			return nil, "", fmt.Errorf("list workers: %w", reply.Err)
+		}
+		snapshot, ok := reply.Val.(workerSnapshot)
+		if !ok {
+			return nil, "", fmt.Errorf("unexpected worker snapshot: %T", reply.Val)
+		}
+		return snapshot.items, snapshot.cursor, nil
+	}
+}
+
+func (c *KubeClient) readWorkerSnapshot(ctx context.Context) (items []Worker, cursor string, err error) {
 	if c.api != nil {
 		return c.listWorkersAPI(ctx)
 	}
-	raw, err := kubectlIn(ctx, Namespace, nil, []string{kubectlGet, workerResource, "-o", kubectlJSON})
+	raw, err := kubectlIn(ctx, Namespace, nil, []string{kubectlGet, "--raw", workerAPIPath})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	list, err := decodeWorkerList(raw)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return appendActiveWorkers(nil, list.Items), nil
+	return appendActiveWorkers(nil, list.Items), list.Metadata.ResourceVersion, nil
 }
 
-func (c *KubeClient) listWorkersAPI(ctx context.Context) ([]Worker, error) {
+func (c *KubeClient) listWorkersAPI(ctx context.Context) (items []Worker, cursor string, err error) {
 	out := []Worker{}
 	cont := ""
 	for {
@@ -132,18 +163,18 @@ func (c *KubeClient) listWorkersAPI(ctx context.Context) ([]Worker, error) {
 		}
 		status, raw, err := c.api.request(ctx, http.MethodGet, path, "", nil)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if status >= 300 {
-			return nil, newStatusError("list workers", status, raw)
+			return nil, "", newStatusError("list workers", status, raw)
 		}
 		page, err := decodeWorkerList(raw)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		out = appendActiveWorkers(out, page.Items)
 		if page.Metadata.Continue == "" {
-			return out, nil
+			return out, page.Metadata.ResourceVersion, nil
 		}
 		cont = page.Metadata.Continue
 	}

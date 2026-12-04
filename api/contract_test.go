@@ -36,6 +36,8 @@ func schemaTypes() map[string]reflect.Type {
 		"RunProgress":        reflect.TypeFor[v1.RunProgress](),
 		"RunMessageRequest":  reflect.TypeFor[v1.RunMessageRequest](),
 		"RunMessage":         reflect.TypeFor[v1.RunMessage](),
+		"RunTranscript":      reflect.TypeFor[v1.RunTranscript](),
+		"RunDiff":            reflect.TypeFor[v1.RunDiff](),
 		"WorkerEvent":        reflect.TypeFor[v1.WorkerEvent](),
 		"LinkRequest":        reflect.TypeFor[v1.LinkRequest](),
 		"LinkMessage":        reflect.TypeFor[v1.LinkMessage](),

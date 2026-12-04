@@ -20,6 +20,7 @@ type fakeRuns struct {
 	watched  int
 	ref      string
 	deleted  string
+	kept     bool
 	messages []v1.RunMessage
 	list     []v1.Run
 }
@@ -87,11 +88,36 @@ func (f *fakeRuns) Watch(id string) (v1.Run, <-chan struct{}, error) {
 	return f.run(v1.RunWorking), changed, nil
 }
 
-func (f *fakeRuns) Delete(id string) error {
+func (f *fakeRuns) Delete(id string, keep bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = id
+	f.kept = keep
 	return nil
+}
+
+func (f *fakeRuns) WatchWorkers(ctx context.Context, parent, after string, fn func(v1.Run) error) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeRuns) Transcript(id string, after int64, limit int) (v1.RunTranscript, error) {
+	if id != "run-1" {
+		return v1.RunTranscript{}, checkout.ErrNoRun
+	}
+	return v1.RunTranscript{Events: []v1.WorkerEvent{}, Next: after}, nil
+}
+
+func (f *fakeRuns) Diff(id string, stat bool) (v1.RunDiff, error) {
+	if id != "run-1" {
+		return v1.RunDiff{}, checkout.ErrNoRun
+	}
+	return v1.RunDiff{Stat: " 1 file changed"}, nil
+}
+
+func (f *fakeRuns) Wait(ctx context.Context, ids []string, all bool) ([]v1.Run, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func TestTheClientDrivesRuns(t *testing.T) {

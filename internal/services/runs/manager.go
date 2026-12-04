@@ -151,6 +151,7 @@ func (m *Manager) Resume() {
 		m.wg.Go(m.resumeLegacyLoop)
 		return
 	}
+	m.ensureWatcherSync()
 	m.wg.Go(m.leaderLoop)
 }
 
@@ -398,6 +399,9 @@ func (m *Manager) resolveExistingWorker(ctx context.Context, want cluster.Worker
 }
 
 func (m *Manager) matchExistingWorker(existing, want cluster.Worker) (v1.Run, error) {
+	if existing.Spec.Parent != want.Spec.Parent {
+		return v1.Run{}, checkout.ErrNoRun
+	}
 	if existing.Spec.Digest != want.Spec.Digest {
 		return v1.Run{}, &checkout.ConflictError{Reason: "this idempotencyKey belongs to a different request"}
 	}
@@ -679,8 +683,9 @@ func filterAndSortRuns(items []cluster.Worker, externalRef string) []v1.Run {
 	return out
 }
 
-// Delete stops a run and destroys its sandbox, volume, and Worker resource.
-func (m *Manager) Delete(id string) error {
+// Delete stops a run and destroys its sandbox and Worker resource. keep
+// leaves the volume and the work on it behind.
+func (m *Manager) Delete(id string, keep bool) error {
 	if m.legacy {
 		if err := m.loadLegacy(); err != nil {
 			return err
@@ -692,7 +697,7 @@ func (m *Manager) Delete(id string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := m.destroyResources(id); err != nil {
+	if err := m.destroyResources(id, keep); err != nil {
 		return err
 	}
 	e.cancel()
@@ -728,7 +733,7 @@ func (m *Manager) entryForDelete(id string) (*entry, error) {
 	return m.syncEntry(w), nil
 }
 
-func (m *Manager) destroyResources(id string) error {
+func (m *Manager) destroyResources(id string, keep bool) error {
 	sandbox, err := m.ops.SandboxOn(id)
 	if err != nil {
 		return fmt.Errorf("find the sandbox of %s: %w", id, err)
@@ -738,8 +743,10 @@ func (m *Manager) destroyResources(id string) error {
 			return fmt.Errorf("delete the sandbox of %s: %w", id, err)
 		}
 	}
-	if err := m.ops.DeleteVolume(id); err != nil && !cluster.IsNotFound(err) {
-		return fmt.Errorf("delete the volume of %s: %w", id, err)
+	if !keep {
+		if err := m.ops.DeleteVolume(id); err != nil && !cluster.IsNotFound(err) {
+			return fmt.Errorf("delete the volume of %s: %w", id, err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, storeTimeout)
 	defer cancel()
@@ -1001,31 +1008,40 @@ func workerToRun(w cluster.Worker) v1.Run {
 	if state == "" {
 		state = v1.RunQueued
 	}
+	if state == v1.RunWaiting && hasUndelivered(w) {
+		state = v1.RunWorking
+	}
+	var question string
+	if state == v1.RunWaiting {
+		question = w.Status.Question
+	}
 	return v1.Run{
-		ID:             w.Metadata.Name,
-		State:          state,
-		Source:         w.Spec.Source,
-		Pool:           w.Spec.Pool,
-		Model:          w.Spec.Model,
-		ExternalRef:    w.Spec.ExternalRef,
-		TimeoutSeconds: w.Spec.TimeoutSeconds,
-		Sandbox:        w.Status.Sandbox,
-		ExitCode:       w.Status.ExitCode,
-		Output:         w.Status.Output,
-		Error:          w.Status.Error,
-		CreatedAt:      w.Status.CreatedAt,
-		UpdatedAt:      w.Status.UpdatedAt,
-		StartedAt:      w.Status.StartedAt,
-		Parent:         w.Spec.Parent,
-		Name:           w.Spec.Name,
-		Resident:       w.Spec.Resident,
-		Turn:           w.Status.Turn,
-		Question:       w.Status.Question,
-		Report:         w.Status.Report,
-		Progress:       w.Status.Progress,
-		Branch:         w.Status.Branch,
-		DiffStat:       w.Status.DiffStat,
-		Node:           w.Status.Node,
+		ID:              w.Metadata.Name,
+		State:           state,
+		Source:          w.Spec.Source,
+		Pool:            w.Spec.Pool,
+		Model:           w.Spec.Model,
+		ExternalRef:     w.Spec.ExternalRef,
+		TimeoutSeconds:  w.Spec.TimeoutSeconds,
+		Sandbox:         w.Status.Sandbox,
+		ExitCode:        w.Status.ExitCode,
+		Output:          w.Status.Output,
+		Error:           w.Status.Error,
+		CreatedAt:       w.Status.CreatedAt,
+		UpdatedAt:       w.Status.UpdatedAt,
+		StartedAt:       w.Status.StartedAt,
+		Parent:          w.Spec.Parent,
+		Name:            w.Spec.Name,
+		Resident:        w.Spec.Resident,
+		Turn:            w.Status.Turn,
+		Question:        question,
+		Report:          w.Status.Report,
+		Progress:        w.Status.Progress,
+		Branch:          w.Status.Branch,
+		DiffStat:        w.Status.DiffStat,
+		Node:            w.Status.Node,
+		ResourceVersion: w.Metadata.ResourceVersion,
+		UID:             w.Metadata.UID,
 	}
 }
 

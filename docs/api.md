@@ -121,7 +121,7 @@ nothing but the progress display.
 | Fleet | `GET /v1/fleet`, `/v1/fleet/watch`, `/v1/pods/{ns}/{name}/logs` | `internal/services/cluster`, through `live` |
 | Claims | `POST /v1/claims`, `GET` and `DELETE /v1/claims/{name}` | `internal/services/cluster` |
 | Checkouts | `POST /v1/checkouts`, `GET /v1/checkouts/{id}`, `/events`, `GET /v1/volumes`, `DELETE /v1/volumes/{name}`, `DELETE /v1/sandboxes/{name}` | `internal/services/checkout` |
-| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `POST /v1/runs/{id}/messages`, `POST /v1/link/{worker}` | `internal/services/runs` |
+| Runs | `POST` and `GET /v1/runs`, `GET` and `DELETE /v1/runs/{id}`, `/events`, `/transcript`, `/diff`, `GET /v1/runs/watch`, `POST /v1/runs/{id}/messages`, `POST /v1/link/{worker}`, `POST /v1/mcp` | `internal/services/runs` |
 | Terminals | `/v1/sandboxes/{name}/terminals`, `.../{address}/screen`, `.../input` | `internal/services/session` |
 | Accounts | `/v1/accounts` and its sub-resources | `internal/services/accounts` |
 
@@ -165,7 +165,8 @@ curl -H "Authorization: Bearer $NIGHTSHIFT_TOKEN" "$NIGHTSHIFT_API/v1/runs" -d '
 curl -N -H "Authorization: Bearer $NIGHTSHIFT_TOKEN" "$NIGHTSHIFT_API/v1/runs/$ID/events"
 ```
 
-Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `DeleteRun`.
+Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`,
+`RunTranscript`, `RunDiff`, `WatchRuns`, `StopRun`, and `DeleteRun`.
 
 - **States** are `queued`, `cloning`, `starting`, `working`, `waiting`, `moving`,
   then `done` or `failed`. `done` means the agent exited with status zero.
@@ -193,22 +194,30 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   messages is held for up to 25 seconds. The events themselves stay in the
   worker's events file; the Worker records only the offset. `401` ends the
   link; any other failure it retries.
+- **Transcripts and diffs.** `GET /v1/runs/{id}/transcript?after=&limit=`
+  reads committed worker events by byte offset. Each page holds at most 100
+  events and 64 KiB. `GET /v1/runs/{id}/diff?stat=` reads the worker's git
+  diff, bounded to 256 KiB. Both come from the worker sandbox, so they are
+  unavailable after the sandbox is gone.
 - **The result** is `exitCode` and `output` (the last 16 KiB printed) for
   finished runs, plus `turn`, `question`, `report`, `progress`, `branch`,
   `diffStat`, and `node` for resident workers. The changes stay on the run's
   volume. The sandbox has no git credential helper, so Nightshift does not push
   them or open a pull request.
 - **Cleaning up** is the caller's job. The sandbox keeps running, and the
-  volume keeps its disk, until `DELETE /v1/runs/{id}`, which destroys the
-  sandbox, volume, and `Worker` object. The TUI's Pods tab shows a run's
-  sandbox, and its shell shows the agent working.
+  volume keeps its disk, until `DELETE /v1/runs/{id}`. The default destroys
+  the sandbox, volume, and `Worker` object; `?keep=true` keeps the volume.
+  The TUI's Pods tab shows a run's sandbox, and its shell shows the agent
+  working.
 - **Asking twice** is safe with an `idempotencyKey` (or `parent` + `name`): it
   names the Worker object, so the same identity returns the same run until it
   is deleted. A different request under the same identity returns `conflict`.
 - **Approvals are off.** The agent runs with its skip-permissions flag, as
   nobody is there to answer, so the sandbox is what contains it. A prompt built
   from a ticket is untrusted text: an adapter decides whose tickets may start
-  runs. The token is not scoped, and whoever holds it can use the whole API.
+  runs. The API token has full access. A `workers` token minted for a parent
+  reaches only the worker routes and `/v1/mcp`, and only for that parent's
+  workers.
 - **Other git hosts** are accepted by the contract, but sandboxes reach the
   network only through the egress proxy. A host other than GitHub needs a rule
   in `k8s/egress.yaml`, or the clone fails with a 403. Private repositories on
@@ -227,6 +236,39 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`, `D
   once their link has been silent for 60 seconds; until then the controller
   execs nothing in them and only enforces the turn timeout. Idle `waiting`
   workers run no status execs.
+
+## Lead workers over MCP
+
+A lead agent needs the API address and a `workers` token. Each token grants
+access to one parent's workers. Requests for another parent's worker return
+`404`. Workers tokens cannot access accounts, terminals, or the fleet.
+Mint one locally from the full API token:
+
+```sh
+nightshift workers token --parent my-lead
+```
+
+Configure the lead's MCP client with the URL ending in `/v1/mcp` and the
+`Authorization: Bearer <workers-token>` header. Deploy an `ompig-slim` image
+with `ask_lead` to use worker questions. Worker volumes use the cluster's
+default StorageClass. Set it to Longhorn for the multi-node setup.
+
+`POST /v1/mcp` is a stateless streamable-HTTP MCP endpoint. It speaks one
+JSON-RPC message per POST and exposes six tools: `spawn_worker`,
+`message_worker`, `wait_for_workers`, `get_worker`, `list_workers`, and
+`stop_worker`. `wait_for_workers` blocks up to 300 seconds. Tool results are
+bounded so a lead can keep them in context.
+
+`GET /v1/runs/watch?parent=&after=` streams Kubernetes Worker changes. With no
+cursor, the stream starts with a snapshot and a `bookmark` event. Each `run`
+event uses the Worker object's `resourceVersion` as its SSE `id`. Removed
+Workers carry `deleted: true`. Bookmark IDs advance the cursor when no Worker
+has changed. Reconnect with the last received `id` as `after` or as the
+`Last-Event-ID` header. If Kubernetes has expired the cursor and the stream
+returns an error, reconnect without a cursor to get a new snapshot.
+
+The `nightshift workers` CLI mirrors the MCP tools for a lead that only has a
+shell: `spawn`, `message`, `wait`, `get`, `list`, and `stop`.
 
 ## Terminals
 

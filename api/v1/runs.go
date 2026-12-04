@@ -31,6 +31,15 @@ const (
 	maxParentName      = 100
 	maxWorkerName      = 100
 	maxMessageID       = 200
+
+	// MaxTranscriptEvents is the most events one transcript page returns.
+	MaxTranscriptEvents = 100
+	// MaxTranscriptBytes bounds one transcript page's encoded events.
+	MaxTranscriptBytes = 64 << 10
+	// MaxDiffBytes bounds the patch a diff endpoint returns.
+	MaxDiffBytes = 256 << 10
+	// MaxWorkerWaitSeconds bounds one wait_for_workers call.
+	MaxWorkerWaitSeconds = 300
 )
 
 // RunSource is the git repository a run works on. Any host that serves git
@@ -146,6 +155,31 @@ type Run struct {
 	DiffStat string `json:"diffStat,omitempty"`
 	// Node is the Kubernetes node running the worker's sandbox.
 	Node string `json:"node,omitempty"`
+	// ResourceVersion is the Worker object's Kubernetes resourceVersion.
+	// A runs watch uses it as its resume cursor.
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	// UID is the Worker object's Kubernetes uid.
+	UID string `json:"uid,omitempty"`
+	// Deleted is set only on watch events for removed Workers.
+	Deleted bool `json:"deleted,omitempty"`
+}
+
+// RunTranscript is one bounded page of a worker's committed events. After and
+// Next are byte offsets in the events file; a page whose Next does not advance
+// has no more committed events now.
+type RunTranscript struct {
+	Events    []WorkerEvent `json:"events"`
+	Next      int64         `json:"next"`
+	Truncated bool          `json:"truncated"`
+}
+
+// RunDiff is a worker's git diff against its base. Stat is always the bounded
+// `git diff --stat`; Diff is the bounded patch when requested.
+type RunDiff struct {
+	Branch    string `json:"branch,omitempty"`
+	Stat      string `json:"stat"`
+	Diff      string `json:"diff,omitempty"`
+	Truncated bool   `json:"truncated"`
 }
 
 // Finished is whether the run has ended, either way.

@@ -12,6 +12,9 @@ info:
     Conventions:
 
     * Every endpoint except `/v1/healthz` needs `Authorization: Bearer <token>`.
+      The API's own token has full access. A `workers` token minted for one
+      parent reaches only the run worker routes and `/v1/mcp`, and only for
+      Workers of that parent.
     * Errors are `application/problem+json` (RFC 9457) with a stable `code`.
     * Times are RFC 3339 in UTC. Enumerations are lowercase strings; treat a
       value you do not know as "other".
@@ -258,6 +261,61 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Runs"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/watch:
+    get:
+      tags: [runs]
+      operationId: watchRuns
+      summary: Worker changes for one parent, resumable from a resourceVersion.
+      description: |
+        Events of type `run`, with `deleted: true` on removal. The stream starts
+        with a snapshot and a `bookmark` unless a resume cursor is supplied.
+        Bookmark data is a resourceVersion string. Pass the last SSE `id` as
+        `after` or `Last-Event-ID` to resume from that Kubernetes
+        resourceVersion. If Kubernetes has expired the cursor, the stream
+        sends an error. A `workers` token restricts the stream to its parent.
+      parameters:
+        - name: parent
+          in: query
+          description: Only workers owned by this parent.
+          schema: {type: string}
+        - name: after
+          in: query
+          description: Resume after this Kubernetes resourceVersion.
+          schema: {type: string}
+      responses:
+        "200":
+          description: A stream of `run` and `bookmark` events.
+          content:
+            text/event-stream:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/Run"}
+                  - {type: string}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/mcp:
+    post:
+      tags: [runs]
+      operationId: callMCP
+      summary: Stateless streamable-HTTP MCP endpoint for lead worker tools.
+      description: |
+        Speaks JSON-RPC 2.0 as one POST per message. It supports
+        `server/discover`, `ping`, `tools/list`, `tools/call`, and the legacy
+        `initialize` handshake. The six worker tools are `spawn_worker`,
+        `message_worker`, `wait_for_workers`, `get_worker`, `list_workers`,
+        and `stop_worker`. A `workers` token scopes every tool to its parent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: One JSON-RPC response.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        "202": {description: A JSON-RPC notification was accepted.}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/runs/{id}:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -275,7 +333,12 @@ paths:
     delete:
       tags: [runs]
       operationId: deleteRun
-      summary: Stop a run and destroy its sandbox and the work on its volume.
+      summary: Stop a run and destroy its sandbox; by default its volume too.
+      parameters:
+        - name: keep
+          in: query
+          description: Keep the worker's volume. The default destroys it.
+          schema: {type: boolean, default: false}
       responses:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Problem"}
@@ -295,6 +358,51 @@ paths:
           content:
             text/event-stream:
               schema: {$ref: "#/components/schemas/Run"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{id}/transcript:
+    get:
+      tags: [runs]
+      operationId: getRunTranscript
+      summary: A bounded page of a worker's committed transcript events.
+      description: |
+        `after` is the byte offset returned as `next` by the previous page.
+        `limit` is the maximum number of events, at most 100; the encoded
+        events never exceed 64 KiB. `truncated` is true when a bound cut the
+        page before the events file's current end.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - name: after
+          in: query
+          description: Byte offset to resume after. Default 0.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+        - name: limit
+          in: query
+          description: Maximum events, at most 100. Default 100.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 100}
+      responses:
+        "200":
+          description: The transcript page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunTranscript"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/runs/{id}/diff:
+    get:
+      tags: [runs]
+      operationId: getRunDiff
+      summary: A bounded diff of a worker's branch against its base.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - name: stat
+          in: query
+          description: Return only `git diff --stat`. The default includes the patch.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The diff.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunDiff"}
         default: {$ref: "#/components/responses/Problem"}
   /v1/runs/{id}/messages:
     post:
@@ -722,7 +830,7 @@ components:
             namespace: {type: string}
         capabilities:
           type: array
-          items: {type: string, enum: [fleet.watch, accounts, checkouts, terminals]}
+          items: {type: string, enum: [fleet.watch, accounts, checkouts, terminals, runs]}
     Fleet:
       type: object
       required: [observedAt, pods, pools, egress]
@@ -974,6 +1082,23 @@ components:
           type: array
           items: {$ref: "#/components/schemas/LinkMessage"}
         stop: {type: boolean}
+    RunTranscript:
+      type: object
+      required: [events, next, truncated]
+      properties:
+        events:
+          type: array
+          items: {$ref: "#/components/schemas/WorkerEvent"}
+        next: {type: integer, format: int64}
+        truncated: {type: boolean}
+    RunDiff:
+      type: object
+      required: [stat, truncated]
+      properties:
+        branch: {type: string}
+        stat: {type: string}
+        diff: {type: string}
+        truncated: {type: boolean}
     Run:
       type: object
       required: [id, state, source, pool, timeoutSeconds, createdAt, updatedAt]
@@ -1002,6 +1127,11 @@ components:
         branch: {type: string}
         diffStat: {type: string}
         node: {type: string}
+        resourceVersion:
+          type: string
+          description: The Worker object's Kubernetes resourceVersion, a watch resume cursor.
+        uid: {type: string, description: The Worker object's Kubernetes uid.}
+        deleted: {type: boolean, description: True only on a watch event for a removed Worker.}
     Runs:
       type: object
       required: [runs]

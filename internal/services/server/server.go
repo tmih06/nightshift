@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -39,6 +40,9 @@ type Config struct {
 	Cluster v1.ClusterInfo
 	// WatchInterval is how often a fleet watch looks; default 2s.
 	WatchInterval time.Duration
+	// StreamKeepAlive is how often a quiet event stream says it is still open;
+	// default 15s.
+	StreamKeepAlive time.Duration
 
 	Fleet       Fleet
 	Claims      Claims
@@ -64,6 +68,27 @@ type route struct {
 	pattern string
 	handle  handler
 	public  bool
+	// workers is whether a workers-scoped token may use the route. Only the
+	// run worker routes and /v1/mcp carry it.
+	workers bool
+}
+
+// principal is who a token speaks for. A scoped principal is a lead bound to
+// one parent, minted by v1.WorkerToken; it reaches only the worker routes and
+// only its own workers.
+type principal struct {
+	scoped bool
+	parent string
+}
+
+type principalKey struct{}
+
+// principalOf is who the request's token speaks for, as wrap authenticated it.
+func principalOf(r *http.Request) principal {
+	if p, ok := r.Context().Value(principalKey{}).(principal); ok {
+		return p
+	}
+	return principal{}
 }
 
 // New returns a Server, or says what is wrong with cfg. A server without a
@@ -75,6 +100,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 2 * time.Second
+	}
+	if cfg.StreamKeepAlive <= 0 {
+		cfg.StreamKeepAlive = 15 * time.Second
 	}
 	s := &Server{cfg: cfg, tokenHash: sha256.Sum256([]byte(cfg.Token)), hosts: map[string]bool{
 		"localhost": true, "127.0.0.1": true, "::1": true,
@@ -130,11 +158,17 @@ func (s *Server) wrap(rt route) http.Handler {
 			writeProblem(w, &apiError{status: http.StatusForbidden, code: v1.CodeUnauthorized, detail: "this Host is not allowed"})
 			return
 		}
-		if !rt.public && !s.authorized(r) {
+		who, ok := s.authenticate(r)
+		if !rt.public && !ok {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeProblem(w, &apiError{status: http.StatusUnauthorized, code: v1.CodeUnauthorized, detail: "send Authorization: Bearer <token>"})
 			return
 		}
+		if !rt.public && who.scoped && !rt.workers {
+			writeProblem(w, &apiError{status: http.StatusForbidden, code: v1.CodeUnauthorized, detail: "a workers token reaches only the run worker routes and /v1/mcp"})
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), principalKey{}, who))
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		if err := rt.handle(w, r); err != nil {
 			writeProblem(w, err)
@@ -153,15 +187,23 @@ func (s *Server) hostOK(host string) bool {
 	return s.hosts[strings.ToLower(name)]
 }
 
-// authorized compares the bearer token in constant time, over hashes so that
-// its length does not leak either.
-func (s *Server) authorized(r *http.Request) bool {
+// authenticate is who the bearer token speaks for. The full token is
+// compared in constant time over hashes so that its length does not leak; a
+// workers token carries its own proof, which ParseWorkerToken checks in
+// constant time.
+func (s *Server) authenticate(r *http.Request) (principal, bool) {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		return false
+		return principal{}, false
 	}
 	sum := sha256.Sum256([]byte(got))
-	return subtle.ConstantTimeCompare(sum[:], s.tokenHash[:]) == 1
+	if subtle.ConstantTimeCompare(sum[:], s.tokenHash[:]) == 1 {
+		return principal{}, true
+	}
+	if parent, ok := v1.ParseWorkerToken(got, s.cfg.Token); ok {
+		return principal{scoped: true, parent: parent}, true
+	}
+	return principal{}, false
 }
 
 // decode reads a JSON request body into v. Fields it does not know are

@@ -97,11 +97,15 @@ func branchOf(id string, s v1.RunSource) string {
 }
 
 // cloneScript runs at the volume's root in the clone Job. Only https is
-// allowed, redirects included.
+// allowed, redirects included. The base commit is recorded on the clone, so
+// the diff endpoint can measure the worker's committed and uncommitted work
+// against the commit its branch started from.
 func cloneScript(id string, s v1.RunSource) string {
 	lines := append([]string{"export GIT_ALLOW_PROTOCOL=https"}, checkout.CloneLines(s.CloneURL)...)
 	if s.Ref == "" {
-		return strings.Join(append(lines, "git checkout -B "+checkout.Quote(branchOf(id, s))), "\n")
+		lines = append(lines, "git checkout -B "+checkout.Quote(branchOf(id, s)))
+	} else {
+		lines = append(lines, checkout.FetchLines(s.Ref, branchOf(id, s))...)
 	}
-	return strings.Join(append(lines, checkout.FetchLines(s.Ref, branchOf(id, s))...), "\n")
+	return strings.Join(append(lines, `git config nightshift.base "$(git rev-parse HEAD)"`), "\n")
 }
