@@ -30,6 +30,16 @@ func (c *Client) Runs(ctx context.Context, externalRef string) ([]v1.Run, error)
 	return out.Runs, err
 }
 
+// WorkerRuns lists the workers of one parent, newest first.
+func (c *Client) WorkerRuns(ctx context.Context, parent string) ([]v1.Run, error) {
+	var q url.Values
+	if parent != "" {
+		q = url.Values{"parent": {parent}}
+	}
+	out, err := fetch[v1.Runs](ctx, c, request{method: http.MethodGet, path: "/v1/runs", query: q})
+	return out.Runs, err
+}
+
 // DeleteRun stops a run, and destroys its sandbox and the work on its volume.
 func (c *Client) DeleteRun(ctx context.Context, id string) error {
 	return c.StopRun(ctx, id, false)
@@ -51,4 +61,36 @@ func (c *Client) FollowRun(ctx context.Context, id string, fn func(v1.Run) error
 // MessageRun appends a message to a resident worker run's inbox.
 func (c *Client) MessageRun(ctx context.Context, id string, req v1.RunMessageRequest) (v1.RunMessage, error) {
 	return fetch[v1.RunMessage](ctx, c, request{method: http.MethodPost, path: "/v1/runs/" + esc(id) + "/messages", body: req})
+}
+
+// RunDiff reads a worker's bounded diff. stat leaves out the patch.
+func (c *Client) RunDiff(ctx context.Context, id string, stat bool) (v1.RunDiff, error) {
+	q := url.Values{"stat": {strconv.FormatBool(stat)}}
+	return fetch[v1.RunDiff](ctx, c, request{method: http.MethodGet, path: "/v1/runs/" + esc(id) + "/diff", query: q})
+}
+
+// WatchRuns calls fn with worker changes for parent, opening with a snapshot
+// of every one of them when after is empty. after resumes from the
+// resourceVersion of the last event the caller received, with no snapshot. A
+// removed worker arrives as a run with Deleted set. It returns nil when the
+// server ends the stream, so a long-lived caller connects again.
+func (c *Client) WatchRuns(ctx context.Context, parent, after string, fn func(v1.Run) error) error {
+	q := url.Values{}
+	if parent != "" {
+		q.Set("parent", parent)
+	}
+	if after != "" {
+		q.Set("after", after)
+	}
+	return c.stream(ctx, request{method: http.MethodGet, path: "/v1/runs/watch", query: q}, func(ev event) error {
+		var run v1.Run
+		ok, err := decodeEvent(ev, "run", &run)
+		if err != nil || !ok {
+			return err
+		}
+		if run.ResourceVersion == "" {
+			run.ResourceVersion = ev.id
+		}
+		return fn(run)
+	})
 }

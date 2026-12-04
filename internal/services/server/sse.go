@@ -1,11 +1,13 @@
 package server
 
 import (
-	"charm.land/log/v2"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+
+	"charm.land/log/v2"
 )
 
 // stream writes server-sent events.
@@ -31,11 +33,30 @@ func newStream(w http.ResponseWriter) (*stream, error) {
 
 // event sends one event whose data is v as JSON.
 func (s *stream) event(name string, v any) error {
+	return s.eventID(name, "", v)
+}
+
+// eventID sends one event whose SSE id is id, which a reconnecting client can
+// resume from. An id holding a line break is left out: it would corrupt the
+// stream.
+func (s *stream) eventID(name, id string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("event: %w", err)
 	}
-	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", name, data); err != nil {
+	var b strings.Builder
+	b.WriteString("event: ")
+	b.WriteString(name)
+	b.WriteByte('\n')
+	if id != "" && !strings.ContainsAny(id, "\r\n") {
+		b.WriteString("id: ")
+		b.WriteString(id)
+		b.WriteByte('\n')
+	}
+	b.WriteString("data: ")
+	b.Write(data)
+	b.WriteString("\n\n")
+	if _, err := s.w.Write([]byte(b.String())); err != nil {
 		return fmt.Errorf("event: %w", err)
 	}
 	s.f.Flush()

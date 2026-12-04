@@ -19,6 +19,7 @@ const maxEvent = 64 << 20
 // event is one server-sent event.
 type event struct {
 	name string
+	id   string
 	data []byte
 }
 
@@ -62,6 +63,8 @@ func (ev *event) feed(line string, fn func(event) error) error {
 		// a comment: the server keeping the connection alive
 	case strings.HasPrefix(line, "event:"):
 		ev.name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+	case strings.HasPrefix(line, "id:"):
+		ev.id = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
 	case strings.HasPrefix(line, "data:"):
 		ev.data = append(ev.data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")...)
 	}

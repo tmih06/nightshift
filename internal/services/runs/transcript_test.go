@@ -215,7 +215,7 @@ func readAll(t *testing.T, m *Manager, id string, limit int) []v1.WorkerEvent {
 	var all []v1.WorkerEvent
 	var after int64
 	for range 1000 {
-		page, err := m.Transcript(t.Context(), id, after, limit)
+		page, err := m.Transcript(t.Context(), id, v1.TranscriptQuery{After: after, Limit: limit})
 		if err != nil {
 			t.Fatalf("Transcript(%s, %d): %v", id, after, err)
 		}
@@ -278,7 +278,7 @@ func TestTranscriptPagesWithoutGapsOrRepeats(t *testing.T) {
 	}
 	// A page from the middle of a cache nobody filled starts at the same place.
 	m := v.manager()
-	page, err := m.Transcript(t.Context(), "wk-long", sent[41].Offset, 2)
+	page, err := m.Transcript(t.Context(), "wk-long", v1.TranscriptQuery{After: sent[41].Offset, Limit: 2})
 	if err != nil || !slices.Equal(ids(page.Events), []string{"43", "44"}) || !page.Truncated {
 		t.Errorf("from the middle: %v %v, %v", ids(page.Events), page.Truncated, err)
 	}
@@ -293,13 +293,13 @@ func TestTranscriptGrowsWithTheFile(t *testing.T) {
 	held := readFile(t, root, eventsName)
 	writeFile(t, root, eventsName, append(held, `{"id":"3"`...))
 	m := v.manager()
-	first, err := m.Transcript(t.Context(), "wk-grow", 0, 100)
+	first, err := m.Transcript(t.Context(), "wk-grow", v1.TranscriptQuery{After: 0, Limit: 100})
 	if err != nil || len(first.Events) != 2 || first.Truncated {
 		t.Fatalf("first = %+v, %v", first, err)
 	}
 	writeFile(t, root, eventsName, held)
 	v.append("wk-grow", textEvents(3, 1)...)
-	next, err := m.Transcript(t.Context(), "wk-grow", first.Next, 100)
+	next, err := m.Transcript(t.Context(), "wk-grow", v1.TranscriptQuery{After: first.Next, Limit: 100})
 	if err != nil || !slices.Equal(ids(next.Events), []string{"3"}) {
 		t.Errorf("next = %+v, %v", next, err)
 	}
@@ -313,7 +313,7 @@ func TestReplicasAnswerByteForByte(t *testing.T) {
 	v.worker("wk-pair", "lead-1", "pair", cluster.WorkerStatus{State: v1.RunWorking, LinkSeenAt: &seen})
 	linked, other := v.manager(), v.manager()
 	// Somebody is reading on one replica before the link uploads.
-	if _, err := linked.Transcript(t.Context(), "wk-pair", 0, 100); err != nil {
+	if _, err := linked.Transcript(t.Context(), "wk-pair", v1.TranscriptQuery{After: 0, Limit: 100}); err != nil {
 		t.Fatal(err)
 	}
 	huge := strings.Repeat("x", 300<<10)
@@ -338,7 +338,7 @@ func TestReplicasAnswerByteForByte(t *testing.T) {
 
 	answers := func(m *Manager) string {
 		t.Helper()
-		page, err := m.Transcript(t.Context(), "wk-pair", 0, 100)
+		page, err := m.Transcript(t.Context(), "wk-pair", v1.TranscriptQuery{After: 0, Limit: 100})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -382,7 +382,7 @@ func TestLiveTranscriptStopsWhereTheLinkHasGot(t *testing.T) {
 	if _, err := v.c.store.UpdateStatus(t.Context(), "wk-live", "", w.Status); err != nil {
 		t.Fatal(err)
 	}
-	page, err := v.manager().Transcript(t.Context(), "wk-live", 0, 100)
+	page, err := v.manager().Transcript(t.Context(), "wk-live", v1.TranscriptQuery{After: 0, Limit: 100})
 	if err != nil || !slices.Equal(ids(page.Events), []string{"1", "2"}) || page.Truncated {
 		t.Errorf("page = %v %v, %v", ids(page.Events), page.Truncated, err)
 	}
@@ -393,7 +393,7 @@ func TestAGapInTheLinkIsFilledFromTheVolume(t *testing.T) {
 	v.worker("wk-gap", "lead-1", "gap", cluster.WorkerStatus{State: v1.RunWorking})
 	m := v.manager()
 	v.append("wk-gap", textEvents(1, 1)...)
-	if _, err := m.Transcript(t.Context(), "wk-gap", 0, 100); err != nil {
+	if _, err := m.Transcript(t.Context(), "wk-gap", v1.TranscriptQuery{After: 0, Limit: 100}); err != nil {
 		t.Fatal(err)
 	}
 	v.append("wk-gap", textEvents(2, 1)...)
@@ -419,6 +419,13 @@ func TestADeletedWorkersTranscriptComesFromItsKeptVolume(t *testing.T) {
 		t.Errorf("the deleted run is still there: %v", err)
 	}
 	for name, replica := range map[string]*Manager{"the same replica": m, "a fresh one": v.manager()} {
+		own, err := replica.Transcript(t.Context(), id, v1.TranscriptQuery{Parent: "lead-1"})
+		if err != nil || !slices.Equal(ids(own.Events), ids(sent)) {
+			t.Errorf("%s: owner read %v, %v", name, ids(own.Events), err)
+		}
+		if _, err := replica.Transcript(t.Context(), id, v1.TranscriptQuery{Parent: "lead-2"}); !errors.Is(err, checkout.ErrNoRun) {
+			t.Errorf("%s: another lead read the kept transcript: %v", name, err)
+		}
 		if got := readAll(t, replica, id, 100); !slices.Equal(ids(got), ids(sent)) {
 			t.Errorf("%s read %v", name, ids(got))
 		}
@@ -450,7 +457,7 @@ func TestADeletedWorkersTranscriptComesFromItsKeptVolume(t *testing.T) {
 	if err := m.Delete(id, false); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, err := v.manager().Transcript(t.Context(), id, 0, 100); !errors.Is(err, checkout.ErrNoRun) {
+	if _, err := v.manager().Transcript(t.Context(), id, v1.TranscriptQuery{After: 0, Limit: 100}); !errors.Is(err, checkout.ErrNoRun) {
 		t.Errorf("after the volume went: %v", err)
 	}
 	if err := m.Delete(id, false); !errors.Is(err, checkout.ErrNoRun) {
@@ -518,7 +525,7 @@ func TestOnlyAFinishedOrGoneSandboxIsReadAroundIts(t *testing.T) {
 	v.c.sandboxes["wk-up"], v.c.sandboxes["wk-down"] = "restarting", "restarting"
 	v.c.mu.Unlock()
 	m := v.manager()
-	if _, err := m.Transcript(t.Context(), "wk-up", 0, 100); err == nil {
+	if _, err := m.Transcript(t.Context(), "wk-up", v1.TranscriptQuery{After: 0, Limit: 100}); err == nil {
 		t.Error("a running worker with a restarting pod was read some other way")
 	}
 	if got := readAll(t, m, "wk-down", 100); len(got) != 1 {

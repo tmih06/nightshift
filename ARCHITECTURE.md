@@ -445,11 +445,22 @@ without `keep`. A create looks for that mark both before and after making its
 `Worker`, so one that races such a delete is withdrawn, and a marked volume is
 never set up again.
 
+### Lead workers
+
+A lead is not a cluster object. It is the `parent` string on a Worker and the
+scope of a derived `workers` bearer token. `/v1/mcp` serves that lead six
+stateless tools over streamable HTTP: spawn, message, wait, get, list, and
+stop. The API server authenticates the token, wraps the runs backend in the
+token's parent scope, and the same backend methods serve the CLI, the REST
+routes, and the tools. Transcripts use the volume-backed reader above. Diffs are bounded reads
+from the worker sandbox. Worker watches use the Kubernetes `resourceVersion` as
+the resume cursor. See `docs/api.md` for the contract and its limits.
+
 Clusters upgrading from pre-existing
 PVC-annotation runs should drain or delete those plain runs via `/v1/runs`
 before upgrading `nightshiftd` and verify with
 `kubectl -n nightshift get pvc -l nightshift.dev/run` that none remain
-unmanaged. See `docs/api.md` for the contract and its limits.
+unmanaged.
 
 ## Operating the cluster
 

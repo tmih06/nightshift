@@ -36,6 +36,10 @@ const (
 	MaxTranscriptEvents = 100
 	// MaxTranscriptBytes bounds one transcript page's encoded events.
 	MaxTranscriptBytes = 64 << 10
+	// MaxDiffBytes bounds the patch a diff endpoint returns.
+	MaxDiffBytes = 256 << 10
+	// MaxWorkerWaitSeconds bounds one wait_for_workers call.
+	MaxWorkerWaitSeconds = 300
 )
 
 // RunSource is the git repository a run works on. Any host that serves git
@@ -151,6 +155,30 @@ type Run struct {
 	DiffStat string `json:"diffStat,omitempty"`
 	// Node is the Kubernetes node running the worker's sandbox.
 	Node string `json:"node,omitempty"`
+	// ResourceVersion is the Worker object's Kubernetes resourceVersion.
+	// A runs watch uses it as its resume cursor.
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	// UID is the Worker object's Kubernetes uid.
+	UID string `json:"uid,omitempty"`
+	// Deleted is set only on watch events for removed Workers.
+	Deleted bool `json:"deleted,omitempty"`
+}
+
+// RunDiff is a worker's git diff against its base. Stat is always the bounded
+// `git diff --stat`; Diff is the bounded patch when requested.
+type RunDiff struct {
+	Branch    string `json:"branch,omitempty"`
+	Stat      string `json:"stat"`
+	Diff      string `json:"diff,omitempty"`
+	Truncated bool   `json:"truncated"`
+}
+
+// TranscriptQuery selects a transcript page. Parent restricts the read to
+// that lead; an empty Parent allows any run.
+type TranscriptQuery struct {
+	After  int64
+	Limit  int
+	Parent string
 }
 
 // RunTranscript is one bounded page of a worker's committed events. After and

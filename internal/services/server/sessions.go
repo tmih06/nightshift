@@ -21,7 +21,6 @@ const threadLookEvery = time.Second
 
 func (s *Server) sessionRoutes() []route {
 	return []route{
-		{method: http.MethodGet, pattern: "/v1/runs/{id}/transcript", handle: s.runTranscript},
 		{method: http.MethodGet, pattern: "/v1/sessions", handle: s.listSessions},
 		{method: http.MethodGet, pattern: "/v1/sessions/{parent}/thread", handle: s.sessionThread},
 		{method: http.MethodGet, pattern: "/v1/sessions/{parent}/thread/events", handle: s.watchThread},
@@ -29,7 +28,7 @@ func (s *Server) sessionRoutes() []route {
 }
 
 func (s *Server) runTranscript(w http.ResponseWriter, r *http.Request) error {
-	sessions, err := need(s.cfg.Sessions, "transcripts")
+	runs, err := s.runsFor(r)
 	if err != nil {
 		return err
 	}
@@ -43,7 +42,7 @@ func (s *Server) runTranscript(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	page, err := sessions.Transcript(r.Context(), r.PathValue("id"), after, limit)
+	page, err := runs.Transcript(r.Context(), r.PathValue("id"), v1.TranscriptQuery{After: after, Limit: limit})
 	if err != nil {
 		return fmt.Errorf("transcript: %w", err)
 	}
@@ -100,7 +99,7 @@ func (s *Server) watchThread(w http.ResponseWriter, r *http.Request) error {
 	}
 	tick := time.NewTicker(threadLookEvery)
 	defer tick.Stop()
-	feed := &threadFeed{out: out}
+	feed := &threadFeed{out: out, keepAlive: s.cfg.StreamKeepAlive}
 	for {
 		if err := feed.send(thread); err != nil {
 			log.Debug("the thread's follower left", "parent", parent, "err", err)
@@ -133,9 +132,10 @@ func awaitLook(ctx context.Context, tick <-chan time.Time, now bool) bool {
 
 // threadFeed is what one follower of a thread has been sent.
 type threadFeed struct {
-	out    *stream
-	people []byte
-	wrote  time.Time
+	out       *stream
+	people    []byte
+	wrote     time.Time
+	keepAlive time.Duration
 }
 
 // send writes thread if it says something new, and otherwise keeps the stream
@@ -149,7 +149,7 @@ func (f *threadFeed) send(thread v1.SessionThread) error {
 	case len(thread.Entries) > 0 || !bytes.Equal(people, f.people):
 		f.people, f.wrote = people, time.Now()
 		return f.out.eventWithID("thread", thread.Next, thread)
-	case time.Since(f.wrote) >= runKeepAlive:
+	case time.Since(f.wrote) >= f.keepAlive:
 		f.wrote = time.Now()
 		return f.out.keepAlive()
 	}

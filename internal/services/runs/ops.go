@@ -117,6 +117,13 @@ type clusterWorkerStore struct {
 	kc *cluster.KubeClient
 }
 
+func (s *clusterWorkerStore) WatchWorkerChanges(ctx context.Context, after string, send func(cluster.WorkerChange) error) error {
+	if err := s.kc.WatchWorkerChanges(ctx, after, send); err != nil {
+		return fmt.Errorf("watch Worker resources: %w", err)
+	}
+	return nil
+}
+
 func (s *clusterWorkerStore) List(ctx context.Context) ([]cluster.Worker, error) {
 	items, err := s.kc.ListWorkers(ctx)
 	if err != nil {
