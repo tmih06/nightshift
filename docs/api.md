@@ -181,7 +181,7 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`,
   returns the existing message with its original `seq`. Optional `parent` and
   `name` fields give a worker a deterministic DNS-1123 name and let callers
   filter `GET /v1/runs?parent=...`.
-- **The link.** Each resident worker runs `ompig-slim durable link` beside its
+- **The link.** Each resident worker runs `ompig-nightshift-worker link` beside its
   agent, which calls `POST /v1/link/{worker}`. It is not for frontends: it
   takes that worker's own token, not the API token, and sandboxes reach it only
   as `https://nightshiftd.link.internal` through the egress proxy. The sandbox

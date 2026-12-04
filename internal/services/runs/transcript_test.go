@@ -634,7 +634,7 @@ func TestReplacedPodIsResumedNotFailed(t *testing.T) {
 	launches := v.c.launchCount["sbx-wk-lost"]
 	script := v.c.launchScripts["sbx-wk-lost"]
 	v.c.mu.Unlock()
-	if launches != 1 || !strings.Contains(script, "durable resume --resident") {
+	if launches != 1 || !strings.Contains(script, "durable enable --extension nightshift-worker@1") || !strings.Contains(script, "durable resume --state") {
 		t.Errorf("%d launches of %q", launches, script)
 	}
 }

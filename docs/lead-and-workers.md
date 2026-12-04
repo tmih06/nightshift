@@ -268,10 +268,10 @@ limit once workers spread:
    status receipt. The next inbox message is the answer.
 3. **Status that names the turn.** `durable status` adds `turn`, `waiting`,
    `question`, the last admitted `seq`, and the events-file offset.
-4. **The link.** `ompig-slim durable link --state DIR --url URL`, or a
-   separate binary in the image, that moves inbox messages to the control
-   file and events to `nightshiftd`. It is ompig-slim's only network peer
-   besides model providers.
+4. **The link.** `ompig-nightshift-worker link` moves inbox messages to the
+   control file and sends committed events to `nightshiftd`. The separate
+   binary carries the worker tools. Nightshift selects `nightshift-worker@1`
+   when it starts a workdesk.
 5. **A Nightshift extension for the lead** (Phase 2): the six tools above as
    native tools, with watch events delivered as task notifications.
 

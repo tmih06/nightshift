@@ -392,7 +392,7 @@ and the Lease over HTTPS with zero `kubectl` processes, shares rate-limited
 status execs while a worker is active, and runs zero status execs while a
 resident worker is idle in `waiting`.
 
-A resident worker also dials out. `ompig-slim durable link` runs beside the
+A resident worker also dials out. `ompig-nightshift-worker link` runs beside the
 agent and long-polls `POST /v1/link/{worker}` on the API, through the one
 internal host the egress proxy routes, `nightshiftd.link.internal`. Inbox
 messages go in, events and status come out, and while the link has been heard

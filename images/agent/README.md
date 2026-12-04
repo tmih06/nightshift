@@ -21,8 +21,14 @@ The build verifies the agent's version by running its command and stamps it
 into `/etc/nightshift-agent` as `<agent> <semver>` for the dashboard to read.
 npm packages may execute their install scripts at build time; the agy,
 ompig-slim, and devin downloads are checked against the checksum each
-release publishes. No credentials are baked into the images; supply provider
-credentials or log in at runtime.
+release publishes. The ompig-slim image also installs `ompig-nightshift-worker`
+from the same release and verifies its checksum and `nightshift-worker@1`
+identity. Release the worker archive before upgrading the Nightshift image or
+controller. Use the [workdesk upgrade and rollback guide](https://github.com/tmih06/ompig-slim/blob/main/docs/nightshift-worker.md#upgrade-an-existing-workdesk)
+before resuming existing workers on the new image.
+
+No credentials are baked into the images. Supply provider credentials or log in
+at runtime.
 
 ## Adding an agent
 
