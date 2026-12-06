@@ -813,7 +813,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	errs := make(chan error, 3)
 	// Start primary reader and wait until its exec is actually in flight.
 	wg.Go(func() {
-		_, err := reader.Read(context.Background(), "wk-1", "sbx-1", "/work")
+		_, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work")
 		errs <- err
 	})
 	<-started
@@ -823,7 +823,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancelDone := make(chan error, 1)
 	go func() {
-		_, err := reader.Read(cancelCtx, "wk-1", "sbx-1", "/work")
+		_, err := reader.Read(cancelCtx, ompigWorker(t), "wk-1", "sbx-1", "/work")
 		cancelDone <- err
 	}()
 	pause(context.Background(), 15*time.Millisecond)
@@ -835,7 +835,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	// Additional concurrent callers join the same in-flight exec.
 	for range 2 {
 		wg.Go(func() {
-			_, err := reader.Read(context.Background(), "wk-1", "sbx-1", "/work")
+			_, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work")
 			errs <- err
 		})
 	}
@@ -852,7 +852,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 		t.Fatalf("concurrent reads triggered %d execs, want 1", got)
 	}
 	// Cached read within interval spawns 0 execs.
-	if _, err := reader.Read(context.Background(), "wk-1", "sbx-1", "/work"); err != nil {
+	if _, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -860,7 +860,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	}
 	// Invalidate forces a fresh exec.
 	reader.Invalidate("wk-1")
-	if _, err := reader.Read(context.Background(), "wk-1", "sbx-1", "/work"); err != nil {
+	if _, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.Load(); got != 2 {
@@ -882,7 +882,10 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	script := residentAgentScript(work, "wk-test", "anthropic/claude-sonnet-5-5", "https://nightshiftd.link.internal/v1/link/wk-test", v1.LinkPlaceholder("wk-test", "token"))
+	script := residentAgentScript(residentLaunchSpec{
+		worker: ompigWorker(t), dir: work, id: "wk-test", model: "anthropic/claude-sonnet-5-5",
+		linkURL: "https://nightshiftd.link.internal/v1/link/wk-test", linkPlaceholder: v1.LinkPlaceholder("wk-test", "token"),
+	})
 	if err := os.WriteFile(filepath.Join(dir, scriptFile), []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -929,7 +932,10 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	}
 
 	// With no token to send, no link is started.
-	unlinked := residentAgentScript(work, "wk-test", "anthropic/claude-sonnet-5-5", "https://nightshiftd.link.internal/v1/link/wk-test", "")
+	unlinked := residentAgentScript(residentLaunchSpec{
+		worker: ompigWorker(t), dir: work, id: "wk-test", model: "anthropic/claude-sonnet-5-5",
+		linkURL: "https://nightshiftd.link.internal/v1/link/wk-test",
+	})
 	if err := os.WriteFile(filepath.Join(dir, scriptFile), []byte(unlinked), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1459,7 +1465,7 @@ func TestPruneDeletedPreservesConcurrentCreateAndClearsReaderCache(t *testing.T)
 
 	readDone := make(chan error, 1)
 	go func() {
-		_, err := m.reader.Read(context.Background(), "wk-gone", "sbx-wk-gone", "/work")
+		_, err := m.reader.Read(context.Background(), ompigWorker(t), "wk-gone", "sbx-wk-gone", "/work")
 		readDone <- err
 	}()
 	<-started

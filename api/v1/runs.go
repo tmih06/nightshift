@@ -62,8 +62,14 @@ type RunRequest struct {
 	Source RunSource `json:"source"`
 	// Prompt is the task, in the words the agent is given.
 	Prompt string `json:"prompt"`
-	// Pool is the warm pool whose template and agent the run uses.
-	Pool string `json:"pool"`
+	// Pool is the warm pool whose template and agent the run uses. It may be
+	// left out when Agent names the agent instead.
+	Pool string `json:"pool,omitempty"`
+	// Agent names the coding agent to run on, as its warm pool is named
+	// without "-pool": the server picks that agent's pool. Pool wins when both
+	// are given. A resident request that names neither gets the server's
+	// default worker agent.
+	Agent string `json:"agent,omitempty"`
 	// Model is passed to the agent. Empty uses its default.
 	Model string `json:"model,omitempty"`
 	// ExternalRef is the caller's own name for the work, such as a ticket ID.
@@ -257,9 +263,10 @@ func (r RunRequest) Problem() string {
 	if why := r.Source.problem(); why != "" {
 		return why
 	}
+	if why := r.targetProblem(); why != "" {
+		return why
+	}
 	switch {
-	case r.Pool == "":
-		return "pool is required"
 	case strings.TrimSpace(r.Prompt) == "":
 		return "prompt is required"
 	case len(r.Prompt) > MaxPrompt || strings.ContainsRune(r.Prompt, 0):
@@ -268,6 +275,17 @@ func (r RunRequest) Problem() string {
 		return "model is not a model name"
 	}
 	return r.limitProblem()
+}
+
+// targetProblem is why the request names nowhere to run, or "" when it does.
+func (r RunRequest) targetProblem() string {
+	switch {
+	case r.Pool == "" && r.Agent == "" && !r.Resident:
+		return "pool or agent is required"
+	case r.Agent != "" && (len(r.Agent) > maxModelNameLength || !modelName.MatchString(r.Agent)):
+		return "agent is not an agent name"
+	}
+	return ""
 }
 
 func (r RunRequest) limitProblem() string {

@@ -68,9 +68,9 @@ jobs:
           version=$(images/agent/agent.sh latest "$AGENT")
           command=$(images/agent/agent.sh command "$AGENT")
           docker build -t nightshift-base:local images/base
-          docker build --build-arg AGENT="$AGENT" --build-arg AGENT_VERSION="$version" -t nightshift-test images/agent
+          docker build --build-context nightshift=. --build-arg AGENT="$AGENT" --build-arg AGENT_VERSION="$version" -t nightshift-test images/agent
           docker run --rm nightshift-test "$command" --version
-          docker run --rm nightshift-test bash -c 'test "$(id -un)" = node && fd --version && rg --version && python3 --version && node --version && git --version && hc --version'
+          docker run --rm nightshift-test bash -c 'test "$(id -un)" = node && test -x /usr/local/bin/nightshift-acp-worker && fd --version && rg --version && python3 --version && node --version && git --version && hc --version'
 
   commit-convention:
     name: Commit subjects
@@ -104,7 +104,7 @@ jobs:
       - name: Build and load the sandbox image
         run: |
           docker build -t nightshift-base:local images/base
-          docker build -t nightshift-agent:0.1.0 images/agent
+          docker build --build-context nightshift=. -t nightshift-agent:0.1.0 images/agent
           kind load docker-image nightshift-agent:0.1.0 --name agent-sandbox
       - name: Install agent-sandbox v1.0.11
         run: |

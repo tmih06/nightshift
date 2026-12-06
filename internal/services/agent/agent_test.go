@@ -132,3 +132,35 @@ func TestCommandsAreEveryCLIOnce(t *testing.T) {
 		t.Errorf("a CLI is listed twice: %v", cmds)
 	}
 }
+
+// A lead's request that names no agent still gets one, and every worker agent
+// can say how its worker is hosted: without a program the controller has
+// nothing to start.
+func TestTheDefaultWorkerIsAWorker(t *testing.T) {
+	a, ok := ByName(DefaultWorker)
+	if !ok || a.Worker == nil {
+		t.Fatalf("the default worker agent %q is not a worker agent", DefaultWorker)
+	}
+	for _, w := range Workers() {
+		if w.Worker.Program == "" {
+			t.Errorf("worker agent %s names no worker program", w.Name)
+		}
+		if w.Pool() != w.Name+"-pool" {
+			t.Errorf("worker agent %s has pool %q", w.Name, w.Pool())
+		}
+	}
+}
+
+func TestWorkersAreTheAgentsThatCanBeWorkers(t *testing.T) {
+	workers := Workers()
+	names := make([]string, 0, len(workers))
+	for i := range workers {
+		names = append(names, workers[i].Name)
+	}
+	if !slices.Contains(names, DefaultWorker) {
+		t.Errorf("Workers() = %v, want it to hold %s", names, DefaultWorker)
+	}
+	if _, ok := ByName("no-such-agent"); ok {
+		t.Error("ByName found an agent that is not catalogued")
+	}
+}

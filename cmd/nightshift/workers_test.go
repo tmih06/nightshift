@@ -348,20 +348,29 @@ func TestWorkersSpawnPostsAResidentWorker(t *testing.T) {
 		t.Fatalf("decode create body: %v", err)
 	}
 	if req.Source.CloneURL != "https://github.com/acme/repo.git" || req.Prompt != "fix the tests" ||
-		req.Pool != "ompig-slim-pool" || !req.Resident || req.Name != "build" || req.Parent != "lead" ||
+		req.Pool != "" || req.Agent != "" || !req.Resident || req.Name != "build" || req.Parent != "lead" ||
 		req.Model != "openai/gpt-5" {
 		t.Fatalf("create request = %#v", req)
 	}
 }
 
-func TestWorkersSpawnRejectsAnotherAgent(t *testing.T) {
+// The server knows which agents run as workers, so the CLI names one and does
+// not judge it.
+func TestWorkersSpawnNamesTheAgentForTheServerToPlace(t *testing.T) {
 	server, fake := newWorkerAPIServer(t)
-	_, err := runWorkerCommand(t, server, "spawn", "--repo", "https://github.com/acme/repo.git", "--task", "x", "--agent", "claude")
-	if err == nil || !strings.Contains(err.Error(), "only ompig-slim") {
-		t.Fatalf("spawn error = %v", err)
+	if _, err := runWorkerCommand(t, server, "spawn", "--repo", "https://github.com/acme/repo.git", "--task", "x", "--agent", "devin"); err != nil {
+		t.Fatalf("spawn: %v", err)
 	}
-	if len(fake.recorded()) != 0 {
-		t.Fatal("a rejected spawn reached the API")
+	calls := fake.recorded()
+	if len(calls) != 1 {
+		t.Fatalf("calls = %#v", calls)
+	}
+	var req v1.RunRequest
+	if err := json.Unmarshal([]byte(calls[0].body), &req); err != nil {
+		t.Fatalf("decode create body: %v", err)
+	}
+	if req.Agent != "devin" || req.Pool != "" {
+		t.Fatalf("create request = %#v", req)
 	}
 }
 

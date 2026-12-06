@@ -30,6 +30,9 @@ const module = "github.com/tmih06/nightshift/"
 func services() map[string][]string {
 	return map[string][]string{
 		"internal/services/agent": {},
+		// The worker program for ACP agents: its own program, a leaf like the
+		// egress proxy. It imports only the contract.
+		"internal/services/acpworker": {},
 		// nightshift-auth: its own program, a leaf like the egress proxy.
 		"internal/services/auth":           {"internal/services/auth/providers"},
 		"internal/services/auth/providers": {},

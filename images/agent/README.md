@@ -47,7 +47,10 @@ pool will be. `agent.sh` reads it; nothing else in the image build changes.
 2. Add a `boot.sh` beside it if the sandbox must prepare the agent at start,
    such as turning approvals off. `k8s/warmpool.sh` inlines it.
 3. Add the agent to `internal/services/agent/catalogue.go`: its label, the
-   words that name its pools, its models, and its unattended task command.
+   words that name its pools, its models, and its unattended task command. To
+   let it run as a resident worker for a lead, give it a `Worker` too, naming
+   the program in its image that answers the worker contract
+   (`docs/lead-and-workers.md`, "The worker contract"). Nothing else changes.
 4. Run `make warmpool`, and allow the agent's API hosts in `k8s/egress.yaml`.
 
 `go test ./internal/...` fails until the directory, the catalogue, and
@@ -74,7 +77,10 @@ local builds, build `images/base` and `images/agent`, load each image into
 kind, and change the corresponding template to use its local tag and
 `IfNotPresent`. The agent Dockerfile defaults to Pi 1.5.2; set `AGENT` and
 `AGENT_VERSION` for another agent, and `BASE_IMAGE` to select a base. Build
-for the node's architecture.
+for the node's architecture, and from the repository root pass
+`--build-context nightshift=.`: every agent image carries
+`nightshift-acp-worker`, the worker program for agents that speak ACP, built
+from that source.
 
 The workspace, agent configuration, and Herdr state are ephemeral by default.
 Each agent pod defaults to a 2Gi memory limit; heavier

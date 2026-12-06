@@ -27,10 +27,6 @@ const (
 	defaultParent = "lead"
 	// parentUsage is the shared --parent flag's help.
 	parentUsage = "lead identity"
-	// ompigSlimAgent is the only agent phase 1 workers run.
-	ompigSlimAgent = "ompig-slim"
-	// ompigSlimPool is its warm pool.
-	ompigSlimPool = "ompig-slim-pool"
 	// watchBackoff is how long a wait pauses before connecting its watch
 	// again, so a stream the server keeps ending cannot spin.
 	watchBackoff = 500 * time.Millisecond
@@ -115,7 +111,7 @@ func workersSpawn(ctx context.Context, o options, args []string) error {
 	fs.StringVar(&repo, "repo", "", "repository clone URL (required)")
 	fs.StringVar(&task, "task", "", "task for the worker (required)")
 	fs.StringVar(&name, "name", "", "deterministic worker name")
-	fs.StringVar(&agent, "agent", ompigSlimAgent, "worker agent")
+	fs.StringVar(&agent, "agent", "", "worker agent (default: the server's)")
 	fs.StringVar(&model, "model", "", "provider/model")
 	fs.StringVar(&branch, "branch", "", "branch to work on")
 	fs.StringVar(&parent, "parent", parent, parentUsage)
@@ -129,9 +125,6 @@ func workersSpawn(ctx context.Context, o options, args []string) error {
 	if repo == "" || task == "" {
 		return errors.New("workers spawn requires --repo and --task")
 	}
-	if agent != ompigSlimAgent {
-		return fmt.Errorf("workers support only %s in this phase, not %q", ompigSlimAgent, agent)
-	}
 	api, err := workerClient(w)
 	if err != nil {
 		return err
@@ -140,7 +133,7 @@ func workersSpawn(ctx context.Context, o options, args []string) error {
 	defer cancel()
 	run, err := api.CreateRun(ctx, v1.RunRequest{
 		Source: v1.RunSource{CloneURL: repo, Branch: branch},
-		Prompt: task, Pool: ompigSlimPool, Model: model,
+		Prompt: task, Agent: agent, Model: model,
 		Name: name, Parent: parent, Resident: true,
 	})
 	if err != nil {

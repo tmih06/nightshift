@@ -10,6 +10,7 @@ import (
 	"time"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/services/checkout"
 )
 
 // The six worker tools are everything a lead can do. Their results are text
@@ -32,9 +33,7 @@ const (
 
 	defaultWaitSeconds = 60
 
-	ompigSlimAgent = "ompig-slim"
-	ompigSlimPool  = "ompig-slim-pool"
-	defaultParent  = "lead"
+	defaultParent = "lead"
 )
 
 // bounded is the one encoder every tool result is written through. Writes
@@ -213,9 +212,10 @@ func spawnTool() mcpTool {
 				"and works on the task without asking for approvals. Returns the worker's id at once; the worker " +
 				"runs in the background. Spawning again with the same name returns the same worker.",
 			InputSchema: objectSchema([]string{"repo", "task"}, map[string]schemaProp{
-				"repo":    prop("The repository's https clone address, without credentials."),
-				"task":    prop("The task, in the words the agent is given."),
-				"agent":   prop("The coding agent harness. Only ompig-slim is supported; omit it."),
+				"repo": prop("The repository's https clone address, without credentials."),
+				"task": prop("The task, in the words the agent is given."),
+				"agent": prop("The coding agent that runs the worker: " + strings.Join(checkout.WorkerAgents(), ", ") +
+					". Empty uses " + checkout.DefaultWorkerAgent() + "."),
 				"model":   prop("The model passed to the agent. Empty uses its default."),
 				"name":    prop("A short handle for the worker under its lead. Reusing it returns the same worker instead of starting a second one."),
 				"branch":  prop("The branch the worker works on. Empty names one after the worker."),
@@ -357,13 +357,10 @@ func (l lead) spawnWorker(_ context.Context, out *bounded, args json.RawMessage)
 	if in.Cluster != "" && in.Cluster != l.cluster {
 		return say("cluster %q is not available: this server runs workers only on its own cluster %q", in.Cluster, l.cluster)
 	}
-	if in.Agent != "" && in.Agent != ompigSlimAgent {
-		return say("agent %q is not supported: this phase runs ompig-slim workers only; omit agent", in.Agent)
-	}
 	req := v1.RunRequest{
 		Source:   v1.RunSource{CloneURL: in.Repo, Branch: in.Branch},
 		Prompt:   in.Task,
-		Pool:     ompigSlimPool,
+		Agent:    in.Agent,
 		Model:    in.Model,
 		Name:     in.Name,
 		Parent:   l.parentOr(in.Parent),

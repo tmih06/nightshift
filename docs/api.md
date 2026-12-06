@@ -301,6 +301,12 @@ JSON-RPC message per POST and exposes six tools: `spawn_worker`,
 `stop_worker`. `wait_for_workers` blocks up to 300 seconds. Tool results are
 bounded so a lead can keep them in context.
 
+`spawn_worker` and `POST /v1/runs` take an `agent`: the agent's name, as its
+warm pool is named without `-pool`. The server picks that agent's pool, and
+a resident request that names none runs on the server's default worker agent.
+An agent that cannot host a resident worker is refused with the agents that
+can. `pool` still works and wins when both are given.
+
 `GET /v1/runs/watch?parent=&after=` streams Kubernetes Worker changes. With no
 cursor, the stream starts with a snapshot and a `bookmark` event. Each `run`
 event uses the Worker object's `resourceVersion` as its SSE `id`. Removed

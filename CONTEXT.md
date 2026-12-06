@@ -117,7 +117,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   behind `cmd/nightshift-auth` (one file per agent's sign-in under
   `auth/providers`), and `egress` is the
   library behind `cmd/egress-proxy`, the standalone outbound egress +
-  secret-injection proxy. `manifest` pins the cluster manifests' resource
+  secret-injection proxy. `acpworker` is the library behind
+  `cmd/nightshift-acp-worker`, the worker program that hosts any ACP agent
+  (Devin) behind the worker contract; it is a leaf that imports only `api/v1`
+  and is built into every agent image. `manifest` pins the cluster manifests' resource
   budget in its tests. The services log through charm's log.
 - The frontend: `internal/tui/app` is the root model: it draws the tab bar and
   routes input to the active tab. `dashboard` is the Pods tab, `accountsview`
@@ -150,6 +153,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   control and credential-isolation proxies for coding agent sandboxes.
   `docs/lead-and-workers.md` surveys MCP, A2A, and ACP and proposes how a
   lead agent orchestrates worker agents through Nightshift.
+  `docs/e2b-and-boat.md` compares the E2B sandbox platform and boat.dev, a
+  hosted cloud-VM sandbox service, with Nightshift.
 - `scripts/quality/`, `.golangci.yml`, and `.semgrep/` are the quality gate,
   run with `make gate` locally, by the agent Stop hook in
   `.agents/settings.json`, and in `.github/workflows/quality-gate.yml`.
