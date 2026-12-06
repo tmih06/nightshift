@@ -117,6 +117,13 @@ func (*fakeAccounts) SetMapping(context.Context, string, v1.CustomMappingInput) 
 }
 func (*fakeAccounts) RemoveMapping(context.Context, string) error { return nil }
 
+func (*fakeAccounts) Roles(context.Context) ([]v1.Role, error) {
+	return []v1.Role{{Name: "task", Agent: "devin", Model: "swe-2-1", Effort: "max"}}, nil
+}
+func (*fakeAccounts) SetRoles(_ context.Context, roles []v1.Role) ([]v1.Role, error) {
+	return roles, nil
+}
+
 func (*fakeAccounts) Fleet(context.Context, ...string) (v1.Fleet, error) { return v1.Fleet{}, nil }
 func (*fakeAccounts) PodLogs(context.Context, string, string, int) ([]string, error) {
 	return nil, nil
@@ -195,7 +202,9 @@ func TestTabCyclesTheTabsBothWays(t *testing.T) {
 		{"tab", TabGitHub},
 		{"tab", TabAccounts},
 		{"tab", TabSessions},
+		{"tab", TabRoles},
 		{"tab", TabSandboxes},
+		{"shift+tab", TabRoles},
 		{"shift+tab", TabSessions},
 		{"shift+tab", TabAccounts},
 		{"shift+tab", TabGitHub},
@@ -407,6 +416,7 @@ func TestTheSessionsTabShowsAThreadOnceOpened(t *testing.T) {
 	if svc.lists != 0 {
 		t.Fatalf("listed sessions %d times before the tab was opened", svc.lists)
 	}
+	m = press(m, "shift+tab")               // Roles
 	next, cmd := m.Update(key("shift+tab")) // Sessions
 	m = run(t, asModel(t, next), cmd)
 	if m.active != TabSessions || svc.lists != 1 {
@@ -418,13 +428,33 @@ func TestTheSessionsTabShowsAThreadOnceOpened(t *testing.T) {
 			t.Errorf("the Sessions tab does not show %q:\n%s", want, body)
 		}
 	}
-	next, cmd = m.Update(key("tab")) // Pods, which ends the stream
-	if got := run(t, asModel(t, next), cmd); got.active != TabSandboxes {
+	next, cmd = m.Update(key("tab")) // Roles, which ends the stream
+	if got := run(t, asModel(t, next), cmd); got.active != TabRoles {
 		t.Errorf("tab left the Sessions tab for %d", got.active)
 	}
 	select {
 	case <-svc.ended:
 	case <-time.After(5 * time.Second):
 		t.Error("the stream stayed open behind another tab")
+	}
+}
+
+func TestTheRolesTabShowsTheMappingOnceOpened(t *testing.T) {
+	m, _ := newModel(t)
+	next, cmd := m.Update(key("shift+tab")) // Roles
+	m = run(t, asModel(t, next), cmd)
+	if m.active != TabRoles {
+		t.Fatalf("active = %d, want the Roles tab", m.active)
+	}
+	body := strings.Join(frame(m)[barHeight:], "\n")
+	for _, want := range []string{"task", "devin", "swe-2-1", "max", "a add"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Roles tab does not show %q:\n%s", want, body)
+		}
+	}
+	// Its dialog holds the keyboard, so tab walks the form, not the tab bar.
+	m = press(m, "a")
+	if m = press(m, "tab"); m.active != TabRoles {
+		t.Errorf("tab left the Roles tab while its dialog was open (active = %d)", m.active)
 	}
 }

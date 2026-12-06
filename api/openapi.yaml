@@ -218,6 +218,43 @@ paths:
             text/event-stream:
               schema: {$ref: "#/components/schemas/CheckoutEvent"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/roles:
+    get:
+      tags: [runs]
+      operationId: getRoles
+      summary: The mapping from a lead's roles to agents, models, and efforts.
+      description: |
+        Needs the `runs` capability. A lead names a role when it spawns a
+        worker; this mapping, which the user owns, says which agent, model, and
+        effort run it. Until the user sets one, it is the cluster's starting
+        mapping. The first role is the one a spawn that names none gets.
+      responses:
+        "200":
+          description: The mapping.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Roles"}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [runs]
+      operationId: setRoles
+      summary: Replace the role mapping.
+      description: |
+        Takes effect on the next spawn, with no restart. Every role must run on
+        an agent that can host a resident worker. A workers token cannot call
+        this: the mapping is the user's, not the lead's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Roles"}
+      responses:
+        "200":
+          description: The mapping now kept.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Roles"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/runs:
     post:
       tags: [runs]
@@ -1324,6 +1361,22 @@ components:
           description: The Worker object's Kubernetes resourceVersion, a watch resume cursor.
         uid: {type: string, description: The Worker object's Kubernetes uid.}
         deleted: {type: boolean, description: True only on a watch event for a removed Worker.}
+    Role:
+      type: object
+      required: [name, agent, model]
+      properties:
+        name: {type: string, description: "The role as a lead spells it: a lowercase identifier."}
+        agent: {type: string, description: The coding agent that runs the worker. It must be able to host a resident worker.}
+        model: {type: string, description: The model, or its family, as the agent's CLI knows it.}
+        effort: {type: string, description: "The reasoning effort, appended to the model as the CLI spells it (swe-2-1 at max is swe-2-1-max)."}
+        note: {type: string, description: What the role is for.}
+    Roles:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          items: {$ref: "#/components/schemas/Role"}
     Runs:
       type: object
       required: [runs]

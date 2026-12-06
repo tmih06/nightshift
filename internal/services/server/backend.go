@@ -60,6 +60,13 @@ type Runs interface {
 	Delete(id string, keep bool) error
 }
 
+// Roles is the user's mapping from a lead's roles to agents, models, and
+// efforts. A change applies to the next spawn.
+type Roles interface {
+	Roles(ctx context.Context) ([]v1.Role, error)
+	SetRoles(ctx context.Context, roles []v1.Role) error
+}
+
 // Sessions reads what the workers of a session committed.
 type Sessions interface {
 	Sessions(ctx context.Context) ([]v1.Session, error)

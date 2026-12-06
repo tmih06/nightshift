@@ -301,7 +301,16 @@ JSON-RPC message per POST and exposes six tools: `spawn_worker`,
 `stop_worker`. `wait_for_workers` blocks up to 300 seconds. Tool results are
 bounded so a lead can keep them in context.
 
-`spawn_worker` and `POST /v1/runs` take an `agent`: the agent's name, as its
+`spawn_worker` takes a `role` and no agent or model. The user owns the
+mapping from each role to an agent, a model, and an effort: `GET /v1/roles`
+reads it and `PUT /v1/roles` replaces it (a full token only, never a lead's
+workers token), or `nightshift roles list|set|remove` does the same from a
+shell, or the Roles tab of the TUI. It is kept in the `nightshift-roles` ConfigMap and read on every call,
+so a change applies to the next spawn with nothing restarted, and the tool's
+own list of roles follows it. A cluster starts with one `task` role; the first
+role is the one a spawn that names none gets, and a call that passes `agent`
+or `model` is refused. `POST /v1/runs`
+still takes an `agent`: the agent's name, as its
 warm pool is named without `-pool`. The server picks that agent's pool, and
 a resident request that names none runs on the server's default worker agent.
 An agent that cannot host a resident worker is refused with the agents that

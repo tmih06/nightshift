@@ -109,9 +109,24 @@ func logTo(path string) (closeLog func(), err error) {
 	}, nil
 }
 
+// subcommand runs the command o.args names, one that is not the TUI, and
+// says whether it named one.
+func subcommand(o options) (bool, error) {
+	if len(o.args) == 0 {
+		return false, nil
+	}
+	switch o.args[0] {
+	case "workers":
+		return true, runWorkers(o, o.args[1:])
+	case "roles":
+		return true, runRoles(o, o.args[1:])
+	}
+	return false, nil
+}
+
 func run(o options) error {
-	if len(o.args) > 0 && o.args[0] == "workers" {
-		return runWorkers(o, o.args[1:])
+	if ran, err := subcommand(o); ran {
+		return err
 	}
 	var start *zgh.PRRef
 	if o.openPR != "" {

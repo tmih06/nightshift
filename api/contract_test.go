@@ -49,6 +49,8 @@ func schemaTypes() map[string]reflect.Type {
 		"LinkMessage":        reflect.TypeFor[v1.LinkMessage](),
 		"LinkResponse":       reflect.TypeFor[v1.LinkResponse](),
 		"Run":                reflect.TypeFor[v1.Run](),
+		"Role":               reflect.TypeFor[v1.Role](),
+		"Roles":              reflect.TypeFor[v1.Roles](),
 		"Runs":               reflect.TypeFor[v1.Runs](),
 		"Volume":             reflect.TypeFor[v1.Volume](),
 		"Volumes":            reflect.TypeFor[v1.Volumes](),

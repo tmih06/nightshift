@@ -202,7 +202,7 @@ log unless asked for.
 
 | Tool | Does | Returns |
 | --- | --- | --- |
-| `spawn_worker` | `repo`, `task`, optional `agent`, `model`, `name`, `branch`, `cluster`. Nightshift picks the node, pool, clone, branch, credentials, timeout, and idempotency key | `id` at once |
+| `spawn_worker` | `repo`, `task`, optional `role`, `name`, `branch`, `cluster`. The role picks the agent, model, and effort from the user's own mapping (`nightshift roles`, `GET`/`PUT /v1/roles`), read on every call; Nightshift picks the node, pool, clone, branch, credentials, timeout, and idempotency key | `id` at once |
 | `message_worker` | Steers or answers a worker | The message's `seq` |
 | `wait_for_workers` | Blocks up to `timeout` (at most 300 s) until any, or all, of the named workers wait, finish, fail, or move | Each changed worker's state, question or report, and progress |
 | `get_worker` | `view`: `summary`, `transcript` (paged), or `diff` | That view, bounded |

@@ -177,7 +177,7 @@ func TestOpenRepoViewRenders3PanesAndPreservesStateAcrossTabs(t *testing.T) {
 	if m.active != TabAccounts {
 		t.Fatalf("active = %v, want TabAccounts", m.active)
 	}
-	m = press(m, "tab", "tab", "tab")
+	m = press(m, "tab", "tab", "tab", "tab")
 	if m.active != TabGitHub || m.ghScreen != ghScreenRepos {
 		t.Fatalf("active=%v ghScreen=%v, want TabGitHub + ghScreenRepos", m.active, m.ghScreen)
 	}

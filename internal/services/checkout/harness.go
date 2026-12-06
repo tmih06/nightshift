@@ -110,5 +110,25 @@ func WorkerAgents() []string {
 	return names
 }
 
+// DefaultWorkerRoles is the role mapping a cluster starts with, before its
+// user sets one.
+func DefaultWorkerRoles() []v1.Role { return agent.DefaultRoles() }
+
+// RolesProblem is why a mapping cannot be kept, or "" when it can: beyond
+// the contract's own checks, every role must run on an agent that can host a
+// resident worker.
+func RolesProblem(roles v1.Roles) string {
+	if why := roles.Problem(); why != "" {
+		return why
+	}
+	for _, r := range roles.Roles {
+		if _, ok := WorkerPool(r.Agent); !ok {
+			return fmt.Sprintf("role %q runs on %q, which cannot host a worker; the agents that can are %s",
+				r.Name, r.Agent, strings.Join(WorkerAgents(), ", "))
+		}
+	}
+	return ""
+}
+
 // DefaultWorkerAgent is the worker agent a request that names none gets.
 func DefaultWorkerAgent() string { return agent.DefaultWorker }

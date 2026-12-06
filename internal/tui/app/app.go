@@ -17,10 +17,14 @@ import (
 	"github.com/tmih06/nightshift/internal/tui/accountsview"
 	"github.com/tmih06/nightshift/internal/tui/dashboard"
 	"github.com/tmih06/nightshift/internal/tui/repoview"
+	"github.com/tmih06/nightshift/internal/tui/rolesview"
 	"github.com/tmih06/nightshift/internal/tui/threadview"
 	zgh "github.com/tmih06/nightshift/internal/zenocto/gh"
 	zapp "github.com/tmih06/nightshift/internal/zenocto/tui/app"
 )
+
+// keyCtrlC is the key that quits when gh-dash is not there to take it.
+const keyCtrlC = "ctrl+c"
 
 // Tab names one page behind the tab bar.
 type Tab int
@@ -30,6 +34,7 @@ const (
 	TabGitHub
 	TabAccounts
 	TabSessions
+	TabRoles
 )
 
 type ghScreen int
@@ -45,6 +50,7 @@ var tabLabels = [...]string{
 	TabGitHub:    "GitHub",
 	TabAccounts:  "Credentials",
 	TabSessions:  "Sessions",
+	TabRoles:     "Roles",
 }
 
 // GitHub is the model behind the GitHub tab: gh-dash's root.
@@ -70,6 +76,9 @@ type Model struct {
 
 	// sessions is the Sessions tab: the workers of each lead and their threads.
 	sessions threadview.Model
+
+	// roles is the Roles tab: the user's mapping from a lead's roles to agents.
+	roles rolesview.Model
 
 	// gh is nil when gh-dash could not start; ghErr then says why.
 	gh    GitHub
@@ -114,6 +123,7 @@ type Services interface {
 	dashboard.API
 	accountsview.API
 	threadview.API
+	rolesview.API
 }
 
 // New builds the root model over gh-dash's theme. gh is nil when ghErr says
@@ -126,6 +136,7 @@ func New(theme ghtheme.Theme, gh GitHub, ghErr error, svc Services) Model {
 		sandboxes: dashboard.New(theme, svc),
 		accounts:  accountsview.New(theme, svc),
 		sessions:  threadview.New(theme, svc),
+		roles:     rolesview.New(theme, svc),
 		gh:        gh,
 		ghErr:     ghErr,
 		newPRClient: func() (PullRequests, error) {
@@ -159,6 +170,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		body := tea.WindowSizeMsg{Width: msg.Width, Height: max(0, msg.Height-barHeight)}
 		m.accounts, _ = m.accounts.Update(body)
 		m.sessions, _ = m.sessions.Update(body)
+		m.roles, _ = m.roles.Update(body)
 		return m.broadcast(body)
 
 	case tea.KeyPressMsg:
@@ -283,28 +295,37 @@ func (m Model) capturing() bool {
 		return m.accounts.Capturing()
 	case TabSessions:
 		return false // it holds no text box, so tab always leaves it
+	case TabRoles:
+		return m.roles.Capturing()
 	case TabGitHub:
-		switch m.ghScreen {
-		case ghScreenPR:
-			return m.pr != nil && m.pr.Capturing()
-		case ghScreenRepos:
-			return m.repos != nil && m.repos.Capturing()
-		default:
-			return m.gh != nil && m.gh.Capturing()
-		}
+		return m.githubCapturing()
 	}
 	return false
 }
 
-// goTo makes tab the active one. The Accounts and Sessions tabs read only while
-// they are shown, so leaving and entering them start and stop that.
+// githubCapturing is whether the screen the GitHub tab shows holds the
+// keyboard.
+func (m Model) githubCapturing() bool {
+	switch m.ghScreen {
+	case ghScreenPR:
+		return m.pr != nil && m.pr.Capturing()
+	case ghScreenRepos:
+		return m.repos != nil && m.repos.Capturing()
+	default:
+		return m.gh != nil && m.gh.Capturing()
+	}
+}
+
+// goTo makes tab the active one. The Accounts, Sessions, and Roles tabs read
+// only while they are shown, so leaving and entering them start and stop that.
 func (m Model) goTo(tab Tab) (Model, tea.Cmd) {
 	m.active = tab
 	m.sandboxes = m.sandboxes.SetHidden(tab != TabSandboxes)
-	var accountsCmd, sessionsCmd tea.Cmd
+	var accountsCmd, sessionsCmd, rolesCmd tea.Cmd
 	m.accounts, accountsCmd = m.accounts.SetHidden(tab != TabAccounts)
 	m.sessions, sessionsCmd = m.sessions.SetHidden(tab != TabSessions)
-	return m, tea.Batch(accountsCmd, sessionsCmd)
+	m.roles, rolesCmd = m.roles.SetShown(tab == TabRoles)
+	return m, tea.Batch(accountsCmd, sessionsCmd, rolesCmd)
 }
 
 func (m Model) toActive(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -316,23 +337,31 @@ func (m Model) toActive(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.accounts, cmd = m.accounts.Update(msg)
 	case TabSessions:
 		m.sessions, cmd = m.sessions.Update(msg)
+	case TabRoles:
+		m.roles, cmd = m.roles.Update(msg)
 	case TabGitHub:
-		switch m.ghScreen {
-		case ghScreenPR:
-			return m, m.updatePR(msg)
-		case ghScreenRepos:
-			return m, m.updateRepos(msg)
-		default:
-			if m.gh == nil {
-				if key, ok := msg.(tea.KeyPressMsg); ok && (key.String() == "q" || key.String() == "ctrl+c") {
-					return m, tea.Quit
-				}
-				return m, nil
-			}
-			cmd = m.updateGitHub(msg)
-		}
+		cmd = m.toGitHub(msg)
 	}
 	return m, cmd
+}
+
+// toGitHub gives msg to the screen the GitHub tab shows. With no gh-dash, it
+// only answers quit.
+func (m *Model) toGitHub(msg tea.Msg) tea.Cmd {
+	switch m.ghScreen {
+	case ghScreenPR:
+		return m.updatePR(msg)
+	case ghScreenRepos:
+		return m.updateRepos(msg)
+	case ghScreenDash:
+	}
+	if m.gh == nil {
+		if key, ok := msg.(tea.KeyPressMsg); ok && (key.String() == "q" || key.String() == keyCtrlC) {
+			return tea.Quit
+		}
+		return nil
+	}
+	return m.updateGitHub(msg)
 }
 
 func (m Model) broadcast(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -344,6 +373,11 @@ func (m Model) broadcast(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if threadview.Owns(msg) {
 		var cmd tea.Cmd
 		m.sessions, cmd = m.sessions.Update(msg)
+		return m, cmd
+	}
+	if rolesview.Owns(msg) {
+		var cmd tea.Cmd
+		m.roles, cmd = m.roles.Update(msg)
 		return m, cmd
 	}
 	var sandboxCmd, ghCmd tea.Cmd
@@ -410,6 +444,9 @@ func (m Model) body() tea.View {
 	}
 	if m.active == TabSessions {
 		return tea.NewView(m.sessions.View())
+	}
+	if m.active == TabRoles {
+		return tea.NewView(m.roles.View())
 	}
 	switch m.ghScreen {
 	case ghScreenPR:

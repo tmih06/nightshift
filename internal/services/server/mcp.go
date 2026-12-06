@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"charm.land/log/v2"
+
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
 
@@ -123,9 +125,15 @@ func (s *Server) dispatchRPC(w http.ResponseWriter, r *http.Request, call rpcCal
 	case "ping":
 		s.writeRPC(w, http.StatusOK, call.ID, map[string]any{}, nil)
 	case "tools/list":
+		// A mapping that cannot be read leaves the role without its list of
+		// names; the call itself says what is wrong.
+		roles, err := s.currentRoles(r.Context())
+		if err != nil {
+			log.Warn("tools/list without role names", "err", err)
+		}
 		s.writeRPC(w, http.StatusOK, call.ID, toolListResult{
 			ResultType: resultComplete,
-			Tools:      mcpToolList(),
+			Tools:      mcpToolList(roles),
 		}, nil)
 	case "tools/call":
 		s.mcpCallTool(w, r, call)
@@ -329,7 +337,7 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, call rpcCal
 		return
 	}
 	who := principalOf(r)
-	l := lead{runs: runs, scoped: who.scoped, parent: who.parent, cluster: s.cfg.Cluster.Context}
+	l := lead{runs: runs, roles: s.currentRoles, scoped: who.scoped, parent: who.parent, cluster: s.cfg.Cluster.Context}
 	tool, ok := findTool(params.Name)
 	if !ok {
 		s.writeRPC(w, http.StatusOK, call.ID, nil, &rpcError{Code: rpcInvalidParams, Message: "unknown tool: " + params.Name})

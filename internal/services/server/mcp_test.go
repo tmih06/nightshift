@@ -288,8 +288,9 @@ func TestSpawnWorkerCreatesAResidentWorker(t *testing.T) {
 		t.Fatalf("created = %+v", runs.created)
 	}
 	req := runs.created[0]
-	// Naming no agent leaves the choice to the server, which knows its default.
-	if req.Pool != "" || req.Agent != "" || !req.Resident || req.Parent != "lead" || req.Name != "parser" {
+	// Naming no role gets the default role's agent and model.
+	role := checkout.DefaultWorkerRoles()[0]
+	if req.Pool != "" || req.Agent != role.Agent || req.Model != role.ModelID() || !req.Resident || req.Parent != "lead" || req.Name != "parser" {
 		t.Errorf("request = %+v", req)
 	}
 	if req.Source.CloneURL != "https://github.com/acme/rocket.git" || req.Source.Branch != "fix/parser" || req.Prompt == "" {
@@ -331,13 +332,36 @@ func TestSpawnWorkerScopeAndValidation(t *testing.T) {
 			t.Errorf("%s: %q does not say %q", tc.name, text, tc.want)
 		}
 	}
-	// A named agent is passed on for the server to place, as is its own cluster.
-	resp = callTool(t, ts, toks.full, "spawn_worker", `{"repo":"https://github.com/acme/r.git","task":"work","agent":"devin","cluster":"kind-test"}`)
+	// A role is the lead's whole choice: the table gives the agent, model,
+	// and effort, and the server's own cluster is still accepted.
+	resp = callTool(t, ts, toks.full, "spawn_worker", `{"repo":"https://github.com/acme/r.git","task":"work","role":"task","cluster":"kind-test"}`)
 	if _, failed := resp.text(t); failed {
-		t.Errorf("a named agent on the server's own cluster failed: %s", resp.raw)
+		t.Errorf("a role on the server's own cluster failed: %s", resp.raw)
 	}
-	if got := runs.created[len(runs.created)-1].Agent; got != "devin" {
-		t.Errorf("the backend saw agent %q, want devin", got)
+	role := checkout.DefaultWorkerRoles()[0]
+	got := runs.created[len(runs.created)-1]
+	if got.Agent != role.Agent || got.Model != role.ModelID() {
+		t.Errorf("the backend saw %s on %s, want the task role's %s on %s", got.Model, got.Agent, role.ModelID(), role.Agent)
+	}
+}
+
+// A lead that still passes an agent or model, or a role the table lacks, is
+// told so, not silently given the default.
+func TestSpawnWorkerRefusesWhatARoleReplaces(t *testing.T) {
+	runs, ts, toks := mcpFixture(t)
+	before := len(runs.created)
+	for _, tc := range []struct{ name, args, want string }{
+		{"agent", `{"repo":"https://github.com/acme/r.git","task":"work","agent":"pi"}`, "pass a role"},
+		{"model", `{"repo":"https://github.com/acme/r.git","task":"work","model":"opus"}`, "pass a role"},
+		{"unknown role", `{"repo":"https://github.com/acme/r.git","task":"work","role":"nobody"}`, "not one of"},
+	} {
+		text, failed := callTool(t, ts, toks.full, "spawn_worker", tc.args).text(t)
+		if !failed || !strings.Contains(text, tc.want) {
+			t.Errorf("%s: failed=%v text=%q, want an error saying %q", tc.name, failed, text, tc.want)
+		}
+	}
+	if len(runs.created) != before {
+		t.Errorf("a refused spawn still created %d workers", len(runs.created)-before)
 	}
 }
 

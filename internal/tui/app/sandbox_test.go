@@ -118,6 +118,7 @@ func TestThePickerSaysWhenNoAgentIsSignedIn(t *testing.T) {
 	if !ok || m.picker != nil {
 		t.Fatal("a picker opened with nothing to offer")
 	}
+	m = sized(m, 160, 40) // the bar shares its width with the tabs, one more now
 	if body := strings.Join(frame(m), "\n"); !strings.Contains(body, "Credentials tab") {
 		t.Errorf("no word on why nothing can be checked out:\n%s", body)
 	}

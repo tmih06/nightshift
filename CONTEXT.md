@@ -124,7 +124,7 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   budget in its tests. The services log through charm's log.
 - The frontend: `internal/tui/app` is the root model: it draws the tab bar and
   routes input to the active tab. `dashboard` is the Pods tab, `accountsview`
-  the Credentials tab, `threadview` the Sessions tab, `repoview` the Repo view,
+  the Credentials tab, `threadview` the Sessions tab, `rolesview` the Roles tab, `repoview` the Repo view,
   `dialog` the shared widgets, and
   `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
   a client: it opens the TUI by default and mirrors the lead tools with
@@ -172,6 +172,11 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   tabs, and a click on a tab opens it. While a tab holds the keyboard for text
   (the embedded shell, or a gh-dash search bar, prompt, or comment box) `tab`
   belongs to that tab instead.
+- The Roles tab is where the user maps each role a lead names to an agent, a
+  model, and an effort: `a` adds, `e` edits, `x` removes, `d` makes a role the
+  default. A save replaces the mapping in the `nightshift-roles` ConfigMap and
+  applies to the next `spawn_worker`, with nothing restarted. It reads only
+  while shown, and its form holds the keyboard.
 - The Sessions tab lists the sessions (a lead's `parent` and its workers) and
   shows the selected one's thread, live. Each block of the thread is under a
   `LEAD` or `WORKER` badge naming who said it, with a bar of that color down

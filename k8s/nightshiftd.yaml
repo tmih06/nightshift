@@ -98,6 +98,11 @@ rules:
   resources: ["configmaps"]
   resourceNames: ["egress-ca"]
   verbs: ["get", "patch", "update"]
+# The user's role mapping, which they change while the services run.
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: ["nightshift-roles"]
+  verbs: ["get", "patch", "update"]
 # The key to nightshift-auth's API, and nothing else secret.
 - apiGroups: [""]
   resources: ["secrets"]

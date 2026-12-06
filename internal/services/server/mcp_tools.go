@@ -10,7 +10,6 @@ import (
 	"time"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
-	"github.com/tmih06/nightshift/internal/services/checkout"
 )
 
 // The six worker tools are everything a lead can do. Their results are text
@@ -117,6 +116,7 @@ func say(format string, args ...any) *feedback {
 // already scoped when the token is, and the parent this call defaults to.
 type lead struct {
 	runs    Runs
+	roles   func(context.Context) ([]v1.Role, error) // the user's current role mapping
 	scoped  bool
 	parent  string // the token's parent when scoped
 	cluster string // the only cluster this phase supports
@@ -200,11 +200,32 @@ func objectSchema(required []string, properties map[string]schemaProp) inputSche
 	return inputSchema{Type: "object", Properties: properties, Required: required}
 }
 
-func workerTools() []mcpTool {
-	return []mcpTool{spawnTool(), messageTool(), waitTool(), getTool(), listTool(), stopTool()}
+func workerTools(roles []v1.Role) []mcpTool {
+	return []mcpTool{spawnTool(roles), messageTool(), waitTool(), getTool(), listTool(), stopTool()}
 }
 
-func spawnTool() mcpTool {
+// roleProp is the role argument: its enum is the roles the user's mapping
+// holds right now, so a lead picks a job and never an agent, model, or effort.
+func roleProp(roles []v1.Role) schemaProp {
+	names := make([]string, 0, len(roles))
+	notes := make([]string, 0, len(roles))
+	for _, r := range roles {
+		names = append(names, r.Name)
+		if r.Note != "" {
+			notes = append(notes, r.Name+": "+r.Note)
+		}
+	}
+	desc := "The role of the worker; Nightshift picks the agent, model, and effort for it."
+	if len(notes) > 0 {
+		desc += " " + strings.Join(notes, "; ") + "."
+	}
+	if len(names) > 0 {
+		desc += " Empty uses " + names[0] + "."
+	}
+	return schemaProp{Type: schemaString, Description: desc, Enum: names}
+}
+
+func spawnTool(roles []v1.Role) mcpTool {
 	return mcpTool{
 		spec: toolSpec{
 			Name: "spawn_worker",
@@ -212,11 +233,9 @@ func spawnTool() mcpTool {
 				"and works on the task without asking for approvals. Returns the worker's id at once; the worker " +
 				"runs in the background. Spawning again with the same name returns the same worker.",
 			InputSchema: objectSchema([]string{"repo", "task"}, map[string]schemaProp{
-				"repo": prop("The repository's https clone address, without credentials."),
-				"task": prop("The task, in the words the agent is given."),
-				"agent": prop("The coding agent that runs the worker: " + strings.Join(checkout.WorkerAgents(), ", ") +
-					". Empty uses " + checkout.DefaultWorkerAgent() + "."),
-				"model":   prop("The model passed to the agent. Empty uses its default."),
+				"repo":    prop("The repository's https clone address, without credentials."),
+				"task":    prop("The task, in the words the agent is given."),
+				"role":    roleProp(roles),
 				"name":    prop("A short handle for the worker under its lead. Reusing it returns the same worker instead of starting a second one."),
 				"branch":  prop("The branch the worker works on. Empty names one after the worker."),
 				"cluster": prop("The cluster to run on. Only the server's own cluster is supported; omit it."),
@@ -316,7 +335,7 @@ func stopTool() mcpTool {
 
 // findTool is the registry entry of one tool, or false.
 func findTool(name string) (mcpTool, bool) {
-	for _, tool := range workerTools() {
+	for _, tool := range workerTools(nil) {
 		if tool.spec.Name == name {
 			return tool, true
 		}
@@ -325,8 +344,8 @@ func findTool(name string) (mcpTool, bool) {
 }
 
 // mcpToolList is the tools in a fixed order, as tools/list returns them.
-func mcpToolList() []toolSpec {
-	tools := workerTools()
+func mcpToolList(roles []v1.Role) []toolSpec {
+	tools := workerTools(roles)
 	out := make([]toolSpec, len(tools))
 	for i := range tools {
 		out[i] = tools[i].spec
@@ -334,10 +353,11 @@ func mcpToolList() []toolSpec {
 	return out
 }
 
-func (l lead) spawnWorker(_ context.Context, out *bounded, args json.RawMessage) error {
+func (l lead) spawnWorker(ctx context.Context, out *bounded, args json.RawMessage) error {
 	var in struct {
 		Repo    string `json:"repo"`
 		Task    string `json:"task"`
+		Role    string `json:"role"`
 		Agent   string `json:"agent"`
 		Model   string `json:"model"`
 		Name    string `json:"name"`
@@ -357,11 +377,18 @@ func (l lead) spawnWorker(_ context.Context, out *bounded, args json.RawMessage)
 	if in.Cluster != "" && in.Cluster != l.cluster {
 		return say("cluster %q is not available: this server runs workers only on its own cluster %q", in.Cluster, l.cluster)
 	}
+	if in.Agent != "" || in.Model != "" {
+		return say("agent and model are not arguments: pass a role and Nightshift picks them")
+	}
+	role, err := l.roleFor(ctx, in.Role)
+	if err != nil {
+		return err
+	}
 	req := v1.RunRequest{
 		Source:   v1.RunSource{CloneURL: in.Repo, Branch: in.Branch},
 		Prompt:   in.Task,
-		Agent:    in.Agent,
-		Model:    in.Model,
+		Agent:    role.Agent,
+		Model:    role.ModelID(),
 		Name:     in.Name,
 		Parent:   l.parentOr(in.Parent),
 		Resident: true,
@@ -379,6 +406,39 @@ func (l lead) spawnWorker(_ context.Context, out *bounded, args json.RawMessage)
 	}
 	out.printf(": %s", run.State)
 	return nil
+}
+
+// roleFor is the role the lead named in the user's mapping as it stands now.
+func (l lead) roleFor(ctx context.Context, name string) (v1.Role, error) {
+	roles, err := l.roles(ctx)
+	if err != nil {
+		return v1.Role{}, say("the role mapping cannot be read: %v", err)
+	}
+	role, ok := pickRole(roles, name)
+	if !ok {
+		return v1.Role{}, say("role %q is not one of %s", name, roleNames(roles))
+	}
+	return role, nil
+}
+
+// pickRole is the role the lead named in the user's mapping, or the mapping's
+// first when it named none.
+func pickRole(roles []v1.Role, name string) (v1.Role, bool) {
+	name = v1.NormalRoleName(name)
+	for i := range roles {
+		if name == "" || roles[i].Name == name {
+			return roles[i], true
+		}
+	}
+	return v1.Role{}, false
+}
+
+func roleNames(roles []v1.Role) string {
+	names := make([]string, len(roles))
+	for i := range roles {
+		names[i] = roles[i].Name
+	}
+	return strings.Join(names, ", ")
 }
 
 func (l lead) messageWorker(_ context.Context, out *bounded, args json.RawMessage) error {

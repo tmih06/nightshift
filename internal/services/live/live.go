@@ -24,6 +24,7 @@ type Backend struct {
 	Accounts  *Accounts
 	Checkouts *checkout.Manager
 	Runs      *runs.Manager
+	Roles     *Roles
 }
 
 // Options say how the backend reaches what it needs.
@@ -44,6 +45,7 @@ func New(opts Options) *Backend {
 		Terminals: NewTerminals(fleet),
 		Checkouts: checkout.NewManager(checkout.Live()),
 		Runs:      runs.NewManager(runs.Live()),
+		Roles:     &Roles{},
 	}
 	if opts.Accounts != nil {
 		b.Accounts = &Accounts{svc: opts.Accounts}

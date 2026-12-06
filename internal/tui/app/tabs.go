@@ -24,6 +24,7 @@ var tabIcons = [...]string{
 	TabGitHub:    "\uf09b", // fa-github: gh-dash covers PRs, issues, and notifications
 	TabAccounts:  "\uf084", // fa-key: the credentials
 	TabSessions:  "\uf086", // fa-comments: the threads of leads and workers
+	TabRoles:     "\uf0e8", // fa-sitemap: which agent runs each role
 }
 
 type span struct{ from, to int }
