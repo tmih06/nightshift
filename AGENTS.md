@@ -384,6 +384,12 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     both the fleet size and the event count (issue #19).
   - **Enforced by**: `BenchmarkWorkerWatch`.
 
+- **Rule**: Name an agent only in `internal/services/agent/catalogue.go`;
+  the runs, the server, the checkouts, and the CLI ask the catalogue.
+  - **Why**: Three separate checks and two scripts said `ompig-slim`, so a
+    second worker agent meant editing all of them.
+  - **Enforced by**: `TestNoCodeNamesAnAgentOutsideTheCatalogue`.
+
 ## Commit messages
 
 Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/). The format is `type(scope): subject`.

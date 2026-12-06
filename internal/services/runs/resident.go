@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	ompigSlimCommand = "ompig-slim"
-	workdeskSubdir   = "workdesk"
+	workdeskSubdir = "workdesk"
 
 	// workdeskDir is where a resident worker's sandbox mounts the volume's
 	// state, which is $HOME/workdeskSubdir in the agent images.
@@ -42,48 +41,78 @@ mkdir -p "$w"
 if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l)" -eq 0 ]; then printf '\n' >> "$f"; fi
 cat >> "$f"`
 
-// residentAgentScript starts the ompig-nightshift-worker binary in resident
-// durable mode, or resumes an existing workdesk if the sandbox restarted on
-// the same volume. The worker binary carries the pinned nightshift-worker@1
-// extension (its progress and ask_lead tools) and the controller link, which
-// plain ompig-slim no longer ships. A resumed workdesk is first migrated with
-// `durable enable`, which is idempotent for one already pinned.
-func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string {
-	qDir := checkout.Quote(dir)
-	qID := checkout.Quote(id)
-	qModel := checkout.Quote(model)
-	qLinkPlaceholder := checkout.Quote(linkPlaceholder)
-	return strings.Join([]string{
+// workerInvocation is the shell words that run a worker's program: the
+// program, then the arguments it takes on every command.
+func workerInvocation(w checkout.Worker) string {
+	words := make([]string, 0, 1+len(w.Args))
+	words = append(words, checkout.Quote(w.Program))
+	for _, a := range w.Args {
+		words = append(words, checkout.Quote(a))
+	}
+	return strings.Join(words, " ")
+}
+
+// residentLaunchSpec is what a resident worker's launch script needs: how its
+// agent hosts the worker, where it works, and how it links to the controller.
+type residentLaunchSpec struct {
+	worker          checkout.Worker
+	dir, id, model  string
+	linkURL         string
+	linkPlaceholder string
+}
+
+// residentAgentScript starts the agent's worker program in resident durable
+// mode, or resumes an existing workdesk if the sandbox restarted on the same
+// volume. The program carries the agent's pinned extension (its progress and
+// ask_lead tools) and the controller link. A resumed workdesk is first
+// migrated with `durable enable`, which is idempotent for one already pinned;
+// a worker with no extension has nothing to enable.
+func residentAgentScript(l residentLaunchSpec) string {
+	prog := workerInvocation(l.worker)
+	pin := ""
+	if l.worker.Extension != "" {
+		pin = " --extension " + checkout.Quote(l.worker.Extension)
+	}
+	qDir := checkout.Quote(l.dir)
+	qID := checkout.Quote(l.id)
+	qModel := checkout.Quote(l.model)
+	qLinkPlaceholder := checkout.Quote(l.linkPlaceholder)
+	linkURL := l.linkURL
+	lines := append(make([]string, 0, 40),
 		"#!/usr/bin/env bash",
 		"set -u",
-		"d=" + stateDir,
+		"d="+stateDir,
 		resolveWorkdesk,
 		`mkdir -p "$w"`,
-		`(umask 077; printf %s ` + qLinkPlaceholder + ` > "$d/link-token")`,
+		`(umask 077; printf %s `+qLinkPlaceholder+` > "$d/link-token")`,
 		`finish() { rc=$?; [ -f "$d/exit" ] || { echo "$rc" > "$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"; }; [ -z "${link:-}" ] || kill "$link" 2>/dev/null || true; }`,
 		"trap finish EXIT",
 		"trap 'exit 129' HUP",
 		"trap 'exit 130' INT",
 		"trap 'exit 143' TERM",
-		"cd " + qDir + " || exit 1",
-		`p=$(cat "$d/` + promptFile + `")`,
+		"cd "+qDir+" || exit 1",
+		`p=$(cat "$d/`+promptFile+`")`,
 		`: > "$d/log"`,
 		`if [ -f "$w/job.json" ]; then`,
+	)
+	if l.worker.Extension != "" {
 		// Migrating before resume is what lets a workdesk an older image
 		// started carry on under the pin; a pinned one is a no-op.
-		`  ompig-nightshift-worker durable enable --extension nightshift-worker@1 --state "$w" >> "$d/log" 2>&1 || exit 1`,
-		`  ompig-nightshift-worker durable resume --state "$w"` +
+		lines = append(lines, `  `+prog+` durable enable`+pin+` --state "$w" >> "$d/log" 2>&1 || exit 1`)
+	}
+	lines = append(lines,
+		`  `+prog+` durable resume --state "$w"`+
 			` < /dev/null >> "$d/log" 2>&1 &`,
 		"else",
-		`  ompig-nightshift-worker durable run --resident --extension nightshift-worker@1 --state "$w" --cwd ` + qDir +
-			` --model ` + qModel + ` --request-id ` + qID +
-			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl" -- "$p"` +
+		`  `+prog+` durable run --resident`+pin+` --state "$w" --cwd `+qDir+
+			` --model `+qModel+` --request-id `+qID+
+			` --events-file "$w/events.jsonl" --control-file "$w/control.jsonl" -- "$p"`+
 			` < /dev/null >> "$d/log" 2>&1 &`,
 		"fi",
 		"agent=$!",
 		// Without a token there is nothing to link with; the controller execs.
 		`if [ -s "$d/link-token" ]; then`,
-		`ompig-nightshift-worker link --state "$w" --url ` + checkout.Quote(linkURL) + ` --token-file "$d/link-token"` +
+		prog+` link --state "$w" --url `+checkout.Quote(linkURL)+` --token-file "$d/link-token"`+
 			` < /dev/null >> "$d/link.log" 2>&1 &`,
 		"link=$!",
 		"fi",
@@ -94,13 +123,15 @@ func residentAgentScript(dir, id, model, linkURL, linkPlaceholder string) string
 		`[ -z "${link:-}" ] || { kill "$link" 2>/dev/null; wait "$link" 2>/dev/null; }`,
 		"exit $rc",
 		"",
-	}, "\n")
+	)
+	return strings.Join(lines, "\n")
 }
 
 // residentStatusScript reads either the exit status or live durable status,
 // branch, and diff summary in one exec.
-func residentStatusScript(dir string) string {
+func residentStatusScript(w checkout.Worker, dir string) string {
 	qDir := checkout.Quote(dir)
+	prog := workerInvocation(w)
 	return strings.Join([]string{
 		`d="$HOME/.nightshift"`,
 		resolveWorkdesk,
@@ -114,7 +145,7 @@ func residentStatusScript(dir string) string {
 		`if [ ! -f "$d/run.sh" ]; then if [ -f "$w/job.json" ]; then echo 'LOST'; else echo 'GONE'; fi; exit 0; fi`,
 		`echo 'ALIVE'`,
 		`echo '` + residentStatusMarker + `'`,
-		`ompig-nightshift-worker durable status --state "$w" 2>/dev/null || true`,
+		prog + ` durable status --state "$w" 2>/dev/null || true`,
 		`echo ''`,
 		`echo '` + residentBranchMarker + `'`,
 		`git -C ` + qDir + ` rev-parse --abbrev-ref HEAD 2>/dev/null || true`,
@@ -393,7 +424,7 @@ func (r *statusReader) Forget(id string) {
 	r.mu.Unlock()
 }
 
-func (r *statusReader) Read(ctx context.Context, id, sandbox, dir string) (residentStatus, error) {
+func (r *statusReader) Read(ctx context.Context, w checkout.Worker, id, sandbox, dir string) (residentStatus, error) {
 	r.mu.Lock()
 	if existing, ok := r.inFlight[id]; ok {
 		r.mu.Unlock()
@@ -407,7 +438,7 @@ func (r *statusReader) Read(ctx context.Context, id, sandbox, dir string) (resid
 	r.inFlight[id] = call
 	r.mu.Unlock()
 
-	res, err := r.runExec(ctx, sandbox, dir)
+	res, err := r.runExec(ctx, w, sandbox, dir)
 	call.res, call.err = res, err
 	close(call.done)
 
@@ -431,31 +462,37 @@ func waitStatusCall(ctx context.Context, call *statusCall) (residentStatus, erro
 	}
 }
 
-func (r *statusReader) runExec(ctx context.Context, sandbox, dir string) (residentStatus, error) {
+func (r *statusReader) runExec(ctx context.Context, w checkout.Worker, sandbox, dir string) (residentStatus, error) {
 	select {
 	case r.look <- struct{}{}:
 	case <-ctx.Done():
 		return residentStatus{}, fmt.Errorf("acquire status slot: %w", ctx.Err())
 	}
 	defer func() { <-r.look }()
-	out, err := r.exec(sandbox, nil, "sh", "-c", residentStatusScript(dir))
+	out, err := r.exec(sandbox, nil, "sh", "-c", residentStatusScript(w, dir))
 	if err != nil {
 		return residentStatus{}, fmt.Errorf("exec durable status: %w", err)
 	}
 	return parseResidentStatus(out)
 }
 
-func residentLaunchModel(pool, template, requested string) (string, error) {
-	h := checkout.ForPool(pool, template, "")
-	if h.Command != ompigSlimCommand {
-		return "", &checkout.InvalidError{Reason: "resident workers require an ompig-slim pool"}
+// residentLaunch is how a pool's agent hosts a resident worker and which model
+// it starts on: the one asked for, or the first the agent offers.
+func residentLaunch(pool, template, requested string) (worker checkout.Worker, model string, err error) {
+	worker, ok := checkout.WorkerForPool(pool)
+	if !ok {
+		return checkout.Worker{}, "", &checkout.InvalidError{
+			Reason: "pool " + pool + " has no agent that runs as a resident worker; workers run on: " +
+				strings.Join(checkout.WorkerAgents(), ", "),
+		}
 	}
-	model := strings.TrimSpace(requested)
+	h := checkout.ForPool(pool, template, "")
+	model = strings.TrimSpace(requested)
 	if model == "" && len(h.Models) > 0 {
 		model = h.Models[0].ID
 	}
 	if model == "" {
-		return "", &checkout.InvalidError{Reason: "resident ompig-slim worker requires a model"}
+		return checkout.Worker{}, "", &checkout.InvalidError{Reason: "resident " + h.Name + " worker requires a model"}
 	}
-	return model, nil
+	return worker, model, nil
 }

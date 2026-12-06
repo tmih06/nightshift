@@ -34,7 +34,32 @@ type Agent struct {
 	Task string
 	// Models are offered before the harness default.
 	Models []v1.HarnessModel
+	// Worker says how the agent runs as a resident worker, one that keeps a
+	// conversation across turns for a lead. Nil: the agent runs one-shot
+	// tasks only.
+	Worker *Worker
 }
+
+// Worker is how an agent runs as a resident worker. Its Program is the
+// executable that hosts the conversation inside the sandbox; the controller
+// starts, resumes, and reads it through the commands of the worker contract
+// (docs/lead-and-workers.md, "The worker contract"), whatever agent sits
+// behind it.
+type Worker struct {
+	// Program is the executable on the image's PATH that answers the
+	// contract's `durable run`, `durable resume`, `durable enable`,
+	// `durable status`, and `link` commands.
+	Program string
+	// Extension is the pin `durable run` and `durable enable` take. Empty
+	// passes none.
+	Extension string
+	// Args come right after Program on every command, for a program that
+	// hosts several agents and is told which one.
+	Args []string
+}
+
+// Pool is the name of the agent's warm pool.
+func (a Agent) Pool() string { return a.Name + "-pool" }
 
 // Harness is the agent as the contract describes it, its models ending with
 // the CLI's own default.
@@ -74,6 +99,30 @@ func Match(s string) (Agent, bool) {
 		}
 	}
 	return Agent{}, false
+}
+
+// ByName is the agent called name.
+func ByName(name string) (Agent, bool) {
+	all := catalogue()
+	for i := range all {
+		if all[i].Name == name {
+			return all[i], true
+		}
+	}
+	return Agent{}, false
+}
+
+// Workers is every agent that can run as a resident worker, in catalogue
+// order.
+func Workers() []Agent {
+	all := catalogue()
+	out := make([]Agent, 0, len(all))
+	for i := range all {
+		if all[i].Worker != nil {
+			out = append(out, all[i])
+		}
+	}
+	return out
 }
 
 // ByCommand is the agent whose CLI is command.

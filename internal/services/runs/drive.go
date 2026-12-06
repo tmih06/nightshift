@@ -28,6 +28,8 @@ type task struct {
 	model    string
 	prompt   string
 	resident bool
+	// worker is how the agent hosts a resident worker; zero when not resident.
+	worker checkout.Worker
 }
 
 // reconcileWorker drives one Worker from its current state until it finishes,
@@ -343,7 +345,7 @@ func (m *Manager) cleanupOrphanedVolume(id string) {
 
 func (m *Manager) probeExistingAgent(wctx context.Context, e *entry, t task, sandbox, dir string) (bool, error) {
 	if t.resident {
-		return m.probeExistingResident(wctx, e, sandbox, dir)
+		return m.probeExistingResident(wctx, e, t.worker, sandbox, dir)
 	}
 	return m.probeExistingPlain(wctx, e, sandbox)
 }
@@ -390,8 +392,8 @@ func (m *Manager) probeExistingPlain(wctx context.Context, e *entry, sandbox str
 	return true, err
 }
 
-func (m *Manager) readResidentProbe(sandbox, dir string) (residentStatus, bool) {
-	out, err := m.ops.Exec(sandbox, nil, "sh", "-c", residentStatusScript(dir))
+func (m *Manager) readResidentProbe(worker checkout.Worker, sandbox, dir string) (residentStatus, bool) {
+	out, err := m.ops.Exec(sandbox, nil, "sh", "-c", residentStatusScript(worker, dir))
 	if err != nil {
 		log.Debug("pre-launch resident probe failed", "sandbox", sandbox, "err", err)
 		return residentStatus{}, false
@@ -403,8 +405,8 @@ func (m *Manager) readResidentProbe(sandbox, dir string) (residentStatus, bool) 
 	return st, true
 }
 
-func (m *Manager) probeExistingResident(wctx context.Context, e *entry, sandbox, dir string) (bool, error) {
-	st, ok := m.readResidentProbe(sandbox, dir)
+func (m *Manager) probeExistingResident(wctx context.Context, e *entry, worker checkout.Worker, sandbox, dir string) (bool, error) {
+	st, ok := m.readResidentProbe(worker, sandbox, dir)
 	if !ok {
 		return false, nil
 	}
@@ -477,7 +479,10 @@ func (m *Manager) startAgent(wctx context.Context, id string, t task, at agentPl
 		if err != nil {
 			return err
 		}
-		script = residentAgentScript(at.dir, id, t.model, linkURLPrefix+id, placeholder)
+		script = residentAgentScript(residentLaunchSpec{
+			worker: t.worker, dir: at.dir, id: id, model: t.model,
+			linkURL: linkURLPrefix + id, linkPlaceholder: placeholder,
+		})
 	} else {
 		script = agentScript(t.command, at.dir, at.seconds)
 	}
@@ -743,7 +748,11 @@ func (m *Manager) pollResidentOnce(wctx context.Context, e *entry, deadline time
 	m.mu.Unlock()
 	id := w.Metadata.Name
 	dir := checkout.MountPath(w.Spec.Source.RepoName())
-	st, readErr := m.reader.Read(wctx, id, w.Status.Sandbox, dir)
+	worker, known := checkout.WorkerForPool(w.Spec.Pool)
+	if !known {
+		return m.failOrGone(wctx, e, "pool "+w.Spec.Pool+" has no agent that runs as a resident worker"), nil
+	}
+	st, readErr := m.reader.Read(wctx, worker, id, w.Status.Sandbox, dir)
 	if readErr != nil {
 		if ctxErr := wctx.Err(); ctxErr != nil {
 			return true, fmt.Errorf("poll cancelled: %w", ctxErr)

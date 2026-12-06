@@ -257,6 +257,60 @@ limit once workers spread:
 - **Least privilege.** `nightshiftd`'s service account gains Workers and
   Leases, pinned by `TestTheServicesHaveLeastPrivilege`.
 
+## The worker contract
+
+A worker is whatever hosts one agent's conversation in a sandbox. Nightshift
+does not know which agent it is; it knows a **worker program** and the
+commands that program answers. An agent is a worker agent when its entry in
+`internal/services/agent/catalogue.go` has a `Worker`: the program on the
+image's `PATH`, and the extension pin it takes, if any. Nothing else in the
+services, the MCP tools, or the CLI names an agent;
+`TestNoCodeNamesAnAgentOutsideTheCatalogue` fails when one does.
+
+The controller drives the program only through these commands and files, in
+the state directory (`workdesk/` on the worker's volume):
+
+- `durable run --resident [--extension X] --state D --cwd W --model M
+  --request-id ID --events-file D/events.jsonl --control-file D/control.jsonl
+  -- PROMPT` starts the conversation and stays up between turns.
+  `durable resume --state D` carries on after a pod was replaced.
+  `durable enable --extension X --state D` migrates an older state to a pin,
+  and is run before `resume` only when the agent has an extension.
+- `durable status --state D` prints one JSON receipt without starting
+  anything: `status`, `turn`, `waiting`, `question`, `answer`,
+  `last_seq`, `events_offset`, and `progress`.
+- `events.jsonl` is the committed conversation, one record per line:
+  `input`, `text`, `tool_call`, `tool_result`, and a `usage` record whose
+  `stop_reason` ends the turn. A tool call named `ask_lead` whose input has a
+  `question` is how a worker asks its lead.
+- `control.jsonl` is where the lead's messages arrive, each with a `seq`, and
+  `{"stop":true}` ends the worker.
+- `link --state D --url U --token-file F` is the outbound long poll to
+  `nightshiftd` described under "The worker".
+
+A new agent runs behind the same contract, and the controller needs no change:
+add its catalogue entry with a `Worker`, and put a program that answers the
+commands above in its image. The `Worker`'s `Args` go right after the
+program on every command, for a program that hosts several agents.
+
+### Agents that speak ACP
+
+Most coding agents speak the Agent Client Protocol (JSON-RPC over stdio), so
+one program, `nightshift-acp-worker` (`cmd/nightshift-acp-worker`, library
+`internal/services/acpworker`), answers the whole contract for all of them.
+It starts the agent, opens a session in bypass mode, sends each turn as a
+prompt, and writes what the agent streams back to `events.jsonl`. It serves
+two tools to the agent over HTTP on loopback, which it hands the agent in the
+session's `mcpServers`: `ask_lead` ends the turn on a question, and
+`update_progress` writes a checkpoint the receipt carries. A replaced pod
+resumes with `session/load`, and what the agent replays is not recorded again.
+The link is the same outbound long poll as above.
+
+Hosting another ACP agent is one row in `profiles()` (`profile.go`): its
+command, the flag that picks a model, its mode, and the provider its usage is
+recorded under. Devin is the first, with `--agent devin` in its catalogue
+entry. Pass a model the agent's CLI knows (`swe-2-flash-medium`, say).
+
 ## What ompig-slim needs
 
 1. **Resident durable mode.** `durable run --resident` does not exit after

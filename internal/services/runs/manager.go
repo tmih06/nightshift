@@ -320,10 +320,37 @@ func (m *Manager) Create(req v1.RunRequest) (v1.Run, error) {
 	if why := req.Problem(); why != "" {
 		return v1.Run{}, &checkout.InvalidError{Reason: why}
 	}
+	req, err := resolveAgentPool(req)
+	if err != nil {
+		return v1.Run{}, err
+	}
 	if m.legacy {
 		return m.createLegacy(req)
 	}
 	return m.createWorker(req)
+}
+
+// resolveAgentPool gives a request the pool of the agent it names, and leaves
+// the agent out, so asking by agent or by pool is the same request to the
+// idempotency check. A resident request that names neither runs on the
+// default worker agent.
+func resolveAgentPool(req v1.RunRequest) (v1.RunRequest, error) {
+	if req.Pool == "" {
+		var pool string
+		var ok bool
+		if req.Resident {
+			pool, ok = checkout.WorkerPool(req.Agent)
+		} else {
+			pool, ok = checkout.AgentPool(req.Agent)
+		}
+		if !ok {
+			return req, &checkout.InvalidError{Reason: fmt.Sprintf(
+				"agent %q cannot run this request; workers run on: %s", req.Agent, strings.Join(checkout.WorkerAgents(), ", "))}
+		}
+		req.Pool = pool
+	}
+	req.Agent = ""
+	return req, nil
 }
 
 func (m *Manager) createLegacy(req v1.RunRequest) (v1.Run, error) {
@@ -892,11 +919,11 @@ func (m *Manager) taskForSpec(spec cluster.WorkerSpec) (task, error) {
 		return task{}, fmt.Errorf("pool %s: %w", spec.Pool, err)
 	}
 	if spec.Resident {
-		model, err := residentLaunchModel(spec.Pool, template, spec.Model)
+		worker, model, err := residentLaunch(spec.Pool, template, spec.Model)
 		if err != nil {
 			return task{}, err
 		}
-		return task{template: template, model: model, prompt: spec.Prompt, resident: true}, nil
+		return task{template: template, model: model, prompt: spec.Prompt, resident: true, worker: worker}, nil
 	}
 	command, ok := checkout.TaskCommand(checkout.ForPool(spec.Pool, template, "").Command, spec.Model)
 	if !ok {

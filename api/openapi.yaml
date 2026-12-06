@@ -1081,11 +1081,20 @@ components:
         branch: {type: string, description: The local branch the agent works on.}
     RunRequest:
       type: object
-      required: [source, prompt, pool]
+      required: [source, prompt]
+      description: >-
+        Name the coding agent with `pool` or `agent`. A resident request
+        that names neither runs on the server's default worker agent.
       properties:
         source: {$ref: "#/components/schemas/RunSource"}
         prompt: {type: string, maxLength: 65536}
         pool: {type: string, examples: [claude-code-pool]}
+        agent:
+          type: string
+          examples: [devin]
+          description: >-
+            The agent to run on, named as its pool without `-pool`. The
+            server picks that agent's pool. `pool` wins when both are given.
         model: {type: string}
         externalRef: {type: string, maxLength: 200, examples: ["linear:ENG-42"]}
         idempotencyKey: {type: string, maxLength: 200}

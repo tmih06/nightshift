@@ -85,7 +85,10 @@ func TestNightshiftDurableExtension(t *testing.T) {
 	}
 	writeWorkerFixture(t, filepath.Join(dir, "prompt"), "Choose a schema.")
 	writeWorkerFixture(t, filepath.Join(dir, "models.json"), fmt.Sprintf(`{"providers":{"desk":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture-key","models":[{"id":"fixture","name":"fixture","contextWindow":128000,"maxTokens":1024}]}}}`, model.URL+"/v1"))
-	writeWorkerFixture(t, filepath.Join(dir, "run.sh"), residentAgentScript(workspace, linkWorkerID, "desk/fixture", controller.URL, linkToken))
+	writeWorkerFixture(t, filepath.Join(dir, "run.sh"), residentAgentScript(residentLaunchSpec{
+		worker: ompigWorker(t), dir: workspace, id: linkWorkerID, model: "desk/fixture",
+		linkURL: controller.URL, linkPlaceholder: linkToken,
+	}))
 	initWorkerGit(t, ctx, workspace)
 	env := append(os.Environ(), "HOME="+home, "PIG_HOME="+home, "PI_OFFLINE=1", "NO_PROXY=127.0.0.1", "OMPIG_SLIM_CODING_AGENT_DIR="+dir, "PATH="+filepath.Dir(binary)+":"+os.Getenv("PATH"))
 	start := func() *exec.Cmd {

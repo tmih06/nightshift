@@ -55,6 +55,35 @@ func TestImagesCopyEveryPackageTheirProgramImports(t *testing.T) {
 	}
 }
 
+// The agent image builds the ACP worker from the repository passed as the
+// `nightshift` build context, so it too must copy everything the program imports.
+func TestTheAgentImageCopiesEveryPackageTheACPWorkerImports(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := fs.ReadFile(os.DirFS(root), "images/agent/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied []string
+	for line := range strings.Lines(string(raw)) {
+		if fields := strings.Fields(line); len(fields) == 4 && fields[0] == "COPY" && fields[1] == "--from=nightshift" && strings.HasPrefix(fields[3], "./") {
+			copied = append(copied, fields[2])
+		}
+	}
+	const program = "cmd/nightshift-acp-worker"
+	seen := map[string]bool{program: true}
+	for queue := []string{program}; len(queue) > 0; queue = queue[1:] {
+		if !underOne(queue[0], copied) {
+			t.Errorf("images/agent/Dockerfile does not copy %s, which %s imports", queue[0], program)
+		}
+		for _, imported := range firstPartyImports(t, filepath.Join(root, queue[0])) {
+			if !seen[imported] {
+				seen[imported] = true
+				queue = append(queue, imported)
+			}
+		}
+	}
+}
+
 func underOne(dir string, trees []string) bool {
 	for _, tree := range trees {
 		if dir == tree || strings.HasPrefix(dir, tree+"/") {

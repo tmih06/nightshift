@@ -366,7 +366,7 @@ templates to proxy-only egress is possible through the template
 
 A run hands a task to a coding agent through `/v1/runs`. Plain runs are
 one-turn `Worker` custom resources (`workers.nightshift.dev`, defined in
-`k8s/worker-crd.yaml`); resident `ompig-slim` workers stay alive across turns
+`k8s/worker-crd.yaml`); resident workers (`ompig-slim`, Devin) stay alive across turns
 and accept follow-up instructions on `POST /v1/runs/{id}/messages`.
 
 ```mermaid

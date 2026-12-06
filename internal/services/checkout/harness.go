@@ -61,3 +61,54 @@ func ForPool(name, template, templateYAML string) v1.Harness {
 		},
 	}
 }
+
+// Worker is how a pool's agent runs as a resident worker.
+type Worker = agent.Worker
+
+// WorkerForPool is how the agent a pool runs hosts a resident worker, and
+// whether it can. A pool names its agent in its own name, as the generated
+// pools do (<agent>-pool).
+func WorkerForPool(pool string) (Worker, bool) {
+	a, ok := agent.Match(pool)
+	if !ok || a.Worker == nil {
+		return Worker{}, false
+	}
+	return *a.Worker, true
+}
+
+// AgentPool is the warm pool of the agent called name, and whether there is
+// such an agent.
+func AgentPool(name string) (string, bool) {
+	a, ok := agent.ByName(name)
+	if !ok {
+		return "", false
+	}
+	return a.Pool(), true
+}
+
+// WorkerPool is the warm pool of the agent called name, or of the default
+// worker agent when name is empty. It says whether that agent can run as a
+// resident worker.
+func WorkerPool(name string) (string, bool) {
+	if name == "" {
+		name = agent.DefaultWorker
+	}
+	a, ok := agent.ByName(name)
+	if !ok || a.Worker == nil {
+		return "", false
+	}
+	return a.Pool(), true
+}
+
+// WorkerAgents names every agent that can run as a resident worker.
+func WorkerAgents() []string {
+	workers := agent.Workers()
+	names := make([]string, 0, len(workers))
+	for i := range workers {
+		names = append(names, workers[i].Name)
+	}
+	return names
+}
+
+// DefaultWorkerAgent is the worker agent a request that names none gets.
+func DefaultWorkerAgent() string { return agent.DefaultWorker }

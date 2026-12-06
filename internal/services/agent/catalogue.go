@@ -18,6 +18,10 @@ const (
 	shortOpus           = "opus"
 )
 
+// DefaultWorker is the worker agent a request that names none gets.
+// TestTheDefaultWorkerIsAWorker keeps it one.
+const DefaultWorker = "ompig-slim"
+
 // model is a model offered under its own ID.
 func model(id, note string) v1.HarnessModel { return v1.HarnessModel{ID: id, Label: id, Note: note} }
 
@@ -77,6 +81,8 @@ func devin() Agent {
 		Contains: []string{nameDevin},
 		// --print cannot ask whether to trust the workspace, so it skips it.
 		Task: `devin --permission-mode dangerous --respect-workspace-trust=false%s --print -- "$p"`,
+		// Devin speaks ACP, so the generic ACP worker hosts it (acpworker).
+		Worker: &Worker{Program: "nightshift-acp-worker", Args: []string{"--agent", nameDevin}},
 		Models: []v1.HarnessModel{
 			short("swe", "SWE"), short(shortOpus, "Opus"), short(shortSonnet, "Sonnet"),
 			short("gpt", "GPT"), short(nameCodex, "Codex"), short("gemini", "Gemini"),
@@ -102,6 +108,9 @@ func ompigSlim() Agent {
 		Name: "ompig-slim", Label: "OMPi slim", Command: "ompig-slim",
 		Contains: []string{"ompig"},
 		Task:     `ompig-slim%s --print -- "$p"`,
+		// The worker binary carries the pinned nightshift-worker@1
+		// extension and the controller link, which plain ompig-slim lacks.
+		Worker: &Worker{Program: "ompig-nightshift-worker", Extension: "nightshift-worker@1"},
 		Models: []v1.HarnessModel{
 			model("anthropic/claude-sonnet-5-5", noteAnthropic), model("anthropic/claude-opus-5-5", noteAnthropic),
 			model(modelCodexOpenAI, noteOpenAI), model(modelGemini, "google"),

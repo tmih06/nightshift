@@ -596,7 +596,7 @@ func TestReplacedPodIsResumedNotFailed(t *testing.T) {
 	})
 	status := func() residentStatus {
 		t.Helper()
-		out, err := shell(t.Context(), residentStatusScript(home), append(os.Environ(), "HOME="+home))
+		out, err := shell(t.Context(), residentStatusScript(ompigWorker(t), home), append(os.Environ(), "HOME="+home))
 		if err != nil {
 			t.Fatal(err)
 		}

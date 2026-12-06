@@ -320,7 +320,7 @@ func (f *leadRuns) Delete(id string, keep bool) error {
 func worker(id, parent, state string) v1.Run {
 	now := time.Now().UTC()
 	return v1.Run{
-		ID: id, Parent: parent, State: state, Pool: ompigSlimPool,
+		ID: id, Parent: parent, State: state, Pool: "ompig-slim-pool",
 		Resident: true, CreatedAt: now, UpdatedAt: now,
 	}
 }
