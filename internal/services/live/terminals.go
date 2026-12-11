@@ -183,7 +183,10 @@ func (t *Terminals) Screen(ctx context.Context, pod, address string, q server.Sc
 	if err != nil {
 		return v1.Screen{}, err
 	}
-	return v1.Screen{Changed: view.Lines != nil, Cols: q.Cols, Rows: q.Rows, Lines: view.Lines, Back: view.Back}, nil
+	return v1.Screen{
+		Changed: view.Lines != nil, Cols: q.Cols, Rows: q.Rows, Lines: view.Lines, Back: view.Back,
+		CursorX: view.CursorX, CursorY: view.CursorY, CursorHidden: view.CursorHidden,
+	}, nil
 }
 
 // Input presses keys in a terminal.

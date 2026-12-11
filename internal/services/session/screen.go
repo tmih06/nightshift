@@ -11,10 +11,15 @@ import (
 
 // View is what a terminal shows one viewer: the rows of its viewport, and how
 // many scrollback lines lie above the live screen. Nil Lines mean nothing
-// changed before the wait elapsed.
+// changed before the wait elapsed. CursorX/CursorY is where the terminal's
+// cursor sits within the viewport (0-based), even when nothing changed;
+// CursorHidden says the program hid it.
 type View struct {
-	Lines []string
-	Back  int
+	Lines        []string
+	Back         int
+	CursorX      int
+	CursorY      int
+	CursorHidden bool
 }
 
 // WatchScreen waits for output on one terminal inside pod, then renders the
@@ -56,7 +61,8 @@ func WatchScreenFor(r Watch) (View, error) {
 	} else if wait > 0 && !v.scrollChanged(scroll) {
 		changed, err := v.awaitChange(wait)
 		if err != nil || !changed {
-			return View{}, err
+			x, y, hidden := v.cursorAt(scroll)
+			return View{CursorX: x, CursorY: y, CursorHidden: hidden}, err
 		}
 	}
 	v.screenMu.Lock()
@@ -88,6 +94,23 @@ func (v *viewer) scrollChanged(scroll int) bool {
 	return v.lastScroll != scroll
 }
 
+// cursorAt is the terminal cursor's viewport coordinates at scroll, and
+// whether the program hid it.
+func (v *viewer) cursorAt(scroll int) (x, y int, hidden bool) {
+	v.screenMu.Lock()
+	defer v.screenMu.Unlock()
+	return cursorOf(v.screen, scroll)
+}
+
+// cursorOf is cursorAt for a bare emulator: the cursor's document row
+// (scrollback plus its live row) mapped into the viewport at scroll.
+func cursorOf(screen *vt.Emulator, scroll int) (x, y int, hidden bool) {
+	back := screen.ScrollbackLen()
+	scroll = min(scroll, back)
+	pos := screen.CursorPosition()
+	return pos.X, pos.Y + scroll, screen.CursorHidden()
+}
+
 // viewport renders the rows scroll lines back from the bottom of the
 // terminal's document — its scrollback, then its live rows — keeping the
 // styles of each. scroll 0 is exactly the live screen.
@@ -107,5 +130,6 @@ func viewport(screen *vt.Emulator, h, scroll int) View {
 			lines = append(lines, "")
 		}
 	}
-	return View{Lines: lines, Back: back}
+	x, y, hidden := cursorOf(screen, scroll)
+	return View{Lines: lines, Back: back, CursorX: x, CursorY: y, CursorHidden: hidden}
 }

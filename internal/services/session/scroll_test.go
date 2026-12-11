@@ -91,6 +91,40 @@ func TestTheViewportKeepsColorsInScrollback(t *testing.T) {
 	}
 }
 
+// The viewport reports where the cursor sits within it — after typing,
+// after a cursor move, and scrolled — and whether the program hid it.
+func TestTheViewportReportsTheCursor(t *testing.T) {
+	e := vt.NewEmulator(10, 3)
+	if _, err := e.WriteString("hi"); err != nil {
+		t.Fatal(err)
+	}
+	view := viewport(e, 3, 0)
+	if view.CursorX != 2 || view.CursorY != 0 || view.CursorHidden {
+		t.Errorf("after %q: cursor = (%d,%d hidden=%t), want (2,0 visible)", "hi", view.CursorX, view.CursorY, view.CursorHidden)
+	}
+	if _, err := e.WriteString("\x1b[2;5H"); err != nil { // row 2, column 5 (1-based)
+		t.Fatal(err)
+	}
+	view = viewport(e, 3, 0)
+	if view.CursorX != 4 || view.CursorY != 1 {
+		t.Errorf("after CUP: cursor = (%d,%d), want (4,1)", view.CursorX, view.CursorY)
+	}
+	if _, err := e.WriteString("\x1b[?25l"); err != nil { // hide the cursor
+		t.Fatal(err)
+	}
+	if view := viewport(e, 3, 0); !view.CursorHidden {
+		t.Error("a hidden cursor must report CursorHidden")
+	}
+
+	filled := filledEmulator(t, 10, 4, 9) // cursor on the last live row
+	if view := viewport(filled, 4, 0); view.CursorY != 3 {
+		t.Errorf("live cursor row = %d, want 3", view.CursorY)
+	}
+	if view := viewport(filled, 4, 2); view.CursorY != 5 {
+		t.Errorf("scrolled cursor row = %d, want 5 (below the viewport)", view.CursorY)
+	}
+}
+
 func TestScrollingDoesNotWaitForOutput(t *testing.T) {
 	v := &viewer{screen: filledEmulator(t, 10, 4, 9)}
 	if !v.scrollChanged(3) {

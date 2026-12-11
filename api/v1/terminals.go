@@ -61,4 +61,12 @@ type Screen struct {
 	Lines []string `json:"lines,omitempty"`
 	// Back is how many scrollback lines lie above the live screen.
 	Back int `json:"back,omitempty"`
+	// CursorX and CursorY are where the terminal's cursor sits within
+	// this viewport (0-based). They are reported even when nothing
+	// changed, so a client can track a moving cursor.
+	CursorX int `json:"cursorX,omitempty"`
+	CursorY int `json:"cursorY,omitempty"`
+	// CursorHidden says the program hid its cursor (as a full-screen
+	// app does); clients should show none then.
+	CursorHidden bool `json:"cursorHidden,omitempty"`
 }

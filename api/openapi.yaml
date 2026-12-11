@@ -1462,6 +1462,15 @@ components:
         back:
           type: integer
           description: How many scrollback lines lie above the live screen.
+        cursorX:
+          type: integer
+          description: Column of the terminal cursor within the viewport (0-based).
+        cursorY:
+          type: integer
+          description: Row of the terminal cursor within the viewport (0-based).
+        cursorHidden:
+          type: boolean
+          description: The program hid its cursor; clients should show none.
     Provider:
       type: object
       required: [id, name]
