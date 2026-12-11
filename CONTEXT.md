@@ -400,7 +400,7 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 
 ## Go toolchain
 
-The module is pinned to `go 1.27.4`. The `go` command downloads that
+The module is pinned to `go 1.27.5`. The `go` command downloads that
 toolchain on demand, and the repo needs no other Go config.
 
 - Run the program with `go run ./cmd/nightshift`.
