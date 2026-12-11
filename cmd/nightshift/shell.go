@@ -997,6 +997,10 @@ func (m *shellModel) View() tea.View {
 	content := m.content()
 	if !m.zoomed {
 		content = m.renderTabBar() + "\n" + content
+	} else if m.prefix {
+		// Zoomed hides the tab bar; the armed prefix still shows, marked
+		// at the head of the first screen row until the next key.
+		content = "\x1b[7mctrl+b\x1b[0m " + content
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
@@ -1042,7 +1046,9 @@ func (m *shellModel) tabSegments() []tabSeg {
 }
 
 // renderTabBar draws the window tabs, the active one reversed, with the
-// chord hints when they fit.
+// chord hints when they fit. While the ctrl+b prefix is armed the hints
+// are reversed too, so the next key's audience is unmistakable; when the
+// full hint does not fit, a lone reversed ctrl+b still shows it.
 func (m *shellModel) renderTabBar() string {
 	segs := m.tabSegments()
 	var b strings.Builder
@@ -1060,8 +1066,14 @@ func (m *shellModel) renderTabBar() string {
 		b.WriteString(text)
 	}
 	hint := "ctrl+b: c new · n/p tabs · x close · z zoom · q detach"
-	if m.cols > 0 && width+2+ansi.StringWidth(hint) <= m.cols {
+	fits := m.cols > 0 && width+2+ansi.StringWidth(hint) <= m.cols
+	if fits {
+		if m.prefix {
+			hint = "\x1b[7m" + hint + "\x1b[0m"
+		}
 		b.WriteString("  " + hint)
+	} else if m.prefix {
+		b.WriteString(" \x1b[7mctrl+b\x1b[0m")
 	}
 	return b.String()
 }

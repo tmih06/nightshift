@@ -303,6 +303,33 @@ func TestShellPrefetchCachesSiblingScreens(t *testing.T) {
 	}
 }
 
+// While ctrl+b is armed the hint on the tab bar is reversed, so the next
+// key's audience is visible — as a compact marker when the full hint does
+// not fit, and at the head of the screen when zoomed (no tab bar there).
+func TestShellPrefixHighlightShowsWhenArmed(t *testing.T) {
+	m := &shellModel{
+		sandbox: "sbx-1", addr: "t1",
+		tabs: []v1.Terminal{{Address: "t1", Label: "bash"}},
+		cols: 120, rows: 24,
+	}
+	if strings.Contains(m.View().Content, "\x1b[7mctrl+b") {
+		t.Fatal("the hint is highlighted before the prefix is armed")
+	}
+	m.prefix = true
+	if !strings.Contains(m.View().Content, "\x1b[7mctrl+b: c new") {
+		t.Errorf("armed: content = %q, want the reversed hint", m.View().Content)
+	}
+	m.cols = 20
+	if !strings.Contains(m.View().Content, "\x1b[7mctrl+b\x1b[0m") {
+		t.Errorf("armed narrow: content = %q, want the compact reversed marker", m.View().Content)
+	}
+	m.cols = 120
+	m.zoomed = true
+	if content := m.View().Content; !strings.HasPrefix(content, "\x1b[7mctrl+b\x1b[0m ") {
+		t.Errorf("armed zoomed: content = %q, want the marker at its head", content)
+	}
+}
+
 // A screen answer from before a switch is stale and dropped, and keys
 // typed into a window are sent to that window even when a switch lands
 // while their batch is still queued.
