@@ -380,6 +380,37 @@ func TestShellStaleScreenIgnoredAndKeysStayWithTheirWindow(t *testing.T) {
 	}
 }
 
+// The terminal cursor from the screen answer is placed in the view below
+// the tab bar (at its own cell when zoomed), and neither a hidden cursor
+// nor one outside the screen is shown.
+func TestShellCursorShown(t *testing.T) {
+	m := &shellModel{sandbox: "sbx-1", addr: "t1", cols: 80, rows: 24, cache: map[string][]string{}}
+	apply := func(screen v1.Screen) {
+		next, _ := m.Update(shellScreenMsg{addr: "t1", screen: screen})
+		m = asShell(t, next)
+	}
+
+	apply(v1.Screen{Changed: true, Lines: []string{"$ hi"}, CursorX: 4, CursorY: 0})
+	if c := m.View().Cursor; c == nil || c.X != 4 || c.Y != 1 {
+		t.Errorf("cursor = %+v, want (4,1) below the tab bar", c)
+	}
+
+	m.zoomed = true
+	if c := m.View().Cursor; c == nil || c.X != 4 || c.Y != 0 {
+		t.Errorf("zoomed cursor = %+v, want (4,0)", c)
+	}
+	m.zoomed = false
+
+	apply(v1.Screen{CursorX: 4, CursorY: 0, CursorHidden: true})
+	if m.View().Cursor != nil {
+		t.Error("a hidden cursor was shown")
+	}
+	apply(v1.Screen{CursorX: 4, CursorY: 99})
+	if m.View().Cursor != nil {
+		t.Error("an out-of-screen cursor was shown")
+	}
+}
+
 // captureFinishText runs fn with stdout captured and returns what it wrote.
 func captureFinishText(t *testing.T, fn func()) string {
 	t.Helper()
@@ -421,7 +452,7 @@ func TestFinishShellPreservesOnDetach(t *testing.T) {
 	if called {
 		t.Error("detach ran the cleanup: every task would be destroyed")
 	}
-	if !strings.Contains(out, "detached from sbx-1") || !strings.Contains(out, "nsh sbx attach sbx-1") {
+	if !strings.Contains(out, "detached from sbx-1") || !strings.Contains(out, "nsh sbx ssh sbx-1") {
 		t.Errorf("out = %q, want the detached message with the reattach command", out)
 	}
 
@@ -619,10 +650,167 @@ func TestSBXDispatches(t *testing.T) {
 	if rec.claimDeleted != "claim-1" {
 		t.Errorf("sbx stop deleted claim %q, want claim-1", rec.claimDeleted)
 	}
-	for _, args := range [][]string{{}, {"attach"}, {"attach", "a", "b"}, {"bogus"}} {
+	// Bare sbx (and sbx --help) show the help screen, exit 0.
+	out, err = captureStdout(t, func() error { return runSBX(o, nil) })
+	if err != nil || !strings.Contains(out, "Usage:") || !strings.Contains(out, "attach") {
+		t.Errorf("bare sbx: err=%v out=%q, want the help screen", err, out)
+	}
+	for _, args := range [][]string{{"attach"}, {"ssh"}, {"attach", "a", "b"}, {"bogus"}} {
 		if err := runSBX(o, args); err == nil {
 			t.Errorf("sbx %v succeeded, want a usage error", args)
 		}
+	}
+}
+
+// The help screens name the commands and flags, and an unknown topic
+// says so instead of printing a flag dump.
+func TestHelpScreens(t *testing.T) {
+	out, err := captureStdout(t, printTopHelp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Usage:", "sbx", "workers", "roles", "-api"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("top help lacks %q:\n%s", want, out)
+		}
+	}
+	out, err = captureStdout(t, func() error { return printHelpTopic([]string{"sbx", "new"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"sbx new", "--pool", "ctrl+b c"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sbx new help lacks %q:\n%s", want, out)
+		}
+	}
+	out, err = captureStdout(t, func() error { return printHelpTopic([]string{"sbx", "ssh"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "sbx ssh") {
+		t.Errorf("sbx ssh help lacks its usage:\n%s", out)
+	}
+	out, err = captureStdout(t, func() error { return runShellList(options{}, []string{"--help"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "sbx ls") {
+		t.Errorf("sbx ls --help = %q, want its usage", out)
+	}
+	if err := printHelpTopic([]string{"bogus"}); err == nil || !strings.Contains(err.Error(), "unknown help topic") {
+		t.Errorf("bogus topic: err = %v, want an unknown-topic error", err)
+	}
+}
+
+// The picker moves with arrows and j/k (clamped at the ends), picks on
+// enter, and cancels on esc.
+func TestPickerModelKeys(t *testing.T) {
+	m := &pickerModel{title: "Stop which sandbox?", items: []v1.Pod{
+		{Name: "a-box"}, {Name: "b-box"}, {Name: "c-box"},
+	}}
+	press := func(m *pickerModel, msg tea.KeyPressMsg) *pickerModel {
+		next, _ := m.Update(msg)
+		got, ok := next.(*pickerModel)
+		if !ok {
+			t.Fatalf("model = %T, want *pickerModel", next)
+		}
+		return got
+	}
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m = press(m, tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m = press(m, tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if m.cursor != 2 {
+		t.Fatalf("cursor = %d, want 2 (clamped at the end)", m.cursor)
+	}
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyUp})
+	if m.cursor != 1 {
+		t.Fatalf("cursor = %d, want 1", m.cursor)
+	}
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = asPicker(t, next)
+	if cmd == nil || m.chosen == nil || m.chosen.Name != "b-box" {
+		t.Errorf("enter: chosen=%+v cmd=%v, want b-box", m.chosen, cmd != nil)
+	}
+
+	next, _ = (&pickerModel{items: []v1.Pod{{Name: "a-box"}}}).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if got := asPicker(t, next); !got.cancelled {
+		t.Error("esc did not cancel the picker")
+	}
+	if view := (&pickerModel{title: "T", items: []v1.Pod{{Name: "a-box", Template: "base-template", Phase: "Running"}}}).View().Content; !strings.Contains(view, "a-box") || !strings.Contains(view, "enter select") {
+		t.Errorf("picker view = %q, want the item and the hint", view)
+	}
+}
+
+func asPicker(t *testing.T, next tea.Model) *pickerModel {
+	t.Helper()
+	m, ok := next.(*pickerModel)
+	if !ok {
+		t.Fatalf("model = %T, want *pickerModel", next)
+	}
+	return m
+}
+
+// The confirm prompt defaults to No, toggles with arrows, confirms with
+// enter or y, and cancels on esc.
+func TestConfirmModelKeys(t *testing.T) {
+	press := func(m *confirmModel, msg tea.KeyPressMsg) (*confirmModel, tea.Cmd) {
+		next, cmd := m.Update(msg)
+		got, ok := next.(*confirmModel)
+		if !ok {
+			t.Fatalf("model = %T, want *confirmModel", next)
+		}
+		return got, cmd
+	}
+	m, cmd := press(&confirmModel{prompt: "Delete it?"}, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || m.answer || m.cancelled {
+		t.Errorf("enter: answer=%t cancelled=%t, want a plain No", m.answer, m.cancelled)
+	}
+	m, cmd = press(&confirmModel{prompt: "Delete it?"}, tea.KeyPressMsg{Code: tea.KeyRight})
+	if cmd != nil || !m.answer {
+		t.Fatalf("right: answer=%t cmd=%v, want Yes highlighted, no quit yet", m.answer, cmd != nil)
+	}
+	m, cmd = press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !m.answer {
+		t.Errorf("enter after right: answer=%t, want Yes confirmed", m.answer)
+	}
+	m, cmd = press(&confirmModel{prompt: "Delete it?"}, tea.KeyPressMsg{Code: 'y', Text: "y"})
+	if cmd == nil || !m.answer {
+		t.Errorf("y: answer=%t, want Yes", m.answer)
+	}
+	m, cmd = press(&confirmModel{prompt: "Delete it?"}, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cmd == nil || !m.cancelled {
+		t.Errorf("esc: cancelled=%t, want true", m.cancelled)
+	}
+}
+
+// sbx stop with no name and nothing claimed says so without a terminal;
+// with sandboxes claimed it needs one to pick from.
+func TestStopWithoutName(t *testing.T) {
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := io.WriteString(w, `{"pods":[],"pools":[]}`); err != nil {
+			return
+		}
+	}))
+	defer empty.Close()
+	out, err := captureStdout(t, func() error {
+		return runShellStop(options{api: empty.URL, token: "t"}, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "no claimed sandboxes") {
+		t.Errorf("out = %q, want the nothing-to-stop message", out)
+	}
+
+	srv, _ := newShellAPIServer(t)
+	api, cleanup, err := connect(context.Background(), options{api: srv.URL, token: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if _, _, err := pickSandboxFrom(context.Background(), api, "Stop which sandbox?", false); err == nil ||
+		!strings.Contains(err.Error(), "terminal is needed") {
+		t.Errorf("err = %v, want the interactive-terminal hint", err)
 	}
 }
 

@@ -137,9 +137,13 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   attach its Herdr terminal — window tab bar on top, Herdr's ctrl+b
   prefix chords (c new, n/p and 1-9 tabs, x close, z zoom, q detach);
   detaching preserves the sandbox and every window and task in it,
-  `--destroy-on-exit` ends it instead), `sbx ls`, `sbx attach`,
+  `--destroy-on-exit` ends it instead), `sbx ls`, `sbx ssh`
+  (alias `attach`),
   and `sbx stop` — the top-level `shell`/`ls`/`stop` spellings stay as
-  aliases. Built as `nsh`, it reads `nsh sbx …`.
+  aliases, and `--help`/`help` (bare `nsh sbx` included) print usage at
+  every level; `sbx stop`/`ssh` with no name pick from the claimed
+  sandboxes interactively (stop then asks about the volume). Built as
+  `nsh`, it reads `nsh sbx …`.
   It needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`); with
   neither it bootstraps the local cluster `NIGHTSHIFT_CONTEXT` names
   (default `kind-agent-sandbox`): reads the `nightshiftd-token` secret and

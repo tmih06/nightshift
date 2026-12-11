@@ -48,10 +48,31 @@ func sayf(format string, args ...any) error {
 	return nil
 }
 
-// isTerminal is whether f is an interactive terminal.
+// isTerminal is whether f is an interactive terminal. /dev/null is a
+// character device but not a terminal, and reaction to it matters: every
+// non-interactive run (a pipe, a redirect, go test) lands there.
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd())); err == nil && target == "/dev/null" {
+		return false
+	}
+	return true
+}
+
+// claimedPods is the fleet's claimed sandboxes, by name: what ls shows
+// and what the picker picks from.
+func claimedPods(fleet *v1.Fleet) []v1.Pod {
+	var claimed []v1.Pod
+	for i := range fleet.Pods {
+		if fleet.Pods[i].Role == v1.RoleClaimed {
+			claimed = append(claimed, fleet.Pods[i])
+		}
+	}
+	slices.SortFunc(claimed, func(a, b v1.Pod) int { return strings.Compare(a.Name, b.Name) })
+	return claimed
 }
 
 // shellColor is whether plain command output may carry styling: a real
@@ -95,6 +116,9 @@ func runShell(o options, args []string) error {
 	fs.BoolVar(&so.destroyVolume, "destroy-volume", false, "delete the repository volume when the shell exits")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
+		if helpRequested(err) {
+			return printSBXNewHelp()
+		}
 		return err
 	}
 	if err := so.parseRepo(positional); err != nil {
@@ -129,40 +153,52 @@ func attachAndFinish(ctx context.Context, api *client.Client, sandbox string, cl
 	return finishShell(ctx, sandbox, cleanup, outcome)
 }
 
-// runSBX is `nightshift sbx`: the sandbox commands (new, ls, attach, stop)
+// runSBX is `nightshift sbx`: the sandbox commands (new, ls, ssh, stop)
 // as one namespace, Codespace-style. Built as `nsh`, it reads `nsh sbx …`.
 func runSBX(o options, args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: nightshift sbx new|ls|attach|stop")
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		return printSBXHelp()
 	}
 	switch args[0] {
 	case "new":
 		return runShell(o, args[1:])
 	case "ls":
 		return runShellList(o, args[1:])
-	case "attach":
+	case cmdSSH, "attach":
 		return runShellAttach(o, args[1:])
 	case cmdStop:
 		return runShellStop(o, args[1:])
 	default:
-		return fmt.Errorf("unknown sbx command %q", args[0])
+		return fmt.Errorf("unknown sbx command %q\nRun 'nsh sbx --help' for the list of commands", args[0])
 	}
 }
 
-// runShellAttach is `nightshift sbx attach SANDBOX`: join a sandbox that
-// already exists (a kept claim, a checkout's) and leave it standing when
-// the shell exits. `nightshift ls` names them.
+// helpRequested is whether err is the flag package asking for help
+// (-h/--help): the command prints its help screen instead of an error.
+func helpRequested(err error) bool { return errors.Is(err, flag.ErrHelp) }
+
+// runShellAttach is `nightshift sbx ssh SANDBOX` (alias attach): join a
+// sandbox that already exists (a kept claim, a checkout's) and leave it
+// standing when the shell exits. `nightshift sbx ls` names them.
 func runShellAttach(o options, args []string) error {
-	fs, w := newShellFlags("sbx attach", o)
+	fs, w := newShellFlags("sbx ssh", o)
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
+		if helpRequested(err) {
+			return printOut(sbxAttachHelpText())
+		}
 		return err
 	}
-	if len(positional) != 1 {
-		return errors.New("usage: nightshift sbx attach SANDBOX")
+	if len(positional) > 1 {
+		return errors.New("usage: nightshift sbx ssh [SANDBOX]")
+	}
+	if len(positional) == 0 {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return attachPicked(ctx, w)
 	}
 	if !isTerminal(os.Stdin) {
-		return errors.New("nightshift sbx attach needs an interactive terminal")
+		return errors.New("nightshift sbx ssh needs an interactive terminal")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -172,6 +208,27 @@ func runShellAttach(o options, args []string) error {
 	}
 	defer cleanup()
 	return attachAndFinish(ctx, api, positional[0], nil)
+}
+
+// attachPicked is `sbx ssh` with no name: pick a sandbox from the
+// list with the arrow keys, then attach to it.
+func attachPicked(ctx context.Context, w *workerOptions) error {
+	api, cleanup, err := shellClient(ctx, w)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	pod, cancelled, err := pickSandbox(ctx, api, "SSH to which sandbox?")
+	if err != nil {
+		return err
+	}
+	if pod == nil {
+		return printOut("no claimed sandboxes\n")
+	}
+	if cancelled {
+		return printOut("cancelled\n")
+	}
+	return attachAndFinish(ctx, api, pod.Name, nil)
 }
 
 // shellArgs is what `nightshift shell` was asked for.
@@ -194,7 +251,7 @@ func (so *shellArgs) parseRepo(positional []string) error {
 		return errors.New("usage: nightshift sbx new [--pool POOL] [--keep] [OWNER/REPO]")
 	}
 	if so.attach != "" && len(positional) > 0 {
-		return errors.New("sbx new --attach takes no repository (use sbx attach SANDBOX)")
+		return errors.New("sbx new --attach takes no repository (use sbx ssh SANDBOX)")
 	}
 	if so.destroyVolume && len(positional) == 0 {
 		return errors.New("--destroy-volume only applies to a repository checkout")
@@ -258,7 +315,7 @@ func finishShell(ctx context.Context, sandbox string, cleanup func(context.Conte
 	// Detaching always preserves: it is the user saying "leave it running",
 	// even under --destroy-on-exit.
 	if outcome.detached && outcome.err == nil {
-		return sayf("detached from %s — it keeps running. Reattach: nsh sbx attach %s · Stop: nsh sbx stop %s\n",
+		return sayf("detached from %s — it keeps running.\n  SSH back: nsh sbx ssh %s\n  Stop:     nsh sbx stop %s\n",
 			bold(sandbox), bold(sandbox), bold(sandbox))
 	}
 	if cleanup != nil {
@@ -270,13 +327,13 @@ func finishShell(ctx context.Context, sandbox string, cleanup func(context.Conte
 		if outcome.err != nil {
 			return outcome.err
 		}
-		return sayf("destroyed %s\n", bold(sandbox))
+		return sayf("✓ destroyed %s\n", bold(sandbox))
 	}
 	if outcome.err != nil {
 		return outcome.err
 	}
 	if outcome.ended {
-		return sayf("shell ended; %s keeps running. Reattach: nsh sbx attach %s · Stop: nsh sbx stop %s\n",
+		return sayf("shell ended; %s keeps running.\n  SSH back: nsh sbx ssh %s\n  Stop:     nsh sbx stop %s\n",
 			bold(sandbox), bold(sandbox), bold(sandbox))
 	}
 	return nil
@@ -289,7 +346,7 @@ func claimShellSandbox(ctx context.Context, api *client.Client, pool string) (sa
 	if apiErr != nil {
 		return "", "", fmt.Errorf("claim a sandbox from %s: %w", pool, apiErr)
 	}
-	if err := sayf("claiming from %s…\n", bold(pool)); err != nil {
+	if err := sayf("claiming a sandbox from %s…\n", bold(pool)); err != nil {
 		return "", "", err
 	}
 	for {
@@ -301,7 +358,7 @@ func claimShellSandbox(ctx context.Context, api *client.Client, pool string) (sa
 			return "", "", fmt.Errorf("wait for the claim: %w", err)
 		}
 		if got.Bound() {
-			if err := sayf("claimed %s\n", bold(got.Sandbox)); err != nil {
+			if err := sayf("✓ claimed %s\n", bold(got.Sandbox)); err != nil {
 				return "", "", err
 			}
 			return got.Sandbox, made.Name, nil
@@ -429,6 +486,9 @@ func runShellList(o options, args []string) error {
 	fs, w := newShellFlags("ls", o)
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
+		if helpRequested(err) {
+			return printOut(sbxListHelpText())
+		}
 		return err
 	}
 	if len(positional) != 0 {
@@ -445,43 +505,45 @@ func runShellList(o options, args []string) error {
 	if err != nil {
 		return fmt.Errorf("list the sandboxes: %w", err)
 	}
-	var claimed []v1.Pod
-	for i := range fleet.Pods {
-		if fleet.Pods[i].Role == v1.RoleClaimed {
-			claimed = append(claimed, fleet.Pods[i])
-		}
-	}
+	claimed := claimedPods(&fleet)
 	if len(claimed) == 0 {
 		return printOut("no claimed sandboxes\n")
 	}
-	slices.SortFunc(claimed, func(a, b v1.Pod) int { return strings.Compare(a.Name, b.Name) })
 	return printOut(sandboxLines(claimed))
 }
 
-// sandboxLines is the claimed sandboxes as aligned columns: name first
-// (what attach and stop take), then template and phase dimmed, then what
-// a volume keeps.
+// sandboxLines is the claimed sandboxes as an aligned table with a
+// header: name first (what attach and stop take), then template and
+// phase dimmed, then what a volume keeps.
 func sandboxLines(pods []v1.Pod) string {
-	nameW, tmplW := 0, 0
+	nameW, tmplW, phaseW := 0, 0, 0
 	for i := range pods {
 		nameW = max(nameW, ansi.StringWidth(pods[i].Name))
 		tmplW = max(tmplW, ansi.StringWidth(pods[i].Template))
+		phaseW = max(phaseW, ansi.StringWidth(pods[i].Phase))
 	}
 	var out strings.Builder
+	header := []string{
+		dim(padRight("NAME", nameW)),
+		dim(padRight("TEMPLATE", tmplW)),
+		dim(padRight("PHASE", phaseW)),
+		dim("TARGET"),
+	}
+	out.WriteString(strings.Join(header, "  ") + "\n")
 	for i := range pods {
-		out.WriteString(sandboxLine(&pods[i], nameW, tmplW))
+		out.WriteString(sandboxLine(&pods[i], nameW, tmplW, phaseW))
 		out.WriteByte('\n')
 	}
 	return out.String()
 }
 
-func sandboxLine(p *v1.Pod, nameW, tmplW int) string {
+func sandboxLine(p *v1.Pod, nameW, tmplW, phaseW int) string {
 	fields := []string{bold(padRight(p.Name, nameW))}
 	if p.Template != "" {
 		fields = append(fields, dim(padRight(p.Template, tmplW)))
 	}
 	if p.Phase != "" {
-		fields = append(fields, dim(p.Phase))
+		fields = append(fields, dim(padRight(p.Phase, phaseW)))
 	}
 	if p.Target != nil {
 		fields = append(fields, targetText(p.Target))
@@ -520,10 +582,13 @@ func runShellStop(o options, args []string) error {
 	fs.BoolVar(&destroyVolume, "destroy-volume", false, "delete the sandbox's volume too")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
+		if helpRequested(err) {
+			return printOut(sbxStopHelpText())
+		}
 		return err
 	}
-	if len(positional) != 1 {
-		return errors.New("usage: nightshift sbx stop SANDBOX [--destroy-volume]")
+	if len(positional) > 1 {
+		return errors.New("usage: nightshift sbx stop [SANDBOX] [--destroy-volume]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -532,6 +597,9 @@ func runShellStop(o options, args []string) error {
 		return err
 	}
 	defer cleanup()
+	if len(positional) == 0 {
+		return stopPicked(ctx, api, destroyVolume)
+	}
 	fleet, err := api.Fleet(ctx)
 	if err != nil {
 		return fmt.Errorf("list the sandboxes: %w", err)
@@ -541,10 +609,40 @@ func runShellStop(o options, args []string) error {
 	if pod == nil {
 		return fmt.Errorf("unknown sandbox %q (try: nightshift sbx ls)", name)
 	}
+	return stopAndSay(ctx, api, pod, destroyVolume)
+}
+
+// stopPicked is `sbx stop` with no name: pick a sandbox from the list
+// with the arrow keys, ask about its volume when it has one, then stop it.
+func stopPicked(ctx context.Context, api *client.Client, destroyVolume bool) error {
+	pod, cancelled, err := pickSandbox(ctx, api, "Stop which sandbox?")
+	if err != nil {
+		return err
+	}
+	if pod == nil {
+		return printOut("no claimed sandboxes\n")
+	}
+	if cancelled {
+		return printOut("cancelled\n")
+	}
+	if pod.Volume != "" && !destroyVolume {
+		yes, cancelled, err := pickConfirm(fmt.Sprintf("Delete volume %s (its clone and unpushed work)?", pod.Volume))
+		if err != nil {
+			return err
+		}
+		if cancelled {
+			return printOut("cancelled\n")
+		}
+		destroyVolume = yes
+	}
+	return stopAndSay(ctx, api, pod, destroyVolume)
+}
+
+func stopAndSay(ctx context.Context, api *client.Client, pod *v1.Pod, destroyVolume bool) error {
 	if err := stopSandboxPod(ctx, api, pod, destroyVolume); err != nil {
 		return err
 	}
-	return printOut("stopped " + bold(pod.Name) + "\n")
+	return printOut("✓ stopped " + bold(pod.Name) + "\n")
 }
 
 // findSandboxPod is the fleet pod named name — by its pod name, or by the
@@ -634,6 +732,9 @@ type shellModel struct {
 	cols, rows int
 	lines      []string
 	cache      map[string][]string // last screen per window, for instant switches
+	cursorX    int
+	cursorY    int
+	cursorHide bool
 	resize     bool
 	needPaint  bool // until a changed screen lands, keep asking with Resize
 	fetching   bool
@@ -661,7 +762,7 @@ type shellOutcome struct {
 }
 
 func runShellTerminal(api *client.Client, sandbox, addr string) shellOutcome {
-	m := &shellModel{api: api, sandbox: sandbox, addr: addr, cache: map[string][]string{}}
+	m := &shellModel{api: api, sandbox: sandbox, addr: addr, cache: map[string][]string{}, cursorHide: true}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return shellOutcome{detached: m.detached, ended: m.ended, err: fmt.Errorf("shell: %w", err)}
 	}
@@ -761,6 +862,7 @@ func (m *shellModel) updateScreen(msg shellScreenMsg) (tea.Model, tea.Cmd) {
 		cmd := m.fail(msg.err)
 		return m, cmd
 	}
+	m.cursorX, m.cursorY, m.cursorHide = msg.screen.CursorX, msg.screen.CursorY, msg.screen.CursorHidden
 	if msg.screen.Changed {
 		m.lines = msg.screen.Lines
 		if m.cache == nil {
@@ -893,10 +995,10 @@ func (m *shellModel) prefixKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 // prefixMove is the tab-cycling chords: n/l/right next, p/h/left previous.
 func (m *shellModel) prefixMove(s string) (tea.Model, tea.Cmd, bool) {
 	switch s {
-	case "n", "l", "right":
+	case "n", "l", keyRight:
 		next, cmd := m.stepTab(1)
 		return next, cmd, true
-	case "p", "h", "left":
+	case "p", "h", keyLeft:
 		next, cmd := m.stepTab(-1)
 		return next, cmd, true
 	}
@@ -982,6 +1084,7 @@ func (m *shellModel) selectAddr(addr string) (tea.Model, tea.Cmd) {
 	m.forceTerms = true
 	m.addr = addr
 	m.lines = m.cache[addr] // shown at once while the fresh fetch lands
+	m.cursorHide = true     // until that fetch reports the cursor again
 	m.resize = true
 	m.needPaint = true
 	cmd := m.restartFetch()
@@ -1051,6 +1154,16 @@ func (m *shellModel) View() tea.View {
 	v := tea.NewView(content)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	if !m.cursorHide && m.cursorX >= 0 && m.cursorX < m.screenCols() &&
+		m.cursorY >= 0 && m.cursorY < m.screenRows() {
+		x, y := m.cursorX, m.cursorY
+		if !m.zoomed {
+			y++ // below the tab bar
+		} else if m.prefix && y == 0 {
+			x += len("ctrl+b ") // past the armed marker on this row
+		}
+		v.Cursor = tea.NewCursor(x, y)
+	}
 	return v
 }
 
@@ -1304,12 +1417,12 @@ func (m *shellModel) drainCmd() tea.Cmd {
 // services expect, the same table the dashboard shell uses.
 func shellCLIKeyName(s string) (string, bool) {
 	names := map[string]string{
-		"enter":     "Enter",
-		"esc":       "Escape",
+		keyEnter:    "Enter",
+		keyEscape:   "Escape",
 		"up":        "Up",
 		"down":      "Down",
-		"left":      "Left",
-		"right":     "Right",
+		keyLeft:     "Left",
+		keyRight:    "Right",
 		"backspace": "BSpace",
 		"delete":    "DC",
 		"home":      "Home",

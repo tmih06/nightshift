@@ -59,14 +59,43 @@ func parseOptions(args []string) (options, error) {
 }
 
 func main() {
+	if handled, err := maybeHelp(os.Args[1:]); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	o, err := parseOptions(os.Args[1:])
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			if herr := printTopHelp(); herr != nil {
+				fmt.Fprintln(os.Stderr, herr)
+				os.Exit(1)
+			}
+			return
+		}
 		os.Exit(2)
 	}
 	if err := run(o); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// maybeHelp is `nsh --help`, `nsh -h`, and `nsh help [topic...]`: print
+// the help screen and stop, before any flag parsing or connection.
+func maybeHelp(args []string) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	switch args[0] {
+	case "-h", "--help":
+		return true, printTopHelp()
+	case "help":
+		return true, printHelpTopic(args[1:])
+	}
+	return false, nil
 }
 
 // connect is the services client for the server o names. The services never
@@ -126,6 +155,9 @@ func logTo(path string) (closeLog func(), err error) {
 // cmdStop is the stop word the workers and sbx namespaces share.
 const cmdStop = "stop"
 
+// cmdSSH is the sbx namespace's ssh word (attach is its alias).
+const cmdSSH = "ssh"
+
 // subcommand runs the command o.args names, one that is not the TUI, and
 // says whether it named one.
 func subcommand(o options) (bool, error) {
@@ -145,8 +177,9 @@ func subcommand(o options) (bool, error) {
 		return true, runShellList(o, o.args[1:])
 	case cmdStop:
 		return true, runShellStop(o, o.args[1:])
+	default:
+		return true, fmt.Errorf("unknown command %q\nRun 'nsh --help' for the list of commands", o.args[0])
 	}
-	return false, nil
 }
 
 func run(o options) error {

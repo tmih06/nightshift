@@ -1,0 +1,171 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The help screens, gh-shaped: a usage line, the commands with one-line
+// descriptions, and examples. Headings and command names are bold on a
+// terminal (see bold in shell.go); piped output stays plain.
+
+// helpRow is one aligned "name   description" line of a help screen.
+func helpRow(b *strings.Builder, name, desc string) {
+	helpRowW(b, name, 12, desc)
+}
+
+func helpRowW(b *strings.Builder, name string, w int, desc string) {
+	b.WriteString("  " + bold(padRight(name, w)) + " " + desc + "\n")
+}
+
+func printTopHelp() error { return printOut(topHelpText()) }
+
+func topHelpText() string {
+	var b strings.Builder
+	b.WriteString(bold("nsh") + " — the Nightshift terminal\n\n")
+	b.WriteString(bold("Usage:") + "\n")
+	b.WriteString("  nsh [flags]                 Open the dashboard\n")
+	b.WriteString("  nsh <command> [flags]       Run a command\n\n")
+	b.WriteString(dim("With no -api, nsh bootstraps the local kind cluster (token + port-forward).") + "\n\n")
+	b.WriteString(bold("Commands:") + "\n")
+	helpRow(&b, "sbx", "Sandboxes, Codespace-style: new, ls, ssh, stop")
+	helpRow(&b, "workers", "Lead and worker orchestration")
+	helpRow(&b, "roles", "Worker role mappings")
+	helpRow(&b, "shell", "Alias for sbx new")
+	helpRow(&b, "help", "Show help for a command")
+	b.WriteString("\n" + bold("Flags:") + "\n")
+	helpRowW(&b, "-api string", 15, "services address (env NIGHTSHIFT_API)")
+	helpRowW(&b, "-token string", 15, "bearer token (env NIGHTSHIFT_TOKEN)")
+	helpRowW(&b, "-once", 15, "print one dashboard frame and exit")
+	helpRowW(&b, "-pr string", 15, "open on a pull request (owner/repo#123 or URL)")
+	helpRowW(&b, "-repos", 15, "open on the GitHub Repo view")
+	b.WriteString("\n" + bold("Environment:") + "\n")
+	helpRowW(&b, "NIGHTSHIFT_CONTEXT", 20, "cluster to bootstrap from (default kind-agent-sandbox)")
+	helpRowW(&b, "PORT", 20, "local API port when bootstrapping (default 7777)")
+	helpRowW(&b, "NO_COLOR", 20, "turn off styling")
+	b.WriteString("\n" + bold("Examples:") + "\n")
+	b.WriteString("  nsh\n")
+	b.WriteString("  nsh sbx new owner/repo\n")
+	b.WriteString("  nsh workers list\n")
+	return b.String()
+}
+
+// printHelpTopic is `nsh help [topic...]`.
+func printHelpTopic(topics []string) error {
+	if len(topics) == 0 {
+		return printTopHelp()
+	}
+	switch topics[0] {
+	case "sbx":
+		return printSBXTopic(topics[1:])
+	case "workers":
+		return printOut(workersHelpText())
+	case "roles":
+		return printOut(rolesHelpText())
+	case "shell":
+		return printSBXNewHelp()
+	}
+	return fmt.Errorf("unknown help topic %q\nRun 'nsh --help' for the list of commands", strings.Join(topics, " "))
+}
+
+func printSBXTopic(topics []string) error {
+	if len(topics) == 0 {
+		return printSBXHelp()
+	}
+	switch topics[0] {
+	case "new":
+		return printSBXNewHelp()
+	case "ls":
+		return printOut(sbxListHelpText())
+	case cmdSSH, "attach":
+		return printOut(sbxAttachHelpText())
+	case cmdStop:
+		return printOut(sbxStopHelpText())
+	}
+	return fmt.Errorf("unknown help topic %q\nRun 'nsh sbx --help' for the list of commands", "sbx "+strings.Join(topics, " "))
+}
+
+func printSBXHelp() error { return printOut(sbxHelpText()) }
+
+func sbxHelpText() string {
+	var b strings.Builder
+	b.WriteString(bold("sbx") + " — sandboxes, Codespace-style\n\n")
+	b.WriteString(bold("Usage:") + "\n")
+	b.WriteString("  nsh sbx <command> [flags]\n\n")
+	b.WriteString(bold("Commands:") + "\n")
+	helpRow(&b, "new", "Claim a sandbox and attach its shell (default pool: base)")
+	helpRow(&b, "ls", "List your claimed sandboxes")
+	helpRow(&b, cmdSSH, "SSH to a sandbox's Herdr windows (alias: attach)")
+	helpRow(&b, cmdStop, "End a sandbox")
+	b.WriteString("\n" + bold("Examples:") + "\n")
+	b.WriteString("  nsh sbx new\n")
+	b.WriteString("  nsh sbx new owner/repo --branch feat/x\n")
+	b.WriteString("  nsh sbx ssh base-pool-xxxxx\n")
+	b.WriteString("  nsh sbx stop base-pool-xxxxx --destroy-volume\n\n")
+	b.WriteString(dim("Run 'nsh sbx <command> --help' for flags and keys.") + "\n")
+	return b.String()
+}
+
+func printSBXNewHelp() error { return printOut(sbxNewHelpText()) }
+
+func sbxNewHelpText() string {
+	var b strings.Builder
+	b.WriteString(bold("Usage:") + " nsh sbx new [flags] [OWNER/REPO]\n\n")
+	b.WriteString("Claim a sandbox from a warm pool — or check out a repository\n")
+	b.WriteString("on its own volume — and attach its Herdr terminal. Detaching\n")
+	b.WriteString("leaves the sandbox and every window running; rejoin with\n")
+	b.WriteString("nsh sbx ssh, end it with nsh sbx stop.\n\n")
+	b.WriteString(bold("Flags:") + "\n")
+	helpRowW(&b, "--pool string", 22, "warm pool to claim from (default \"base-pool\")")
+	helpRowW(&b, "--branch string", 22, "branch to check out (repository only)")
+	helpRowW(&b, "--destroy-on-exit", 22, "destroy the sandbox when the session ends")
+	helpRowW(&b, "--destroy-volume", 22, "delete the repository volume on exit (repository only)")
+	helpRowW(&b, "--keep", 22, "leave the sandbox running (the default)")
+	helpRowW(&b, "--attach string", 22, "attach to this sandbox instead of claiming one")
+	helpRowW(&b, "--api, --token", 22, "services address and token")
+	b.WriteString("\n" + bold("Keys (inside the shell):") + "\n")
+	b.WriteString("  ctrl+b c        new window        ctrl+b x    close window\n")
+	b.WriteString("  ctrl+b n/p      next/prev tab     ctrl+b z    zoom\n")
+	b.WriteString("  ctrl+b 1-9      jump to a tab     ctrl+b q    detach\n")
+	return b.String()
+}
+
+func sbxListHelpText() string {
+	return bold("Usage:") + " nsh sbx ls [flags]\n\n" +
+		"List your claimed sandboxes: name, template, phase, and the\n" +
+		"repository a volume keeps. Names here are what ssh and\n" +
+		"stop take.\n"
+}
+
+func sbxAttachHelpText() string {
+	return bold("Usage:") + " nsh sbx ssh SANDBOX\n\n" +
+		"Reattach to a sandbox's Herdr windows. Everything running\n" +
+		"in them is still running.\n"
+}
+
+func sbxStopHelpText() string {
+	return bold("Usage:") + " nsh sbx stop SANDBOX [--destroy-volume]\n\n" +
+		"End a claimed sandbox, by pod name or claim name. Its\n" +
+		"volume is kept unless --destroy-volume is given.\n"
+}
+
+func workersHelpText() string {
+	var b strings.Builder
+	b.WriteString(bold("Usage:") + " nsh workers <command> [flags]\n\n")
+	b.WriteString(bold("Commands:") + "\n")
+	helpRow(&b, "spawn", "Start a resident worker")
+	helpRow(&b, "message", "Send a worker a message")
+	helpRow(&b, "wait", "Wait for a worker to settle")
+	helpRow(&b, "get", "Show a worker's summary, transcript, or diff")
+	helpRow(&b, "list", "List a lead's workers")
+	helpRow(&b, cmdStop, "Stop a worker")
+	helpRow(&b, "token", "Mint a lead's scoped token")
+	return b.String()
+}
+
+func rolesHelpText() string {
+	return bold("Usage:") + " nsh roles <list|set|remove> [flags]\n\n" +
+		"Worker role mappings: which agent, model, and effort a\n" +
+		"role a lead names runs on. See the Roles tab in the\n" +
+		"dashboard to edit them interactively.\n"
+}
