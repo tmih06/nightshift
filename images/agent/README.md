@@ -17,7 +17,9 @@ runs as the unprivileged `node` user in `/home/node/workspace`.
 | `ompig-slim` | [tmih06/ompig-slim](https://github.com/tmih06/ompig-slim) release, checksum-verified | `ompig-slim` |
 | `devin` | Devin CLI release bundle from `static.devin.ai`, checksum-verified, in `/opt/devin` | `devin` |
 
-The build verifies the agent's version by running its command and stamps it
+The build verifies the agent's version by running the version command
+its `agent.env` names (defaulting to `COMMAND --version`; ompig-slim names
+`ompig-slim version`, since its `--version` prints Pi's version) and stamps it
 into `/etc/nightshift-agent` as `<agent> <semver>` for the dashboard to read.
 npm packages may execute their install scripts at build time; the agy,
 ompig-slim, and devin downloads are checked against the checksum each
@@ -36,7 +38,9 @@ Each agent is a directory under `agents/`, named as its image, template, and
 pool will be. `agent.sh` reads it; nothing else in the image build changes.
 
 1. Write `agents/<name>/agent.env` with `COMMAND`, the CLI the image puts on
-   `PATH`. For an npm package, add `NPM_PACKAGE`. Otherwise add an
+   `PATH`. Set `VERSION_COMMAND` when `COMMAND --version` does not print the
+   agent's own release (the check that stamps `/etc/nightshift-agent` runs
+   it; the default is `COMMAND --version`). For an npm package, add `NPM_PACKAGE`. Otherwise add an
    `install.sh` that installs `$VERSION` for `$TARGETARCH` and checks the
    published checksum, and a `latest.sh` that prints the latest release
    (`ALLOW_PRERELEASE=1` opts an agent into semver pre-releases; by default

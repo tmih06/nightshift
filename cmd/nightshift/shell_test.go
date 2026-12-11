@@ -828,3 +828,242 @@ func TestRunShellRejectsBadCombinations(t *testing.T) {
 		}
 	}
 }
+
+// The picker clamps at the top, scrolls its window past one screen of
+// items in both directions, and shows a bare name when a sandbox has no
+// detail to show beside it.
+func TestPickerModelWindowsAndBareNames(t *testing.T) {
+	if (&pickerModel{}).Init() != nil {
+		t.Error("picker Init issued a command, want nil")
+	}
+	items := make([]v1.Pod, 15)
+	for i := range items {
+		items[i] = v1.Pod{Name: "box"}
+	}
+	m := &pickerModel{items: items}
+	next, cmd := m.Update(struct{}{})
+	if got := asPicker(t, next); got != m || cmd != nil {
+		t.Errorf("a non-key message: model changed or cmd = %v, want the same model and no command", cmd)
+	}
+	press := func(msg tea.KeyPressMsg) {
+		next, _ := m.Update(msg)
+		m = asPicker(t, next)
+	}
+	press(tea.KeyPressMsg{Code: tea.KeyUp})
+	if m.cursor != 0 || m.offset != 0 {
+		t.Fatalf("up at the top: cursor=%d offset=%d, want both clamped at 0", m.cursor, m.offset)
+	}
+	for range 11 {
+		press(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if m.cursor != 11 || m.offset != 2 {
+		t.Fatalf("down past one window: cursor=%d offset=%d, want 11 and 2", m.cursor, m.offset)
+	}
+	for range 11 {
+		press(tea.KeyPressMsg{Code: tea.KeyUp})
+	}
+	if m.cursor != 0 || m.offset != 0 {
+		t.Fatalf("back up: cursor=%d offset=%d, want both 0", m.cursor, m.offset)
+	}
+	if got := pickerLine(&v1.Pod{Name: "a-box"}, false); got != "  a-box" {
+		t.Errorf("bare picker line = %q, want %q", got, "  a-box")
+	}
+	withTarget := &v1.Pod{Name: "pr-box", Template: "base-template", Phase: "Running",
+		Target: &v1.Target{Kind: v1.TargetBranch, Repo: "acme/rocket", Branch: "main"}}
+	if got := sandboxDetail(withTarget); !strings.Contains(got, "acme/rocket@main") {
+		t.Errorf("detail = %q, want the branch target in it", got)
+	}
+}
+
+// The confirm prompt highlights a side, takes left back to No, and its
+// view names both choices with the highlighted one reversed.
+func asConfirm(t *testing.T, next tea.Model) *confirmModel {
+	t.Helper()
+	m, ok := next.(*confirmModel)
+	if !ok {
+		t.Fatalf("model = %T, want *confirmModel", next)
+	}
+	return m
+}
+
+func TestConfirmModelLeftAndView(t *testing.T) {
+	m := &confirmModel{prompt: "Delete it?"}
+	if m.Init() != nil {
+		t.Fatal("confirm Init issued a command, want nil")
+	}
+	next, cmd := m.Update(struct{}{})
+	got, ok := next.(*confirmModel)
+	if !ok || got != m || cmd != nil {
+		t.Errorf("a non-key message: model changed or cmd = %v, want the same model and no command", cmd)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = asConfirm(t, next)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m = asConfirm(t, next)
+	if cmd != nil || m.answer {
+		t.Errorf("left after right: answer=%t cmd=%v, want No highlighted again and no quit", m.answer, cmd != nil)
+	}
+	if view := (&confirmModel{prompt: "Delete it?"}).View().Content; !strings.Contains(view, "Delete it?") ||
+		!strings.Contains(view, "\x1b[1;7m No \x1b[0m") {
+		t.Errorf("view = %q, want the prompt with No highlighted", view)
+	}
+	if view := (&confirmModel{prompt: "Delete it?", answer: true}).View().Content; !strings.Contains(view, "\x1b[1;7m Yes \x1b[0m") {
+		t.Errorf("view = %q, want Yes highlighted", view)
+	}
+	if got := confirmOpt("No", false); got != " No " {
+		t.Errorf("plain option = %q, want %q", got, " No ")
+	}
+}
+
+// A character device that is not /dev/null counts as a terminal;
+// /dev/null and a regular file do not.
+func TestIsTerminalCharacterDevices(t *testing.T) {
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := ptmx.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if !isTerminal(ptmx) {
+		t.Error("a ptmx character device was not taken for a terminal")
+	}
+	null, err := os.OpenFile("/dev/null", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := null.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if isTerminal(null) {
+		t.Error("/dev/null was taken for a terminal")
+	}
+	regular, err := os.OpenFile("shell.go", os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := regular.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if isTerminal(regular) {
+		t.Error("a regular file was taken for a terminal")
+	}
+}
+
+// --help on each shell command prints that command's screen instead of
+// a flag error.
+func TestShellCommandHelpFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fn   func() error
+		want string
+	}{
+		{"new", func() error { return runShell(options{}, []string{"--help"}) }, "--pool"},
+		{"ssh", func() error { return runShellAttach(options{}, []string{"--help"}) }, "sbx ssh"},
+		{"stop", func() error { return runShellStop(options{}, []string{"--help"}) }, "sbx stop"},
+	} {
+		out, err := captureStdout(t, tc.fn)
+		if err != nil {
+			t.Errorf("sbx %s --help: err = %v, want its screen", tc.name, err)
+			continue
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("sbx %s --help = %q, want it to mention %q", tc.name, out, tc.want)
+		}
+	}
+}
+
+// Attach and stop refuse their bad shapes before a terminal or a picker
+// is needed, and say so when the fleet cannot even be listed.
+func TestShellAttachAndStopRejections(t *testing.T) {
+	if err := runShellStop(options{}, []string{"a", "b"}); err == nil ||
+		!strings.Contains(err.Error(), "usage: nightshift sbx stop") {
+		t.Errorf("stop a b: err = %v, want the usage error", err)
+	}
+	if err := runShellAttach(options{}, []string{"sbx-1"}); err == nil {
+		t.Fatal("ssh with no terminal available succeeded, want a refusal")
+	}
+
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	deadURL := dead.URL
+	dead.Close()
+	deadOpts := &workerOptions{api: deadURL, token: "t"}
+	if err := attachPicked(context.Background(), deadOpts); err == nil ||
+		!strings.Contains(err.Error(), "list the sandboxes") {
+		t.Errorf("ssh from a dead fleet: err = %v, want the list error", err)
+	}
+	api, cleanup, err := connect(context.Background(), options{api: deadURL, token: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if err := stopPicked(context.Background(), api, false); err == nil ||
+		!strings.Contains(err.Error(), "list the sandboxes") {
+		t.Errorf("stop from a dead fleet: err = %v, want the list error", err)
+	}
+
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := io.WriteString(w, `{"pods":[],"pools":[]}`); err != nil {
+			return
+		}
+	}))
+	defer empty.Close()
+	out, err := captureStdout(t, func() error {
+		return attachPicked(context.Background(), &workerOptions{api: empty.URL, token: "t"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "no claimed sandboxes") {
+		t.Errorf("ssh with nothing claimed = %q, want the nothing-to-attach message", out)
+	}
+}
+
+// A shell that simply ends (its last window exited) leaves the sandbox
+// running and says how to rejoin it.
+func TestFinishShellEndedKeepsRunning(t *testing.T) {
+	var ferr error
+	out := captureFinishText(t, func() {
+		ferr = finishShell(context.Background(), "sbx-1", nil, shellOutcome{ended: true})
+	})
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	if !strings.Contains(out, "shell ended") || !strings.Contains(out, "sbx-1 keeps running") ||
+		!strings.Contains(out, "nsh sbx ssh sbx-1") {
+		t.Errorf("out = %q, want the ended message with the reattach command", out)
+	}
+}
+
+// Progress that cannot be written fails the claim instead of claiming
+// silently: stdout read-only makes the first progress line fail.
+func TestClaimShellSandboxUnwritableProgress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		if _, err := io.WriteString(w, `{"name":"claim-1","pool":"base-pool"}`); err != nil {
+			return
+		}
+	}))
+	defer srv.Close()
+	api, cleanup, err := connect(context.Background(), options{api: srv.URL, token: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	restore := unwritableStdout(t)
+	defer restore()
+	if _, _, err := claimShellSandbox(context.Background(), api, "base-pool"); err == nil ||
+		!strings.Contains(err.Error(), "write") {
+		t.Errorf("claim with unwritable progress: err = %v, want the write failure", err)
+	}
+}

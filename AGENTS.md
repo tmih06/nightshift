@@ -396,6 +396,14 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     second worker agent meant editing all of them.
   - **Enforced by**: `TestNoCodeNamesAnAgentOutsideTheCatalogue`.
 
+- **Rule**: Verify an agent image with the version command its
+  `agent.env` names (`VERSION_COMMAND`), never by assuming `--version`
+  prints the agent's release.
+  - **Why**: ompig-slim's `--version` prints its upstream Pi's `1.5.0`, so
+    the image build failed matching `0.3.1-beta.634` against it while
+    `ompig-slim version` named the release (CI run 48710049347).
+  - **Enforced by**: `TestAgentInstallChecksTheAgentsOwnVersionCommand`.
+
 ## Commit messages
 
 Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/). The format is `type(scope): subject`.

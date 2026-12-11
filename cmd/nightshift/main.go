@@ -58,29 +58,45 @@ func parseOptions(args []string) (options, error) {
 	return o, nil
 }
 
-func main() {
-	if handled, err := maybeHelp(os.Args[1:]); handled {
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+func main() { os.Exit(runCLI(os.Args[1:], os.Stderr)) }
+
+// runCLI is main with its arguments and error stream handed in, so the
+// help routing and exit codes are testable without a process exit. It
+// returns the process exit code: 0 when the command ran or showed help,
+// 1 when the help or the command failed, 2 for bad flags.
+func runCLI(args []string, stderr io.Writer) int {
+	code, err := cliRun(args)
+	if err != nil {
+		if _, werr := fmt.Fprintln(stderr, err); werr != nil {
+			return 1
 		}
-		return
 	}
-	o, err := parseOptions(os.Args[1:])
+	return code
+}
+
+// cliRun is runCLI's decision: the exit code, and the error to print on
+// the error stream when there is one (bad flags print nothing, as before).
+func cliRun(args []string) (int, error) {
+	if handled, err := maybeHelp(args); handled {
+		if err != nil {
+			return 1, err
+		}
+		return 0, nil
+	}
+	o, err := parseOptions(args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			if herr := printTopHelp(); herr != nil {
-				fmt.Fprintln(os.Stderr, herr)
-				os.Exit(1)
+				return 1, herr
 			}
-			return
+			return 0, nil
 		}
-		os.Exit(2)
+		return 2, nil
 	}
 	if err := run(o); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1, err
 	}
+	return 0, nil
 }
 
 // maybeHelp is `nsh --help`, `nsh -h`, and `nsh help [topic...]`: print

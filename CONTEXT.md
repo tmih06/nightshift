@@ -73,7 +73,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   adds one versioned Pi, Codex, Claude Code, Antigravity, OMPi slim,
   OpenCode, or Devin agent and stamps it into `/etc/nightshift-agent`. Each
   agent is one directory under `images/agent/agents` that `agent.sh` reads to
-  install it, find its latest release, and list it for the image workflows;
+  install it, find its latest release, verify it with the version command
+  its `agent.env` names, and list it for the image workflows;
   `internal/services/agent` is the services' matching catalogue (the pool
   names, models, and task command). `images/agent/README.md` says how to add
   one; `images/egress/` and `images/auth/` build the static distroless

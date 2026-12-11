@@ -4,7 +4,9 @@
 # Each agent is a directory under agents/ named after it (the image, pool, and
 # template are named the same). Its agent.env sets COMMAND, the CLI it puts on
 # PATH, and either NPM_PACKAGE for an npm install or its own install.sh and
-# latest.sh. Adding an agent is adding a directory; nothing here changes.
+# latest.sh. VERSION_COMMAND optionally names the command whose output must
+# contain the installed version (default: "$COMMAND --version"); set it when
+# --version names something else, as ompig-slim's does (its upstream Pi's).
 #
 # Usage: agent.sh list                     agents as a JSON array
 #        agent.sh command AGENT            the CLI the agent installs
@@ -21,7 +23,7 @@ die() { echo "agent.sh: $*" >&2; exit 1; }
 load() {
   dir=$here/agents/$1
   [ -f "$dir/agent.env" ] || die "unsupported agent: $1"
-  COMMAND="" NPM_PACKAGE="" ALLOW_PRERELEASE=""
+  COMMAND="" NPM_PACKAGE="" ALLOW_PRERELEASE="" VERSION_COMMAND=""
   # shellcheck source=/dev/null
   . "$dir/agent.env"
   [ -n "$COMMAND" ] || die "$1: agent.env sets no COMMAND"
@@ -65,7 +67,11 @@ case "${1:-}" in
     else
       bash "$dir/install.sh"
     fi
-    "$COMMAND" --version | grep -F "$VERSION"
+    version_cmd=("$COMMAND" --version)
+    if [ -n "${VERSION_COMMAND:-}" ]; then
+      read -ra version_cmd <<< "$VERSION_COMMAND"
+    fi
+    "${version_cmd[@]}" | grep -F "$VERSION"
     if [ -f "$dir/check.sh" ]; then
       bash "$dir/check.sh"
     fi

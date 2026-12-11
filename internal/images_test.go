@@ -200,6 +200,80 @@ func TestOmpigSlimImageAllowsPrereleaseAndChecksDurableCapabilities(t *testing.T
 	}
 }
 
+// agent.sh verifies an install with the version command the agent's
+// agent.env names, never by assuming --version prints the release: an
+// agent whose --version names its underlying runtime (ompig-slim's prints
+// Pi's version) still installs when its own version command matches, and
+// still fails when it does not. The default stays "$COMMAND --version".
+func TestAgentInstallChecksTheAgentsOwnVersionCommand(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := fs.ReadFile(os.DirFS(root), "images/agent/agent.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ompigEnv, err := fs.ReadFile(os.DirFS(root), "images/agent/agents/ompig-slim/agent.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ompigEnv), `VERSION_COMMAND="ompig-slim version"`) {
+		t.Errorf("ompig-slim agent.env lacks its version command, so its --version (Pi's version) would fail the image build:\n%s", ompigEnv)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+
+	runCase := func(t *testing.T, versionCommand, flagOut, versionOut string) error {
+		t.Helper()
+		dir := t.TempDir()
+		binDir := filepath.Join(dir, "bin")
+		agentDir := filepath.Join(dir, "agents", "fake")
+		for _, d := range []string{binDir, agentDir} {
+			if err := os.MkdirAll(d, 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env := "COMMAND=fake\n"
+		if versionCommand != "" {
+			env += "VERSION_COMMAND=\"" + versionCommand + "\"\n"
+		}
+		if err := os.WriteFile(filepath.Join(agentDir, "agent.env"), []byte(env), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stub := "#!/bin/sh\ncase \"${1:-}\" in\n" +
+			"  --version) echo " + flagOut + ";;\n" +
+			"  version) echo " + versionOut + ";;\n" +
+			"esac\n"
+		installer := "#!/usr/bin/env bash\nset -euo pipefail\n" +
+			"cat > \"$BIN_DIR/fake\" <<'STUB'\n" + stub + "STUB\nchmod 755 \"$BIN_DIR/fake\"\n"
+		if err := os.WriteFile(filepath.Join(agentDir, "install.sh"), []byte(installer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamped := strings.ReplaceAll(string(raw), "/etc/nightshift-agent", filepath.Join(dir, "nightshift-agent"))
+		script := filepath.Join(dir, "agent.sh")
+		if err := os.WriteFile(script, []byte(stamped), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, "sh", "-c", `exec bash "$SCRIPT" install fake 1.2.3`)
+		cmd.Env = append(os.Environ(),
+			"SCRIPT="+script,
+			"BIN_DIR="+binDir,
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		)
+		_, err := cmd.CombinedOutput()
+		return err
+	}
+
+	if err := runCase(t, "fake version", "runtime-9.9.9", "fake 1.2.3"); err != nil {
+		t.Errorf("install rejected an agent whose version command matches while --version names a runtime: %v", err)
+	}
+	if err := runCase(t, "fake version", "runtime-9.9.9", "fake 1.2.4"); err == nil {
+		t.Error("install accepted an agent whose version command names another version")
+	}
+	if err := runCase(t, "", "fake 1.2.3", "runtime-9.9.9"); err != nil {
+		t.Errorf("install rejected an agent whose --version matches (the default): %v", err)
+	}
+}
+
 // install.sh must fetch the worker archive the exact release publishes, check
 // it against the published SHA-256, and lay it down at the archive's own path.
 // A corrupt or missing archive, or an unsupported architecture, fails the
