@@ -37,6 +37,14 @@ func codexHarness() v1.Harness {
 	}}
 }
 
+// baseHarness is what the services report for the base pool: no command,
+// one bash-shell model.
+func baseHarness() v1.Harness {
+	return v1.Harness{Name: "base-pool", Label: "base-template", Models: []v1.HarnessModel{
+		{ID: "", Label: "default", Note: "bash shell"},
+	}}
+}
+
 // withPools is m on the GitHub tab over a fleet of two pools.
 func withPools(t *testing.T) (Model, *fakePRs) {
 	t.Helper()
@@ -121,6 +129,38 @@ func TestThePickerSaysWhenNoAgentIsSignedIn(t *testing.T) {
 	m = sized(m, 160, 40) // the bar shares its width with the tabs, one more now
 	if body := strings.Join(frame(m), "\n"); !strings.Contains(body, "Credentials tab") {
 		t.Errorf("no word on why nothing can be checked out:\n%s", body)
+	}
+}
+
+// The base pool needs no account: with nothing signed in it is still
+// offered, and checking out through it opens bash instead of an agent.
+func TestThePickerOffersTheBasePoolWithNothingSignedIn(t *testing.T) {
+	m, _ := newModel(t)
+	m.sandboxes = m.sandboxes.WithFleet(nil, map[string]fleet.Pool{
+		"base-pool":  {Name: "base-pool", Template: "base-template", Ready: 1, Desired: 1, Harness: baseHarness()},
+		"codex-pool": {Name: "codex-pool", Template: "codex-template", Harness: codexHarness()},
+	})
+	m = press(m, "tab")
+	next, _ := m.Update(rocket7)
+	m, ok := next.(Model)
+	if !ok || m.picker == nil || len(m.picker.pools) != 1 || m.picker.pools[0].Name != "base-pool" {
+		t.Fatalf("picker = %+v", m.picker)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m, ok = next.(Model)
+	if !ok || m.picker == nil || !m.picker.modelOpen || m.picker.harness.Command != "" {
+		t.Fatalf("submenu = %+v, want the bash shell", m.picker)
+	}
+	if body := strings.Join(frame(m), "\n"); !strings.Contains(body, "bash shell") {
+		t.Errorf("submenu does not offer the shell:\n%s", body)
+	}
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m, ok = next.(Model)
+	if !ok || cmd == nil || m.picker != nil || m.active != TabSandboxes {
+		t.Fatal("picking the shell did not start the checkout")
+	}
+	if body := strings.Join(frame(m), "\n"); !strings.Contains(body, "on base-template") {
+		t.Errorf("checkout does not show base-template:\n%s", body)
 	}
 }
 

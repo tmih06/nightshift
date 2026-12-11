@@ -405,6 +405,12 @@ func TestHarnessForPoolResolvesAllHarnesses(t *testing.T) {
 	if got := ForPool("custom-pool", "", ""); got.Command != "" || len(got.Models) != 1 {
 		t.Errorf("an unknown pool should leave bash open: %+v", got)
 	}
+	// The base pool runs the base image: no agent matches it, so a checkout
+	// through it opens bash instead of launching a harness.
+	base := ForPool("base-pool", "base-template", "image: ghcr.io/tmih06/nightshift-base:latest\n")
+	if base.Command != "" || len(base.Models) != 1 || base.Models[0].Note != "bash shell" {
+		t.Errorf("base-pool should leave bash open: %+v", base)
+	}
 }
 
 // A volume holds one sandbox at a time: asking again for a target that is open

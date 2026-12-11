@@ -266,6 +266,21 @@ func TestASignInIsPublishedToTheProxyAndTheSandboxes(t *testing.T) {
 	}
 }
 
+// The base pool runs no agent and needs no account: a publish sizes the
+// agent pools by their accounts but leaves the base pool's replicas alone.
+func TestAPublishLeavesTheBasePoolWarm(t *testing.T) {
+	cluster := newFakeCluster("alpha-pool", "beta-pool", "base-pool")
+	cluster.pools["base-pool"] = 3 // anything but 1: a scale would overwrite it
+	svc := newTestService(t, cluster, &fakeProvider{id: "alpha"}, &fakeProvider{id: "beta"})
+	signIn(t, svc, "TOKEN-1 a@example.com")
+	if got := cluster.pools["base-pool"]; got != 3 {
+		t.Errorf("base-pool = %d, want its manifest replicas left alone", got)
+	}
+	if cluster.pools["alpha-pool"] != 1 || cluster.pools["beta-pool"] != 0 {
+		t.Errorf("pools = %v: agent pools still size by account", cluster.pools)
+	}
+}
+
 func TestTheChainOrdersThePoolAndSignInAgainReplacesTokens(t *testing.T) {
 	cluster := newFakeCluster("alpha-pool")
 	svc := newTestService(t, cluster, &fakeProvider{id: "alpha"})

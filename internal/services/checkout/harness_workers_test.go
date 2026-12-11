@@ -12,6 +12,9 @@ func TestWorkerHelpersFollowTheCatalogue(t *testing.T) {
 	if _, ok := WorkerForPool("pi-pool"); ok {
 		t.Error("pi is not a worker agent")
 	}
+	if _, ok := WorkerForPool("base-pool"); ok {
+		t.Error("the base pool hosts a worker")
+	}
 	if _, ok := WorkerForPool("nothing"); ok {
 		t.Error("an unknown pool hosts a worker")
 	}

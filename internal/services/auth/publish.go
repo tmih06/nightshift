@@ -18,6 +18,11 @@ import (
 // placeholderPrefix starts every placeholder a sandbox holds.
 const placeholderPrefix = "nightshift:secret:"
 
+// basePool is the shell-only pool on the base image (k8s/warmpool.sh). It
+// runs no agent and needs no account, so publishing — which sizes each
+// agent's pool by whether it has one — leaves its replicas alone.
+const basePool = "base-pool"
+
 // Chain is the ordered fallback chain of provider's enabled accounts: the
 // configured ones still enabled, then the rest by name. The egress proxy
 // tries them in this order.
@@ -213,6 +218,9 @@ func apply(ctx context.Context, c Cluster, ns Namespaces, p *plan) (string, erro
 	}
 	var errs []error
 	for _, pool := range pools {
+		if pool == basePool {
+			continue
+		}
 		want := 0
 		if p.warm[pool] {
 			want = 1

@@ -77,9 +77,14 @@ flowchart LR
   Ompig[OMPi slim pool: 1 warm] -->|restocks| Claim
   OpenCode[OpenCode pool: 1 warm] -->|restocks| Claim
   Devin[Devin pool: 1 warm] -->|restocks| Claim
+  Base[Base pool: 1 warm, base image] -->|restocks| Claim
 ```
 
-`k8s/warmpool.yaml` defines seven templates and pools, each with one standby.
+`k8s/warmpool.yaml` defines seven agent templates and pools plus
+`base-template`/`base-pool` on the base image, each with one standby. The
+base sandbox runs no agent and holds no sandbox logins, checkout resolves
+its pool to a bash shell, and nightshift-auth leaves its pool warm because
+it needs no account.
 `k8s/warmpool.sh` writes it, one pair per directory under
 `images/agent/agents`, so a new agent needs no hand-written YAML:
 
@@ -260,7 +265,9 @@ on a private volume, and it never serves model traffic.
   at boot), each agent's ordered chain and primary token into `egress-secrets`
   (`POOL_`, `REAL_`, `LABEL_<secret>`, with companions such as Codex's
   `account_id`), and scales each agent's warm pool to one while it has an
-  enabled account and every other pool to zero. It talks to the API server as
+  enabled account and every other pool to zero — the base pool excepted,
+  since it runs the base image and needs no account. It talks to the API
+  server as
   its service account and needs no kubectl.
 
 Each agent is one file in `internal/services/auth/providers` implementing

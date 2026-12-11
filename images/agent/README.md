@@ -59,7 +59,10 @@ pool will be. `agent.sh` reads it; nothing else in the image build changes.
 ## Cluster deployment
 
 The warm pool manifest references the published GHCR `latest` images and
-keeps one warm pod per agent. Ensure the cluster can pull them, then apply:
+keeps one warm pod per agent. It also defines the base pool on the base
+image — a shell-only sandbox with no agent and no logins; claim it with
+`POOL=base-pool sbx`, or select its warm sandbox in the dashboard and
+press `c`. Ensure the cluster can pull them, then apply:
 
 ```sh
 kubectl --context kind-agent-sandbox apply -f k8s/warmpool.yaml
