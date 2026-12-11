@@ -54,9 +54,33 @@ func isTerminal(f *os.File) bool {
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
+// shellColor is whether plain command output may carry styling: a real
+// terminal, and NO_COLOR unset. Piped output stays plain text, byte for
+// byte, so scripts can still read it.
+func shellColor() bool {
+	if _, no := os.LookupEnv("NO_COLOR"); no {
+		return false
+	}
+	return isTerminal(os.Stdout)
+}
+
+func bold(s string) string {
+	if !shellColor() {
+		return s
+	}
+	return "\x1b[1m" + s + "\x1b[0m"
+}
+
+func dim(s string) string {
+	if !shellColor() {
+		return s
+	}
+	return "\x1b[2m" + s + "\x1b[0m"
+}
+
 // runShell is `nightshift shell`: claim a sandbox (or check a repository out
 // on its own volume) and attach its Herdr terminal over the terminal API,
-// tab bar and all. Detaching (alt+d) or the shell ending leaves the sandbox
+// tab bar and all. Detaching (ctrl+b q) or the shell ending leaves the sandbox
 // and every window in it running — --destroy-on-exit ends the sandbox
 // instead, and --attach joins one that already exists. The Codespace-shaped
 // command: no dashboard, no kubeconfig, just the API.
@@ -235,7 +259,7 @@ func finishShell(ctx context.Context, sandbox string, cleanup func(context.Conte
 	// even under --destroy-on-exit.
 	if outcome.detached && outcome.err == nil {
 		return sayf("detached from %s — it keeps running. Reattach: nsh sbx attach %s · Stop: nsh sbx stop %s\n",
-			sandbox, sandbox, sandbox)
+			bold(sandbox), bold(sandbox), bold(sandbox))
 	}
 	if cleanup != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -246,14 +270,14 @@ func finishShell(ctx context.Context, sandbox string, cleanup func(context.Conte
 		if outcome.err != nil {
 			return outcome.err
 		}
-		return sayf("destroyed %s\n", sandbox)
+		return sayf("destroyed %s\n", bold(sandbox))
 	}
 	if outcome.err != nil {
 		return outcome.err
 	}
 	if outcome.ended {
 		return sayf("shell ended; %s keeps running. Reattach: nsh sbx attach %s · Stop: nsh sbx stop %s\n",
-			sandbox, sandbox, sandbox)
+			bold(sandbox), bold(sandbox), bold(sandbox))
 	}
 	return nil
 }
@@ -265,7 +289,7 @@ func claimShellSandbox(ctx context.Context, api *client.Client, pool string) (sa
 	if apiErr != nil {
 		return "", "", fmt.Errorf("claim a sandbox from %s: %w", pool, apiErr)
 	}
-	if err := sayf("claiming from %s…\n", pool); err != nil {
+	if err := sayf("claiming from %s…\n", bold(pool)); err != nil {
 		return "", "", err
 	}
 	for {
@@ -277,7 +301,7 @@ func claimShellSandbox(ctx context.Context, api *client.Client, pool string) (sa
 			return "", "", fmt.Errorf("wait for the claim: %w", err)
 		}
 		if got.Bound() {
-			if err := sayf("claimed %s\n", got.Sandbox); err != nil {
+			if err := sayf("claimed %s\n", bold(got.Sandbox)); err != nil {
 				return "", "", err
 			}
 			return got.Sandbox, made.Name, nil
@@ -338,7 +362,11 @@ func printCheckoutProgress(co v1.Checkout, last *string) error {
 	if text == "" || text == *last {
 		return nil
 	}
-	if err := sayf("%s\n", text); err != nil {
+	styled := text
+	if i := strings.Index(text, ": "); i >= 0 {
+		styled = dim(text[:i]) + text[i:]
+	}
+	if err := sayf("%s\n", styled); err != nil {
 		return err
 	}
 	*last = text
@@ -427,28 +455,46 @@ func runShellList(o options, args []string) error {
 		return printOut("no claimed sandboxes\n")
 	}
 	slices.SortFunc(claimed, func(a, b v1.Pod) int { return strings.Compare(a.Name, b.Name) })
-	var out strings.Builder
-	for i := range claimed {
-		out.WriteString(sandboxLine(&claimed[i]))
-		out.WriteByte('\n')
-	}
-	return printOut(out.String())
+	return printOut(sandboxLines(claimed))
 }
 
-// sandboxLine is one claimed sandbox in a list: its name first (what
-// --attach and stop take), then what it runs and what it keeps.
-func sandboxLine(p *v1.Pod) string {
-	fields := []string{p.Name}
+// sandboxLines is the claimed sandboxes as aligned columns: name first
+// (what attach and stop take), then template and phase dimmed, then what
+// a volume keeps.
+func sandboxLines(pods []v1.Pod) string {
+	nameW, tmplW := 0, 0
+	for i := range pods {
+		nameW = max(nameW, ansi.StringWidth(pods[i].Name))
+		tmplW = max(tmplW, ansi.StringWidth(pods[i].Template))
+	}
+	var out strings.Builder
+	for i := range pods {
+		out.WriteString(sandboxLine(&pods[i], nameW, tmplW))
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+func sandboxLine(p *v1.Pod, nameW, tmplW int) string {
+	fields := []string{bold(padRight(p.Name, nameW))}
 	if p.Template != "" {
-		fields = append(fields, p.Template)
+		fields = append(fields, dim(padRight(p.Template, tmplW)))
 	}
 	if p.Phase != "" {
-		fields = append(fields, p.Phase)
+		fields = append(fields, dim(p.Phase))
 	}
 	if p.Target != nil {
 		fields = append(fields, targetText(p.Target))
 	}
-	return strings.Join(fields, " ")
+	return strings.Join(fields, "  ")
+}
+
+// padRight pads s with spaces to the given display width.
+func padRight(s string, w int) string {
+	if d := w - ansi.StringWidth(s); d > 0 {
+		return s + strings.Repeat(" ", d)
+	}
+	return s
 }
 
 // targetText is a volume's target as people write it: owner/name#7 for a
@@ -498,7 +544,7 @@ func runShellStop(o options, args []string) error {
 	if err := stopSandboxPod(ctx, api, pod, destroyVolume); err != nil {
 		return err
 	}
-	return printOut("stopped " + pod.Name + "\n")
+	return printOut("stopped " + bold(pod.Name) + "\n")
 }
 
 // findSandboxPod is the fleet pod named name — by its pod name, or by the
@@ -1000,7 +1046,7 @@ func (m *shellModel) View() tea.View {
 	} else if m.prefix {
 		// Zoomed hides the tab bar; the armed prefix still shows, marked
 		// at the head of the first screen row until the next key.
-		content = "\x1b[7mctrl+b\x1b[0m " + content
+		content = "\x1b[1;7mctrl+b\x1b[0m " + content
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
@@ -1045,10 +1091,11 @@ func (m *shellModel) tabSegments() []tabSeg {
 	return segs
 }
 
-// renderTabBar draws the window tabs, the active one reversed, with the
-// chord hints when they fit. While the ctrl+b prefix is armed the hints
-// are reversed too, so the next key's audience is unmistakable; when the
-// full hint does not fit, a lone reversed ctrl+b still shows it.
+// renderTabBar draws the window tabs — the active one bold and reversed,
+// the rest dim — with the chord hints dimmed beside them when they fit.
+// While the ctrl+b prefix is armed the hints are bold and reversed too,
+// so the next key's audience is unmistakable; when the full hint does
+// not fit, a lone reversed ctrl+b still shows it.
 func (m *shellModel) renderTabBar() string {
 	segs := m.tabSegments()
 	var b strings.Builder
@@ -1061,7 +1108,9 @@ func (m *shellModel) renderTabBar() string {
 		width += seg.end - seg.start
 		text := seg.text
 		if seg.addr != "" && seg.addr == m.addr {
-			text = "\x1b[7m" + text + "\x1b[0m"
+			text = "\x1b[1;7m" + text + "\x1b[0m"
+		} else {
+			text = "\x1b[2m" + text + "\x1b[0m"
 		}
 		b.WriteString(text)
 	}
@@ -1069,11 +1118,13 @@ func (m *shellModel) renderTabBar() string {
 	fits := m.cols > 0 && width+2+ansi.StringWidth(hint) <= m.cols
 	if fits {
 		if m.prefix {
-			hint = "\x1b[7m" + hint + "\x1b[0m"
+			hint = "\x1b[1;7m" + hint + "\x1b[0m"
+		} else {
+			hint = "\x1b[2m" + hint + "\x1b[0m"
 		}
 		b.WriteString("  " + hint)
 	} else if m.prefix {
-		b.WriteString(" \x1b[7mctrl+b\x1b[0m")
+		b.WriteString(" \x1b[1;7mctrl+b\x1b[0m")
 	}
 	return b.String()
 }

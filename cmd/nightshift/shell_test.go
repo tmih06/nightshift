@@ -180,7 +180,7 @@ func TestShellTabsSwitchOpenCloseDetach(t *testing.T) {
 	if !strings.Contains(bar, "bash") || !strings.Contains(bar, "vim") || !strings.Contains(bar, " + ") {
 		t.Errorf("tab bar = %q, want both windows and the +", bar)
 	}
-	if !strings.Contains(bar, "\x1b[7m") {
+	if !strings.Contains(bar, "\x1b[1;7m") {
 		t.Errorf("tab bar = %q, want the active tab marked", bar)
 	}
 	if !strings.Contains(bar, "ctrl+b") {
@@ -312,20 +312,20 @@ func TestShellPrefixHighlightShowsWhenArmed(t *testing.T) {
 		tabs: []v1.Terminal{{Address: "t1", Label: "bash"}},
 		cols: 120, rows: 24,
 	}
-	if strings.Contains(m.View().Content, "\x1b[7mctrl+b") {
+	if strings.Contains(m.View().Content, "\x1b[1;7mctrl+b") {
 		t.Fatal("the hint is highlighted before the prefix is armed")
 	}
 	m.prefix = true
-	if !strings.Contains(m.View().Content, "\x1b[7mctrl+b: c new") {
+	if !strings.Contains(m.View().Content, "\x1b[1;7mctrl+b: c new") {
 		t.Errorf("armed: content = %q, want the reversed hint", m.View().Content)
 	}
 	m.cols = 20
-	if !strings.Contains(m.View().Content, "\x1b[7mctrl+b\x1b[0m") {
+	if !strings.Contains(m.View().Content, "\x1b[1;7mctrl+b\x1b[0m") {
 		t.Errorf("armed narrow: content = %q, want the compact reversed marker", m.View().Content)
 	}
 	m.cols = 120
 	m.zoomed = true
-	if content := m.View().Content; !strings.HasPrefix(content, "\x1b[7mctrl+b\x1b[0m ") {
+	if content := m.View().Content; !strings.HasPrefix(content, "\x1b[1;7mctrl+b\x1b[0m ") {
 		t.Errorf("armed zoomed: content = %q, want the marker at its head", content)
 	}
 }
