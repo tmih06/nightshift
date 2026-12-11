@@ -48,6 +48,22 @@ func TestWithAPIForwardsALeftoverLocalAddress(t *testing.T) {
 	}
 }
 
+// Without the token secret (make up never ran), with-api says so and does
+// not run the command, instead of dying on kubectl's raw NotFound.
+func TestWithAPISaysToRunMakeUpWithoutAToken(t *testing.T) {
+	fakeCluster(t)
+	t.Setenv("NIGHTSHIFT_API", "")
+	t.Setenv("FAKE_NO_TOKEN", "1")
+	cmd := exec.CommandContext(t.Context(), "./with-api", "sh", "-c", "echo ran")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("with-api ran without a token: %s", out)
+	}
+	if s := string(out); !strings.Contains(s, "run: make up") || strings.Contains(s, "ran") || strings.Contains(s, "NotFound") {
+		t.Errorf("output = %q, want the make-up hint, no command, and no kubectl error", s)
+	}
+}
+
 func TestWithAPILeavesAnotherAddressAlone(t *testing.T) {
 	marker := fakeCluster(t)
 	t.Setenv("NIGHTSHIFT_API", "https://nightshift.example.com")

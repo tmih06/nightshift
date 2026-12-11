@@ -2,5 +2,12 @@
 # A stand-in for with_api_test.go: port-forward makes the fake API answer.
 case "$*" in
   *port-forward*) : >"$MARKER"; exec sleep 30 ;;
+  *get*secret*)
+    if [ -n "${FAKE_NO_TOKEN:-}" ]; then
+      echo 'Error from server (NotFound): secrets "nightshiftd-token" not found' >&2
+      exit 1
+    fi
+    printf 'fresh' | base64
+    ;;
   *) printf 'fresh' | base64 ;;
 esac

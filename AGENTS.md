@@ -124,6 +124,12 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
     the forward and fail with connection refused (`13a8f3e`).
   - **Enforced by**: `TestWithAPIForwardsALeftoverLocalAddress`.
 
+- **Rule**: In `with-api`, let the token read fail soft so the "run: make up"
+  message is what a missing secret prints.
+  - **Why**: `make tui` died with kubectl's raw `NotFound`: `set -e` and
+    `pipefail` exited on the failed read before the empty-token check.
+  - **Enforced by**: `TestWithAPISaysToRunMakeUpWithoutAToken`.
+
 - **Rule**: Type into a terminal through the sender's own viewer, and never
   attach one at a made-up size.
   - **Why**: Keys went through a second viewer at 160x40, so typing resized the

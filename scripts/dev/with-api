@@ -26,7 +26,8 @@ esac
 k() { kubectl --context "${CONTEXT}" -n nightshift "$@"; }
 healthy() { curl -fsS -m 2 "${url}/v1/healthz" >/dev/null 2>&1; }
 
-token="$(k get secret nightshiftd-token -o jsonpath='{.data.token}' | base64 -d)"
+# Fail soft: a missing secret prints the hint below, not kubectl's NotFound.
+token="$(k get secret nightshiftd-token -o jsonpath='{.data.token}' 2>/dev/null | base64 -d || true)"
 [ -n "${token}" ] || { echo "no API token in ${CONTEXT}; run: make up" >&2; exit 1; }
 
 if ! healthy; then
