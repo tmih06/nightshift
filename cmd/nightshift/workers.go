@@ -64,7 +64,7 @@ func runWorkers(o options, args []string) error {
 		return workersGet(ctx, o, args[1:])
 	case "list":
 		return workersList(ctx, o, args[1:])
-	case "stop":
+	case cmdStop:
 		return workersStop(ctx, o, args[1:])
 	case "token":
 		return workersToken(o, args[1:])
@@ -73,8 +73,8 @@ func runWorkers(o options, args []string) error {
 	}
 }
 
-func workerClient(w *workerOptions) (*client.Client, error) {
-	return connect(options{api: w.api, token: w.token})
+func workerClient(ctx context.Context, w *workerOptions) (*client.Client, func(), error) {
+	return connect(ctx, options{api: w.api, token: w.token})
 }
 
 // splitWorkerArgs separates flags from positional arguments so the documented
@@ -125,10 +125,11 @@ func workersSpawn(ctx context.Context, o options, args []string) error {
 	if repo == "" || task == "" {
 		return errors.New("workers spawn requires --repo and --task")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	run, err := api.CreateRun(ctx, v1.RunRequest{
@@ -154,10 +155,11 @@ func workersMessage(ctx context.Context, o options, args []string) error {
 	if len(positional) != 1 || strings.TrimSpace(text) == "" {
 		return errors.New("usage: nightshift workers message WORKER --text TEXT [--id ID]")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	msg, err := api.MessageRun(ctx, positional[0], v1.RunMessageRequest{Text: text, ID: id})
@@ -185,10 +187,11 @@ func workersWait(ctx context.Context, o options, args []string) error {
 	if timeout > v1.MaxWorkerWaitSeconds {
 		timeout = v1.MaxWorkerWaitSeconds
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	wctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 	ids := dedupeWorkerIDs(positional)
@@ -387,10 +390,11 @@ func workersGet(ctx context.Context, o options, args []string) error {
 	if len(positional) != 1 {
 		return errors.New("usage: nightshift workers get WORKER [--view summary|transcript|diff]")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	text, err := workerView(ctx, api, positional[0], view)
@@ -477,10 +481,11 @@ func workersList(ctx context.Context, o options, args []string) error {
 	if len(positional) != 0 {
 		return errors.New("workers list accepts no arguments")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	runs, err := api.WorkerRuns(ctx, parent)
@@ -501,10 +506,11 @@ func workersStop(ctx context.Context, o options, args []string) error {
 	if len(positional) != 1 {
 		return errors.New("usage: nightshift workers stop WORKER [--keep]")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	id := positional[0]

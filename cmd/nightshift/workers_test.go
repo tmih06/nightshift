@@ -43,7 +43,7 @@ func benchmarkWorkerWatch(b *testing.B, n int) {
 		}
 	}))
 	b.Cleanup(server.Close)
-	api, err := connect(options{api: server.URL, token: "full-token"})
+	api, _, err := connect(context.Background(), options{api: server.URL, token: "full-token"})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestWorkersWaitSaysWhenAWorkerIsDeleted(t *testing.T) {
 func TestWatchWorkersStopsWhenCancelled(t *testing.T) {
 	server, fake := newWorkerAPIServer(t)
 	fake.workers = []v1.Run{{ID: "wk-test", Parent: "lead", State: v1.RunWorking, ResourceVersion: "102"}}
-	api, err := connect(options{api: server.URL, token: "full-token"})
+	api, _, err := connect(context.Background(), options{api: server.URL, token: "full-token"})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

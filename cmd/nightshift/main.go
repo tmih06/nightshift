@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -70,19 +71,32 @@ func main() {
 
 // connect is the services client for the server o names. The services never
 // run inside this program: they run in the cluster (k8s/nightshiftd.yaml).
-func connect(o options) (*client.Client, error) {
+// With no server named, it bootstraps the local cluster's (see localAPI):
+// the returned cleanup ends the port-forward it started, if any.
+func connect(ctx context.Context, o options) (*client.Client, func(), error) {
 	if o.api == "" {
-		return nil, errors.New("no services server: pass -api, or set NIGHTSHIFT_API and NIGHTSHIFT_TOKEN " +
-			"(deploy one with k8s/nightshiftd-setup.sh; docs/api.md says how to reach it)")
+		base, token, cleanup, err := localAPI(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if o.token != "" {
+			token = o.token
+		}
+		c, err := client.New(base, token)
+		if err != nil {
+			cleanup()
+			return nil, nil, fmt.Errorf("connect: %w", err)
+		}
+		return c, cleanup, nil
 	}
 	if o.token == "" {
-		return nil, errors.New("-api needs a token: pass -token or set NIGHTSHIFT_TOKEN")
+		return nil, nil, errors.New("-api needs a token: pass -token or set NIGHTSHIFT_TOKEN")
 	}
 	c, err := client.New(o.api, o.token)
 	if err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
+		return nil, nil, fmt.Errorf("connect: %w", err)
 	}
-	return c, nil
+	return c, func() {}, nil
 }
 
 // logTo points the program's log at the NIGHTSHIFT_DEBUG file, or nowhere:
@@ -109,6 +123,9 @@ func logTo(path string) (closeLog func(), err error) {
 	}, nil
 }
 
+// cmdStop is the stop word the workers and sbx namespaces share.
+const cmdStop = "stop"
+
 // subcommand runs the command o.args names, one that is not the TUI, and
 // says whether it named one.
 func subcommand(o options) (bool, error) {
@@ -120,6 +137,14 @@ func subcommand(o options) (bool, error) {
 		return true, runWorkers(o, o.args[1:])
 	case "roles":
 		return true, runRoles(o, o.args[1:])
+	case "sbx":
+		return true, runSBX(o, o.args[1:])
+	case "shell":
+		return true, runShell(o, o.args[1:])
+	case "ls":
+		return true, runShellList(o, o.args[1:])
+	case cmdStop:
+		return true, runShellStop(o, o.args[1:])
 	}
 	return false, nil
 }
@@ -142,10 +167,11 @@ func run(o options) error {
 	}
 	defer closeLog()
 
-	svc, err := connect(o)
+	svc, cleanup, err := connect(context.Background(), o)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	if o.once {
 		if _, err := fmt.Fprintln(os.Stdout, app.Once(120, 32, svc)); err != nil {
 			return fmt.Errorf("print the frame: %w", err)

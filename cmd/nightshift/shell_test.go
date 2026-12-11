@@ -1,0 +1,615 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/tmih06/nightshift/api/client"
+	v1 "github.com/tmih06/nightshift/api/v1"
+)
+
+func TestShellKeyFromTea(t *testing.T) {
+	for name, tc := range map[string]struct {
+		msg  tea.KeyPressMsg
+		want v1.Key
+	}{
+		"text":      {tea.KeyPressMsg{Code: 'a', Text: "a"}, v1.Key{Text: "a"}},
+		"enter":     {tea.KeyPressMsg{Code: tea.KeyEnter}, v1.Key{Name: "Enter"}},
+		"ctrl+c":    {tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}, v1.Key{Name: "C-c"}},
+		"up":        {tea.KeyPressMsg{Code: tea.KeyUp}, v1.Key{Name: "Up"}},
+		"backspace": {tea.KeyPressMsg{Code: tea.KeyBackspace}, v1.Key{Name: "BSpace"}},
+		"tab":       {tea.KeyPressMsg{Code: tea.KeyTab}, v1.Key{Name: "Tab"}},
+		"shift+tab": {tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}, v1.Key{Name: "BTab"}},
+	} {
+		got, ok := shellKeyFromTea(tc.msg)
+		if !ok || got != tc.want {
+			t.Errorf("%s: key = %+v, %v; want %+v", name, got, ok, tc.want)
+		}
+	}
+}
+
+// fakeShellAPI is a terminal that shows one screen and records its keys.
+type fakeShellAPI struct {
+	screen     v1.Screen
+	resizes    []bool
+	cols       []int
+	rows       []int
+	inputs     [][]v1.Key
+	inputAddrs []string
+	terms      []v1.Terminal
+	opened     []v1.TerminalRequest
+	closed     []string
+}
+
+func (f *fakeShellAPI) Screen(_ context.Context, r client.ScreenRequest) (v1.Screen, error) {
+	f.resizes = append(f.resizes, r.Resize)
+	f.cols = append(f.cols, r.Cols)
+	f.rows = append(f.rows, r.Rows)
+	return f.screen, nil
+}
+
+func (f *fakeShellAPI) Input(_ context.Context, _, addr string, keys []v1.Key) error {
+	f.inputs = append(f.inputs, append([]v1.Key(nil), keys...))
+	f.inputAddrs = append(f.inputAddrs, addr)
+	return nil
+}
+
+func (f *fakeShellAPI) Terminals(context.Context, string) ([]v1.Terminal, error) {
+	return f.terms, nil
+}
+
+func (f *fakeShellAPI) OpenTerminal(_ context.Context, _ string, req v1.TerminalRequest) (v1.Terminal, error) {
+	f.opened = append(f.opened, req)
+	term := v1.Terminal{Address: "t9", Label: "new"}
+	f.terms = append(f.terms, term)
+	return term, nil
+}
+
+func (f *fakeShellAPI) CloseTerminal(_ context.Context, _, addr string) error {
+	f.closed = append(f.closed, addr)
+	for i := range f.terms {
+		if f.terms[i].Address == addr {
+			f.terms = slices.Delete(f.terms, i, i+1)
+			break
+		}
+	}
+	return nil
+}
+
+// asShell unwraps an Update result as the shell model.
+func asShell(t *testing.T, next tea.Model) *shellModel {
+	t.Helper()
+	m, ok := next.(*shellModel)
+	if !ok {
+		t.Fatalf("model = %T, want *shellModel", next)
+	}
+	return m
+}
+
+// The attached shell draws the sandbox screen at this client's size (the
+// first fetch resizes), forwards keys in the order they were typed even
+// while a send is in flight, and ends when its terminal is gone.
+func TestShellModelDrawsForwardsInOrderAndEnds(t *testing.T) {
+	fake := &fakeShellAPI{
+		screen: v1.Screen{Changed: true, Lines: []string{"$ hello"}},
+		terms:  []v1.Terminal{{Address: "t1"}},
+	}
+	m := &shellModel{api: fake, sandbox: "sbx-1", addr: "t1"}
+
+	next, cmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = asShell(t, next)
+	if cmd == nil {
+		t.Fatal("sizing issued no screen fetch")
+	}
+	next, _ = m.Update(cmd())
+	m = asShell(t, next)
+	if !strings.Contains(m.View().Content, "$ hello") {
+		t.Errorf("view = %q, want the sandbox screen", m.View().Content)
+	}
+	if len(fake.resizes) != 1 || !fake.resizes[0] {
+		t.Errorf("resize flags = %v, want the first fetch to resize", fake.resizes)
+	}
+
+	// Two keys typed while the first send is still in flight.
+	next, first := m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	m = asShell(t, next)
+	next, second := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	m = asShell(t, next)
+	if first == nil {
+		t.Fatal("the first key issued no send")
+	}
+	if second != nil {
+		t.Fatal("a second send started while one was in flight")
+	}
+	next, cmd = m.Update(first())
+	m = asShell(t, next)
+	if cmd == nil {
+		t.Fatal("the queued key was never sent")
+	}
+	next, _ = m.Update(cmd())
+	m = asShell(t, next)
+	var sent strings.Builder
+	for _, batch := range fake.inputs {
+		for _, k := range batch {
+			sent.WriteString(k.Text)
+		}
+	}
+	gotText := sent.String()
+	if gotText != "xy" {
+		t.Errorf("sent keys = %q (%v), want xy in order", gotText, fake.inputs)
+	}
+
+	// Our window is gone but another stands: the shell moves to it.
+	next, cmd = m.Update(shellTermsMsg{terms: []v1.Terminal{{Address: "t2"}}})
+	m = asShell(t, next)
+	if m.addr != "t2" || cmd == nil {
+		t.Fatalf("addr = %q, want a switch to t2", m.addr)
+	}
+
+	// No window stands: the session ended.
+	next, cmd = m.Update(shellTermsMsg{})
+	m = asShell(t, next)
+	if cmd == nil || !m.ended {
+		t.Fatal("an empty terminal list did not end the session")
+	}
+}
+
+// The tab bar names every window with the active one marked. Ctrl+b arms
+// the Herdr chords: a digit jumps tabs, c opens a window (inheriting the
+// active one's directory), x closes the active one onto the next, z
+// zooms, ctrl+b again is a literal ctrl+b, and q detaches. An unknown
+// chord is swallowed and the prefix clears.
+func TestShellTabsSwitchOpenCloseDetach(t *testing.T) {
+	fake := &fakeShellAPI{terms: []v1.Terminal{
+		{Address: "t1", Label: "bash"},
+		{Address: "t2", Label: "vim"},
+	}}
+	m := &shellModel{api: fake, sandbox: "sbx-1", addr: "t1", tabs: fake.terms, cols: 120, rows: 24}
+
+	bar := strings.Split(m.View().Content, "\n")[0]
+	if !strings.Contains(bar, "bash") || !strings.Contains(bar, "vim") || !strings.Contains(bar, " + ") {
+		t.Errorf("tab bar = %q, want both windows and the +", bar)
+	}
+	if !strings.Contains(bar, "\x1b[7m") {
+		t.Errorf("tab bar = %q, want the active tab marked", bar)
+	}
+	if !strings.Contains(bar, "ctrl+b") {
+		t.Errorf("tab bar = %q, want the prefix hint", bar)
+	}
+
+	prefix := func(m *shellModel) *shellModel {
+		next, _ := m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+		return asShell(t, next)
+	}
+	press := func(m *shellModel, code rune) (*shellModel, tea.Cmd) {
+		next, cmd := m.Update(tea.KeyPressMsg{Code: code})
+		return asShell(t, next), cmd
+	}
+
+	m = prefix(m)
+	var cmd tea.Cmd
+	m, cmd = press(m, '2')
+	if m.addr != "t2" || cmd == nil {
+		t.Fatalf("ctrl+b 2: addr = %q, want t2", m.addr)
+	}
+
+	m = prefix(m)
+	m, cmd = press(m, 'c')
+	if cmd == nil {
+		t.Fatal("ctrl+b c issued no open")
+	}
+	next, _ := m.Update(cmd())
+	m = asShell(t, next)
+	if m.addr != "t9" || len(fake.opened) != 1 || fake.opened[0].From != "t2" {
+		t.Fatalf("ctrl+b c: addr=%q opened=%+v, want t9 opened from t2", m.addr, fake.opened)
+	}
+
+	m = prefix(m)
+	m, cmd = press(m, 'x')
+	if cmd == nil {
+		t.Fatal("ctrl+b x issued no close")
+	}
+	next, _ = m.Update(cmd())
+	m = asShell(t, next)
+	if len(fake.closed) != 1 || fake.closed[0] != "t9" || m.addr != "t1" {
+		t.Fatalf("ctrl+b x: closed=%v addr=%q, want t9 closed onto t1", fake.closed, m.addr)
+	}
+
+	// ctrl+b ctrl+b is a literal ctrl+b for the program inside.
+	m = prefix(m)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	m = asShell(t, next)
+	if cmd == nil {
+		t.Fatal("ctrl+b ctrl+b issued no key")
+	}
+	next, _ = m.Update(cmd())
+	m = asShell(t, next)
+	if len(fake.inputs) != 1 || len(fake.inputs[0]) != 1 || fake.inputs[0][0].Name != "C-b" {
+		t.Fatalf("literal ctrl+b: inputs = %v, want one C-b key", fake.inputs)
+	}
+
+	// Zoom hides the tab bar; zooming again brings it back.
+	m = prefix(m)
+	m, _ = press(m, 'z')
+	if !m.zoomed || strings.Contains(strings.Split(m.View().Content, "\n")[0], "bash") {
+		t.Fatal("ctrl+b z did not zoom")
+	}
+	m = prefix(m)
+	m, _ = press(m, 'z')
+	if m.zoomed {
+		t.Fatal("ctrl+b z did not unzoom")
+	}
+
+	// An unknown chord is swallowed and clears the prefix.
+	m = prefix(m)
+	m, cmd = press(m, '?')
+	if cmd != nil {
+		t.Fatal("an unknown chord reached the terminal")
+	}
+	next, cmd = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m = asShell(t, next)
+	if cmd == nil {
+		t.Fatal("the key after an unknown chord did not reach the terminal")
+	}
+
+	m = prefix(m)
+	m, cmd = press(m, 'q')
+	if !m.detached || cmd == nil {
+		t.Fatal("ctrl+b q did not detach")
+	}
+}
+
+// A sibling window's screen is prefetched in the background (attaching
+// its viewer early), so switching to it shows its last screen at once
+// while the fresh fetch lands.
+func TestShellPrefetchCachesSiblingScreens(t *testing.T) {
+	fake := &fakeShellAPI{
+		screen: v1.Screen{Changed: true, Lines: []string{"$ sibling"}},
+		terms: []v1.Terminal{
+			{Address: "t1", Label: "bash"},
+			{Address: "t2", Label: "vim"},
+		},
+	}
+	m := &shellModel{api: fake, sandbox: "sbx-1", addr: "t1", tabs: fake.terms, cols: 120, rows: 24}
+
+	cmd := m.prefetchCmd("t2")
+	if cmd == nil {
+		t.Fatal("no prefetch issued")
+	}
+	next, _ := m.Update(cmd())
+	m = asShell(t, next)
+	if got := m.cache["t2"]; len(got) != 1 || got[0] != "$ sibling" {
+		t.Fatalf("cache[t2] = %v, want the prefetched screen", got)
+	}
+
+	if cmd := m.prefetchCmds(); cmd != nil {
+		t.Error("prefetch re-issued for an already-cached window")
+	}
+
+	next, _ = m.selectAddr("t2")
+	m = asShell(t, next)
+	if len(m.lines) != 1 || m.lines[0] != "$ sibling" {
+		t.Errorf("switch lines = %v, want the cached sibling screen at once", m.lines)
+	}
+}
+
+// A screen answer from before a switch is stale and dropped, and keys
+// typed into a window are sent to that window even when a switch lands
+// while their batch is still queued.
+func TestShellStaleScreenIgnoredAndKeysStayWithTheirWindow(t *testing.T) {
+	fake := &fakeShellAPI{terms: []v1.Terminal{
+		{Address: "t1", Label: "bash"},
+		{Address: "t2", Label: "vim"},
+	}}
+	m := &shellModel{api: fake, sandbox: "sbx-1", addr: "t1", tabs: fake.terms, cols: 120, rows: 24}
+
+	next, _ := m.Update(shellScreenMsg{
+		addr: "t2", gen: 99,
+		screen: v1.Screen{Changed: true, Lines: []string{"stale"}},
+	})
+	m = asShell(t, next)
+	if len(m.lines) != 0 || m.addr != "t1" {
+		t.Fatalf("stale screen landed: lines=%v addr=%q", m.lines, m.addr)
+	}
+
+	next, first := m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m = asShell(t, next)
+	if first == nil {
+		t.Fatal("the first key issued no send")
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	m = asShell(t, next)
+	next, _ = m.Update(tea.KeyPressMsg{Code: '2'})
+	m = asShell(t, next)
+	if m.addr != "t2" {
+		t.Fatalf("ctrl+b 2: addr = %q, want t2", m.addr)
+	}
+	next, second := m.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
+	m = asShell(t, next)
+	if second != nil {
+		t.Fatal("a second send started while one was in flight")
+	}
+
+	next, cmd := m.Update(first())
+	m = asShell(t, next)
+	if cmd == nil {
+		t.Fatal("the queued key was never sent")
+	}
+	next, _ = m.Update(cmd())
+	asShell(t, next)
+	if len(fake.inputs) != 2 || fake.inputAddrs[0] != "t1" || fake.inputAddrs[1] != "t2" ||
+		fake.inputs[0][0].Text != "a" || fake.inputs[1][0].Text != "b" {
+		t.Errorf("inputs = %v at %v, want a→t1 then b→t2", fake.inputs, fake.inputAddrs)
+	}
+}
+
+// captureFinishText runs fn with stdout captured and returns what it wrote.
+func captureFinishText(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe stdout: %v", err)
+	}
+	os.Stdout = w
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close stdout pipe: %v", err)
+	}
+	os.Stdout = old
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stdout pipe: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("close stdout reader: %v", err)
+	}
+	return string(raw)
+}
+
+// Detaching (or the shell ending) preserves the sandbox and everything
+// running in it; only an explicit cleanup ends it.
+func TestFinishShellPreservesOnDetach(t *testing.T) {
+	called := false
+	var cleanupErr error
+	cleanup := func(context.Context) error { called = true; return cleanupErr }
+
+	var ferr error
+	out := captureFinishText(t, func() {
+		ferr = finishShell(context.Background(), "sbx-1", cleanup, shellOutcome{detached: true})
+	})
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	if called {
+		t.Error("detach ran the cleanup: every task would be destroyed")
+	}
+	if !strings.Contains(out, "detached from sbx-1") || !strings.Contains(out, "nsh sbx attach sbx-1") {
+		t.Errorf("out = %q, want the detached message with the reattach command", out)
+	}
+
+	out = captureFinishText(t, func() {
+		ferr = finishShell(context.Background(), "sbx-1", cleanup, shellOutcome{})
+	})
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	if !called || !strings.Contains(out, "destroyed sbx-1") {
+		t.Errorf("called=%t out=%q, want the cleanup to run", called, out)
+	}
+
+	cleanupErr = errors.New("boom")
+	out = captureFinishText(t, func() {
+		ferr = finishShell(context.Background(), "sbx-1", cleanup, shellOutcome{})
+	})
+	if ferr == nil || !strings.Contains(ferr.Error(), "boom") {
+		t.Errorf("ferr = %v out=%q, want the cleanup error joined", ferr, out)
+	}
+}
+
+// A terminal that has not reported a size yet is still fetched from, at a
+// plain 80×24, rather than never being asked at all.
+func TestShellFetchDefaultsTheSize(t *testing.T) {
+	fake := &fakeShellAPI{screen: v1.Screen{Changed: true, Lines: []string{"$ "}}}
+	m := &shellModel{api: fake, sandbox: "sbx-1", addr: "t1"}
+	cmd := m.fetchCmd()
+	if cmd == nil {
+		t.Fatal("a sizeless model issued no fetch")
+	}
+	msg := cmd()
+	sc, ok := msg.(shellScreenMsg)
+	if !ok || sc.err != nil {
+		t.Fatalf("fetch = %+v, want a screen", msg)
+	}
+	if len(fake.cols) != 1 || fake.cols[0] != 80 || fake.rows[0] != 23 {
+		t.Errorf("asked at %dx%d, want 80x23 (24 less the tab bar row)", fake.cols[0], fake.rows[0])
+	}
+}
+
+// When the shell exits, the screen answer is a server error ("hc viewer
+// closed"), not a NotFound. The verdict comes from the terminal list: gone
+// is a clean exit, still there reports the error.
+func TestShellScreenErrorIsCleanWhenTheTerminalIsGone(t *testing.T) {
+	fake := &fakeShellAPI{}
+	m := &shellModel{api: fake, sandbox: "sbx-1", addr: "t1"}
+
+	next, cmd := m.Update(shellScreenMsg{err: errors.New("get screen: hc viewer closed"), addr: "t1"})
+	m = asShell(t, next)
+	if cmd == nil {
+		t.Fatal("a screen error issued no verdict check")
+	}
+	next, cmd = m.Update(cmd())
+	m = asShell(t, next)
+	if cmd == nil || m.err != nil {
+		t.Errorf("gone terminal: cmd=%v err=%v, want a clean quit", cmd != nil, m.err)
+	}
+
+	fake.terms = []v1.Terminal{{Address: "t1"}}
+	next, cmd = m.Update(shellScreenMsg{err: errors.New("boom"), addr: "t1"})
+	m = asShell(t, next)
+	next, cmd = m.Update(cmd())
+	m = asShell(t, next)
+	if m.err != nil || cmd == nil {
+		t.Fatalf("live terminal: err=%v cmd=%v, want a retry, not an exit", m.err, cmd != nil)
+	}
+	next, cmd = m.Update(cmd())
+	m = asShell(t, next)
+	if m.err != nil || cmd == nil {
+		t.Errorf("retry: err=%v, want a fresh fetch issued", m.err)
+	}
+
+	// Our window is gone but another survives (a close racing its screen
+	// error): move to the survivor instead of ending the session.
+	m.err = nil
+	m.ended = false
+	fake.terms = []v1.Terminal{{Address: "t2"}}
+	next, cmd = m.Update(shellScreenMsg{err: errors.New("hc viewer closed"), addr: "t1"})
+	m = asShell(t, next)
+	next, cmd = m.Update(cmd())
+	m = asShell(t, next)
+	if m.err != nil || m.ended || m.addr != "t2" || cmd == nil {
+		t.Errorf("survivor: addr=%q err=%v ended=%t, want a clean switch to t2", m.addr, m.err, m.ended)
+	}
+}
+
+// shellAPIServer serves the fleet and records claim/sandbox deletions.
+type shellAPIServer struct {
+	claimDeleted   string
+	sandboxDeleted string
+	volumeDeleted  bool
+}
+
+func newShellAPIServer(t *testing.T) (*httptest.Server, *shellAPIServer) {
+	t.Helper()
+	rec := &shellAPIServer{}
+	fleetJSON, err := json.Marshal(v1.Fleet{Pods: []v1.Pod{
+		{Name: "base-pool-x1", Role: v1.RoleClaimed, Template: "base-template", Phase: "Running",
+			Owner: v1.OwnerRef{Kind: "SandboxClaim", Name: "claim-1"}},
+		{Name: "pr-box", Role: v1.RoleClaimed, Template: "base-template", Phase: "Running",
+			Volume: "pr-acme-rocket-7",
+			Target: &v1.Target{Kind: v1.TargetPullRequest, Repo: "acme/rocket", Number: 7}},
+		{Name: "base-pool-warm", Role: v1.RoleWarm, Template: "base-template", Phase: "Running"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write(fleetJSON); err != nil {
+			return
+		}
+	})
+	mux.HandleFunc("DELETE /v1/claims/{name}", func(w http.ResponseWriter, r *http.Request) {
+		rec.claimDeleted = r.PathValue("name")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("DELETE /v1/sandboxes/{name}", func(w http.ResponseWriter, r *http.Request) {
+		rec.sandboxDeleted = r.PathValue("name")
+		rec.volumeDeleted = r.URL.Query().Get("deleteVolume") == "true"
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, rec
+}
+
+func TestShellListShowsClaimedSandboxesOnly(t *testing.T) {
+	srv, _ := newShellAPIServer(t)
+	out, err := captureStdout(t, func() error {
+		return runShellList(options{api: srv.URL, token: "t"}, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"base-pool-x1", "pr-box", "acme/rocket#7"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ls = %q, want it to show %q", out, want)
+		}
+	}
+	if strings.Contains(out, "base-pool-warm") {
+		t.Errorf("ls = %q, want no warm standby", out)
+	}
+}
+
+func TestShellStopEndsTheClaimOrSandbox(t *testing.T) {
+	srv, rec := newShellAPIServer(t)
+	o := options{api: srv.URL, token: "t"}
+
+	// By claim name: the claim goes, and with it its sandbox.
+	out, err := captureStdout(t, func() error { return runShellStop(o, []string{"claim-1"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.claimDeleted != "claim-1" || !strings.Contains(out, "stopped base-pool-x1") {
+		t.Errorf("claimDeleted=%q out=%q, want claim-1 stopped", rec.claimDeleted, out)
+	}
+
+	// A checkout sandbox: ending it keeps the volume unless asked.
+	out, err = captureStdout(t, func() error { return runShellStop(o, []string{"pr-box", "--destroy-volume"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.sandboxDeleted != "pr-box" || !rec.volumeDeleted {
+		t.Errorf("sandboxDeleted=%q volume=%t, want pr-box with its volume", rec.sandboxDeleted, rec.volumeDeleted)
+	}
+	if !strings.Contains(out, "stopped pr-box") {
+		t.Errorf("out = %q, want stopped pr-box", out)
+	}
+
+	if err := runShellStop(o, []string{"no-such-box"}); err == nil {
+		t.Fatal("stopping an unknown sandbox succeeded")
+	}
+	if err := runShellStop(o, []string{"base-pool-warm"}); err == nil {
+		t.Fatal("stopping a warm standby succeeded")
+	}
+}
+
+// The sbx namespace dispatches to the same commands, and refuses an
+// attach that names no sandbox before any terminal is needed.
+func TestSBXDispatches(t *testing.T) {
+	srv, rec := newShellAPIServer(t)
+	o := options{api: srv.URL, token: "t"}
+	out, err := captureStdout(t, func() error { return runSBX(o, []string{"ls"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "base-pool-x1") {
+		t.Errorf("sbx ls = %q, want the claimed sandbox", out)
+	}
+	if _, err := captureStdout(t, func() error { return runSBX(o, []string{"stop", "claim-1"}) }); err != nil {
+		t.Fatal(err)
+	}
+	if rec.claimDeleted != "claim-1" {
+		t.Errorf("sbx stop deleted claim %q, want claim-1", rec.claimDeleted)
+	}
+	for _, args := range [][]string{{}, {"attach"}, {"attach", "a", "b"}, {"bogus"}} {
+		if err := runSBX(o, args); err == nil {
+			t.Errorf("sbx %v succeeded, want a usage error", args)
+		}
+	}
+}
+
+// Bad combinations are refused before any terminal or connection is needed.
+func TestRunShellRejectsBadCombinations(t *testing.T) {
+	for _, args := range [][]string{
+		{"--attach", "sbx-1", "acme/rocket"},
+		{"--destroy-volume"},
+		{"not-a-repo"},
+		{"a/b/c"},
+		{"acme/rocket", "second/repo"},
+	} {
+		if err := runShell(options{}, args); err == nil {
+			t.Errorf("shell %v succeeded, want a usage error", args)
+		}
+	}
+}

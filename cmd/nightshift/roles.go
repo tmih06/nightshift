@@ -66,10 +66,11 @@ func rolesList(ctx context.Context, o options, args []string) error {
 	if _, err := splitWorkerArgs(fs, args); err != nil {
 		return err
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, rolesTimeout)
 	defer cancel()
 	roles, err := api.Roles(ctx)
@@ -95,10 +96,11 @@ func rolesSet(ctx context.Context, o options, args []string) error {
 	if len(positional) != 1 || agent == "" || model == "" {
 		return errors.New("usage: nightshift roles set NAME --agent A --model M [--effort E] [--note N] [--first]")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, rolesTimeout)
 	defer cancel()
 	roles, err := api.Roles(ctx)
@@ -132,10 +134,11 @@ func rolesRemove(ctx context.Context, o options, args []string) error {
 	if len(positional) != 1 {
 		return errors.New("usage: nightshift roles remove NAME")
 	}
-	api, err := workerClient(w)
+	api, cleanup, err := workerClient(ctx, w)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	ctx, cancel := context.WithTimeout(ctx, rolesTimeout)
 	defer cancel()
 	roles, err := api.Roles(ctx)

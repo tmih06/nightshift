@@ -1,4 +1,4 @@
-.PHONY: help up redeploy images warmpool tui once forward status logs build test \
+.PHONY: help up redeploy images warmpool tui once forward status logs build install test \
 	lint fmt fmt-check gate gate-full quality-tools quality-baseline
 
 .DEFAULT_GOAL := help
@@ -6,6 +6,8 @@
 # The cluster to act on, and the local port the API is forwarded to.
 CONTEXT ?= $(or $(NIGHTSHIFT_CONTEXT),$(KUBE_CONTEXT),kind-agent-sandbox)
 PORT ?= 7777
+# Where `make install` puts the nsh binary.
+PREFIX ?= $(HOME)/.local/bin
 KIND_CLUSTER ?= $(patsubst kind-%,%,$(CONTEXT))
 KUBECTL = kubectl --context $(CONTEXT)
 WITH_API = NIGHTSHIFT_CONTEXT=$(CONTEXT) PORT=$(PORT) scripts/dev/with-api
@@ -65,8 +67,12 @@ status: ## Show pods, warm pools, and claims
 logs: ## Follow the services' log
 	$(KUBECTL) -n nightshift logs -f deploy/nightshiftd --tail=100
 
-build: ## Compile every package
-	go build ./...
+build: ## Build ./nsh, the frontend binary
+	go build -o nsh ./cmd/nightshift
+
+install: build ## Install nsh to $(PREFIX)
+	mkdir -p $(PREFIX)
+	cp nsh $(PREFIX)/nsh
 
 test: ## Run the Go tests
 	go test ./...

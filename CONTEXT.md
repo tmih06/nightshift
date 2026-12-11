@@ -25,7 +25,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 - `k8s/` holds the Kubernetes manifests and cluster scripts: `warmpool.yaml`
   creates the namespace `nightshift` and seven template/pool pairs, each keeping
   one Pi, Codex, Claude Code, Antigravity (`agy`), OMPi slim
-  (`ompig-slim`), OpenCode, or Devin sandbox warm. `warmpool.sh` generates it
+  (`ompig-slim`), OpenCode, or Devin sandbox warm. A `base-pool`/
+  `base-template` pair on the base image (no agent, no sandbox logins)
+  keeps a shell-only sandbox warm beside them. `warmpool.sh` generates it
   (`make warmpool`) from the agent directories under `images/agent/agents`;
   never edit it by hand. An agy sandbox boots with its
   first-run setup done, its folders trusted, and approvals off, a Devin
@@ -50,7 +52,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   Credentials tab, renews their tokens, and publishes them. The real tokens go
   into the egress proxy's secrets and placeholder logins into the
   `agent-creds` secret every sandbox untars into `$HOME` at boot. Warm pools
-  are sized to the accounts that exist. `docs/login-surface.md` records why.
+  are sized to the accounts that exist; the base pool is exempt, since it
+  needs no account and publishing leaves it at one standby.
+  `docs/login-surface.md` records why.
   The Credentials tab also maps credentials of your own onto the hosts they
   belong to: the key lives in the vault, the proxy swaps its
   `nightshift:secret:<name>` placeholder on those hosts alone and opens them
@@ -127,9 +131,20 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   the Credentials tab, `threadview` the Sessions tab, `rolesview` the Roles tab, `repoview` the Repo view,
   `dialog` the shared widgets, and
   `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
-  a client: it opens the TUI by default and mirrors the lead tools with
-  `nightshift workers`. It needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`) and
-  runs nothing else. The services run in the cluster as the `nightshiftd` pod
+  a client: it opens the TUI by default, mirrors the lead tools with
+  `nightshift workers`, and gives a Codespaces-style shell with
+  `nightshift sbx new` (claim a sandbox or check out `owner/repo` and
+  attach its Herdr terminal — window tab bar on top, Herdr's ctrl+b
+  prefix chords (c new, n/p and 1-9 tabs, x close, z zoom, q detach);
+  detaching preserves the sandbox and every window and task in it,
+  `--destroy-on-exit` ends it instead), `sbx ls`, `sbx attach`,
+  and `sbx stop` — the top-level `shell`/`ls`/`stop` spellings stay as
+  aliases. Built as `nsh`, it reads `nsh sbx …`.
+  It needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`); with
+  neither it bootstraps the local cluster `NIGHTSHIFT_CONTEXT` names
+  (default `kind-agent-sandbox`): reads the `nightshiftd-token` secret and
+  port-forwards `nightshiftd` to `127.0.0.1:$PORT`, ending the forward on
+  exit. It runs nothing else. The services run in the cluster as the `nightshiftd` pod
   (`k8s/nightshiftd.yaml`, `k8s/nightshiftd-setup.sh`). `NIGHTSHIFT_CONTEXT` picks the cluster,
   `NIGHTSHIFT_CONTEXT=-` means the one the services run in. The TUI logs
   through charm's log, never the standard one, which would draw over it.
@@ -388,8 +403,8 @@ toolchain on demand, and the repo needs no other Go config.
 - Open on one pull request with
   `go run ./cmd/nightshift -pr owner/repo#123` (or its URL).
 - Open on the GitHub Repo view with `go run ./cmd/nightshift -repos`.
-- Build with `go build -o <path> ./cmd/nightshift` to keep the binary out of
-  the repo.
+- Build the binary with `make build` (writes `./nsh`, gitignored) and
+  install it with `make install` (to `$(PREFIX)`, default `~/.local/bin`).
 
 ## Verify
 
