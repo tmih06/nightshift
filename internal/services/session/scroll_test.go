@@ -9,12 +9,14 @@ import (
 )
 
 // filledEmulator is a small screen whose output has already scrolled lines
-// into its scrollback: back1..backN off the top, live1.. on screen.
-func filledEmulator(t *testing.T, w, h, lines int) *vt.Emulator {
+// into its scrollback: 9 lines into a 10x4 screen, so line1..line5 have
+// scrolled off the top and the last lines are live (the tests account for
+// the final newline scrolling one more).
+func filledEmulator(t *testing.T) *vt.Emulator {
 	t.Helper()
-	e := vt.NewEmulator(w, h)
+	e := vt.NewEmulator(10, 4)
 	e.SetScrollbackSize(100)
-	for i := 1; i <= lines; i++ {
+	for i := 1; i <= 9; i++ {
 		if _, err := fmt.Fprintf(e, "line%d\r\n", i); err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +47,7 @@ func stripSGR(s string) string {
 }
 
 func TestTheViewportIsTheLiveScreenUntilScrolled(t *testing.T) {
-	e := filledEmulator(t, 10, 4, 9) // 5 lines scroll off, 4 rows live
+	e := filledEmulator(t) // 5 lines scroll off, 4 rows live
 	if e.ScrollbackLen() == 0 {
 		t.Fatal("no scrollback accumulated")
 	}
@@ -116,7 +118,7 @@ func TestTheViewportReportsTheCursor(t *testing.T) {
 		t.Error("a hidden cursor must report CursorHidden")
 	}
 
-	filled := filledEmulator(t, 10, 4, 9) // cursor on the last live row
+	filled := filledEmulator(t) // cursor on the last live row
 	if view := viewport(filled, 4, 0); view.CursorY != 3 {
 		t.Errorf("live cursor row = %d, want 3", view.CursorY)
 	}
@@ -126,7 +128,7 @@ func TestTheViewportReportsTheCursor(t *testing.T) {
 }
 
 func TestScrollingDoesNotWaitForOutput(t *testing.T) {
-	v := &viewer{screen: filledEmulator(t, 10, 4, 9)}
+	v := &viewer{screen: filledEmulator(t)}
 	if !v.scrollChanged(3) {
 		t.Fatal("a new scroll offset must render at once")
 	}
@@ -148,7 +150,7 @@ func TestZeroWaitProbeAlwaysRendersAtSameScroll(t *testing.T) {
 		term:       "t1",
 		dirty:      make(chan struct{}, 1),
 		done:       make(chan struct{}),
-		screen:     filledEmulator(t, 10, 4, 9),
+		screen:     filledEmulator(t),
 		lastScroll: 2,
 	}
 	c := &podConn{

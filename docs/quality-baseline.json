@@ -17,7 +17,7 @@
       "vendored": 8
     },
     "golangci/errcheck": {
-      "first": 187,
+      "first": 179,
       "vendored": 86
     },
     "golangci/errorlint": {
@@ -49,11 +49,11 @@
       "vendored": 56
     },
     "golangci/goconst": {
-      "first": 77,
+      "first": 76,
       "vendored": 66
     },
     "golangci/gocritic": {
-      "first": 182,
+      "first": 179,
       "vendored": 321
     },
     "golangci/godox": {
@@ -117,7 +117,7 @@
       "vendored": 0
     },
     "golangci/wrapcheck": {
-      "first": 44,
+      "first": 43,
       "vendored": 77
     },
     "jscpd/duplicated-lines": {
@@ -129,7 +129,7 @@
       "vendored": 0
     },
     "semgrep/slop-error-assigned-to-blank": {
-      "first": 38,
+      "first": 34,
       "vendored": 8
     },
     "semgrep/slop-floating-goroutine": {

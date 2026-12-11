@@ -58,6 +58,11 @@ rules:
       exclude:
         - "**/internal/services/cluster/**"
         - "**/internal/services/session/**"
+        # The terminal client's local bootstrap (token read + port-forward
+        # against the user's own kind cluster, as scripts/dev/with-api does
+        # in shell). It cannot reuse the cluster helper: the architecture
+        # test forbids the terminal program importing internal/services.
+        - "cmd/nightshift/local.go"
     pattern-either:
       - pattern: exec.Command("kubectl", ...)
       - pattern: exec.CommandContext($CTX, "kubectl", ...)
