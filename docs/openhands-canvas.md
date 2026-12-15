@@ -1,0 +1,85 @@
+# OpenHands Canvas on Nightshift
+
+Nightshift can serve the upstream OpenHands Agent Canvas while Nightshift owns
+the sandboxes underneath it. Canvas is not forked: `k8s/openhands.yaml` runs
+the pinned upstream `ghcr.io/openhands/agent-canvas:1.54.0` image as a static
+frontend and reverse proxy. Its API, runtime, and socket routes point at
+`nightshiftd`, which implements the Agent Server-compatible control plane.
+
+## Run it
+
+```sh
+make up
+# or, after the rest of Nightshift is installed:
+make openhands
+```
+
+Then forward the Canvas Service and open the printed address:
+
+```sh
+kubectl --context kind-agent-sandbox -n nightshift port-forward \
+  svc/openhands-canvas 8080:8080
+```
+
+Open <http://127.0.0.1:8080/canvas/>.
+
+`make up` creates the `openhands-session` Secret once. `session-key` is the
+key Canvas injects into the frontend and every Agent Server accepts;
+`encryption-key` encrypts OpenHands settings and secrets at rest. The key is
+scoped to the OpenHands API surface. It is not Nightshift's `/v1` bearer token.
+Keep the Canvas behind `kubectl port-forward` or put authenticated TLS in
+front of it: the upstream local-deployment model embeds that session key in
+the served page.
+
+## Sandbox lifecycle
+
+```mermaid
+flowchart LR
+  Browser -->|static files| Canvas[OpenHands Canvas pod]
+  Browser -->|/api and /sockets| Canvas
+  Canvas --> Nightshiftd
+  Nightshiftd --> Control[control sandbox]
+  Nightshiftd --> One[conversation sandbox A]
+  Nightshiftd --> Two[conversation sandbox B]
+  One --> Egress[Nightshift egress proxy]
+  Two --> Egress
+```
+
+1. Server-global pages such as settings, profiles, secrets, skills, plugins,
+   and marketplaces are proxied to one `openhands-control` sandbox.
+2. Creating a conversation gives it a deterministic `SandboxClaim` in
+   `openhands-pool`. The warm-pool controller adopts or starts one upstream
+   `ghcr.io/openhands/agent-server:1.71.1-python` pod.
+3. Before the create call is forwarded, nightshiftd copies the control
+   sandbox's `/home/openhands/.openhands` tree into the conversation sandbox.
+   That tree carries user settings, LLM profiles, agent profiles, provider
+   connections, secrets, MCP configuration, and plugin choices with their
+   original IDs.
+4. Conversation-scoped REST calls and `/sockets/session/{id}` or
+   `/sockets/events/{id}` are routed by conversation ID to the owning sandbox.
+   Batch, search, count, and unload calls are merged across sandboxes.
+5. Forks and child conversations stay on the parent's sandbox and are recorded
+   on the same claim. Deleting the final conversation on a claim deletes the
+   claim; its `shutdownPolicy: Delete` destroys the sandbox and the warm pool
+   restocks.
+
+The OpenHands sandboxes use the same `agent-creds` placeholders and
+`sandbox-egress-env` proxy configuration as Nightshift's other agent
+sandboxes. Their NetworkPolicy admits only nightshiftd to the Agent Server and
+editor ports and sends other workload traffic only to the egress proxy.
+`openhands-pool` is exempt from nightshift-auth's account-count scaling: its
+size belongs to `k8s/openhands.yaml`, because Canvas can also use keys entered
+in its own settings.
+
+## Scope and limits
+
+- The integration uses the MIT-licensed Agent Canvas and Agent Server images.
+  It does not use OpenHands Cloud or Enterprise code, accounts, organizations,
+  billing, hosted automation, or the automation service.
+- Control-plane state is pod-local. Replacing the control sandbox loses
+  settings and profiles that have not been copied into an existing
+  conversation sandbox. Durable OpenHands profile storage is future work.
+- A conversation sandbox is ephemeral by design. Work that must outlive it
+  should be committed or pushed before the conversation is deleted.
+- The facade distributes conversations over sandboxes; it is not a general
+  OpenHands Cloud implementation.

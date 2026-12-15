@@ -68,6 +68,7 @@ func run() error {
 		log.SetLevel(log.DebugLevel)
 	}
 	cfg.Hosts, cfg.Version = hosts, version
+	cfg.OpenHandsKey = strings.TrimSpace(os.Getenv("OPENHANDS_SESSION_KEY"))
 
 	var err error
 	if cfg.Token, err = loadToken(*tokenFile); err != nil {

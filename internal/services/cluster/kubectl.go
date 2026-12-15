@@ -25,6 +25,18 @@ func Kubectl(ctx context.Context, ns string, args ...string) ([]byte, error) {
 	return kubectlIn(ctx, ns, nil, args)
 }
 
+// KubectlInput is Kubectl with stdin, for manifests and patches fed through
+// `kubectl -f -` or `-p`.
+func KubectlInput(ctx context.Context, ns string, stdin []byte, args ...string) ([]byte, error) {
+	return kubectlIn(ctx, ns, stdin, args)
+}
+
+// Command returns an unstarted kubectl command in namespace ns. It is for
+// streaming uses such as copying tar bytes between pods.
+func Command(ctx context.Context, ns string, args ...string) *exec.Cmd {
+	return command(ctx, ns, args)
+}
+
 // kubectlIn is Kubectl with something to feed it.
 func kubectlIn(ctx context.Context, ns string, stdin []byte, args []string) ([]byte, error) {
 	cmd := command(ctx, ns, args)

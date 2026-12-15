@@ -23,6 +23,11 @@ const placeholderPrefix = "nightshift:secret:"
 // agent's pool by whether it has one — leaves its replicas alone.
 const basePool = "base-pool"
 
+// openhandsPool backs Agent Canvas, not one CLI account. It stays warm even
+// when no provider account exists because Canvas can use keys entered in its
+// own settings; its size belongs to k8s/openhands.yaml.
+const openhandsPool = "openhands-pool"
+
 // Chain is the ordered fallback chain of provider's enabled accounts: the
 // configured ones still enabled, then the rest by name. The egress proxy
 // tries them in this order.
@@ -218,7 +223,7 @@ func apply(ctx context.Context, c Cluster, ns Namespaces, p *plan) (string, erro
 	}
 	var errs []error
 	for _, pool := range pools {
-		if pool == basePool {
+		if pool == basePool || pool == openhandsPool {
 			continue
 		}
 		want := 0

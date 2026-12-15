@@ -52,8 +52,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   Credentials tab, renews their tokens, and publishes them. The real tokens go
   into the egress proxy's secrets and placeholder logins into the
   `agent-creds` secret every sandbox untars into `$HOME` at boot. Warm pools
-  are sized to the accounts that exist; the base pool is exempt, since it
-  needs no account and publishing leaves it at one standby.
+  are sized to the accounts that exist; the base and OpenHands pools are
+  exempt, since the first needs no account and the second can use keys entered
+  in Canvas itself.
   `docs/login-surface.md` records why.
   The Credentials tab also maps credentials of your own onto the hosts they
   belong to: the key lives in the vault, the proxy swaps its
@@ -68,7 +69,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `metrics-server-setup.sh` installs the pinned upstream metrics-server the
   Pods tab reads warm sandboxes' usage from, patching in
   `--kubelet-insecure-tls` on kind; a cluster already serving metrics.k8s.io
-  is left untouched.
+  is left untouched. `openhands.yaml` and `openhands-setup.sh` install the
+  upstream OpenHands Agent Canvas and Agent Server pool; `docs/openhands-canvas.md`
+  describes how nightshiftd fronts them as the Agent Server-compatible control
+  plane.
 - `images/base/` defines the common sandbox tools and Herdr; `images/agent/`
   adds one versioned Pi, Codex, Claude Code, Antigravity, OMPi slim,
   OpenCode, or Devin agent and stamps it into `/etc/nightshift-agent`. Each
@@ -120,7 +124,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `server` is the HTTP layer that implements the contract over interfaces,
   `live` answers it from the cluster, `daemon` runs it, `auth` is the library
   behind `cmd/nightshift-auth` (one file per agent's sign-in under
-  `auth/providers`), and `egress` is the
+  `auth/providers`), `openhands` is the Agent Server-compatible facade and
+  Kubernetes sandbox store behind Agent Canvas, and `egress` is the
   library behind `cmd/egress-proxy`, the standalone outbound egress +
   secret-injection proxy. `acpworker` is the library behind
   `cmd/nightshift-acp-worker`, the worker program that hosts any ACP agent
@@ -167,7 +172,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   GitHub tab (repository/scope tree, grouped Branches/PRs/Issues/Actions/Files
   list, and detail preview pane with active sandbox badges).
 - `docs/nsh.md` is the user guide for the `nsh` CLI. The rest of `docs/`
-  holds research notes. `docs/software-factory.md` traces the term
+  holds research notes. `docs/openhands-canvas.md` documents the OpenHands
+  Canvas integration. `docs/software-factory.md` traces the term
   "software factory" through its definitions from 1968 to 2026.
   `docs/session-manager.md` describes session behavior.
   `docs/sandbox-egress-and-secrets.md` surveys open-source network egress
