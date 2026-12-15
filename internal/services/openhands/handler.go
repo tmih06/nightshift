@@ -80,6 +80,7 @@ func NewHandler(sessionKey string, store Store) (*Handler, error) {
 		{http.MethodGet, "/api/conversations/search"}:  h.searchConversations,
 		{http.MethodGet, "/api/conversations/count"}:   h.countConversations,
 		{http.MethodPost, "/api/conversations/unload"}: h.unloadConversations,
+		{http.MethodPost, "/api/acp/models"}:           h.acpModels,
 	}
 	return h, nil
 }
@@ -211,11 +212,37 @@ func decodeCreatePayload(raw []byte) (createPayload, error) {
 	}
 	id = strings.ToLower(id)
 	payload["conversation_id"] = id
+	rewriteOpenCodeSettings(payload)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return createPayload{}, errors.New("the conversation JSON cannot be encoded")
 	}
 	return createPayload{id: id, body: encoded}, nil
+}
+
+func (h *Handler) acpModels(w http.ResponseWriter, r *http.Request) {
+	raw, err := readLimited(r.Body, maxSpecialBody)
+	if err != nil {
+		writeDetail(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	control, err := h.ensureControl(r.Context())
+	if err != nil {
+		writeDetail(w, http.StatusServiceUnavailable, "the OpenHands control sandbox is not ready: "+err.Error())
+		return
+	}
+	call := backendCall{
+		method: r.Method,
+		path:   r.URL.Path,
+		query:  r.URL.Query(),
+		body:   rewriteOpenCodeBody(raw),
+	}
+	resp, err := h.backendRequest(r, control, call)
+	if err != nil {
+		writeDetail(w, http.StatusBadGateway, "the OpenHands control sandbox did not answer: "+err.Error())
+		return
+	}
+	resp.write(w)
 }
 
 func (h *Handler) createConversation(w http.ResponseWriter, r *http.Request) {

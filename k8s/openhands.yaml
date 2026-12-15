@@ -50,6 +50,26 @@ spec:
         - -c
         - |
           c=/etc/nightshift/creds/creds.tar
+          w=/tmp/opencode-acp
+          # OpenCode is not one of the image's preinstalled ACP providers,
+          # and npm 12 blocks the npm package's postinstall script here.
+          # Install it on first use, run that postinstall explicitly, then
+          # launch the real binary. The facade points OpenCode sessions here.
+          cat >"$w" <<'EOF'
+          #!/bin/sh
+          set -eu
+          version=1.18.23
+          d=/tmp/opencode-acp-home
+          bin=$d/node_modules/.bin/opencode
+          if [ ! -x "$bin" ]; then
+            mkdir -p "$d"
+            cd "$d"
+            npm install --no-save "opencode-ai@$version"
+            (cd node_modules/opencode-ai && node postinstall.mjs)
+          fi
+          exec "$bin" acp
+          EOF
+          chmod +x "$w"
           # Accounts can sign in after this warm sandbox started. Keep
           # re-reading the credential tar; the proxy swaps only placeholders,
           # so rewritten files never name the real account.

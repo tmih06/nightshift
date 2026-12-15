@@ -244,6 +244,9 @@ placeholder id. The proxy carries no WebSockets: it answers an upgrade with
 `426 Upgrade Required`, on which Codex switches to HTTP without retrying. The
 `sandbox-egress-env` ConfigMap sets `CLAUDE_CODE_OAUTH_TOKEN` and never
 `ANTHROPIC_API_KEY`, which Claude Code gives precedence over every OAuth path.
+Static provider keys use the same placeholder model: an OpenCode sandbox sees
+`nightshift:secret:OPENCODE_API_KEY`, and the proxy swaps it only on
+`opencode.ai/inference/` paths.
 
 ### nightshift-auth
 

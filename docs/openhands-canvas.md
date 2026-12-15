@@ -71,6 +71,23 @@ editor ports and sends other workload traffic only to the egress proxy.
 size belongs to `k8s/openhands.yaml`, because Canvas can also use keys entered
 in its own settings.
 
+## OpenCode Go
+
+`k8s/egress-setup.sh` copies a host `OPENCODE_API_KEY` into the proxy's
+`egress-secrets` object. Sandbox pods receive only
+`OPENCODE_API_KEY=nightshift:secret:OPENCODE_API_KEY`; an OpenCode ACP
+subprocess inherits that placeholder, and the proxy replaces it only on
+`opencode.ai/inference/`. The public `models.opencode.ai` catalogue is
+reachable without a token. OpenCode Go models are named as the CLI names
+them, for example `opencode-go/gpt-5.6-luna`.
+
+The upstream Agent Server image does not preinstall OpenCode, and npm 12
+blocks the `opencode-ai` package's postinstall script there. Each sandbox
+entrypoint writes `/tmp/opencode-acp`, a launcher that installs the pinned
+package on first use and runs its postinstall explicitly. The facade uses
+that launcher for OpenCode's default `npx` command in conversation creation
+and `/api/acp/models`; an explicitly custom command is left untouched.
+
 ## Scope and limits
 
 - The integration uses the MIT-licensed Agent Canvas and Agent Server images.

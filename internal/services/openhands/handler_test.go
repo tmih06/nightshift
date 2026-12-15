@@ -240,6 +240,84 @@ func TestCreateClaimsACopiesSettingsToAConversationSandbox(t *testing.T) {
 	}
 }
 
+func TestCreateOpenCodeConversationUsesTheSandboxLauncher(t *testing.T) {
+	store := newFakeStore()
+	var command []any
+	pod := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode create: %v", err)
+		}
+		settings, settingsOK := payload["agent_settings"].(map[string]any)
+		if !settingsOK {
+			t.Errorf("agent_settings is %T, want an object", payload["agent_settings"])
+		}
+		var commandOK bool
+		command, commandOK = settings["acp_command"].([]any)
+		if !commandOK {
+			t.Errorf("acp_command is %T, want a list", settings["acp_command"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(map[string]any{"id": testID}); err != nil {
+			t.Errorf("write create response: %v", err)
+		}
+	}))
+	defer pod.Close()
+	h := newTestHandler(t, store, backendRouter{fakeIP(testID): pod})
+	body := `{"conversation_id":"` + testID + `","agent_settings":{"acp_server":"opencode",` +
+		`"acp_command":["npx","-y","opencode-ai@1.18.23","acp"]}}`
+	w := request(t, h, http.MethodPost, "http://localhost/api/conversations", body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(command) != 1 || command[0] != openCodeLauncher {
+		t.Fatalf("acp_command = %#v, want the sandbox launcher", command)
+	}
+}
+
+func TestACPModelsUsesTheSandboxLauncherOnlyForDefaultOpenCode(t *testing.T) {
+	var commands [][]any
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode models: %v", err)
+		}
+		settings, settingsOK := payload["agent_settings"].(map[string]any)
+		if !settingsOK {
+			t.Errorf("agent_settings is %T, want an object", payload["agent_settings"])
+		}
+		command, commandOK := settings["acp_command"].([]any)
+		if !commandOK {
+			t.Errorf("acp_command is %T, want a list", settings["acp_command"])
+		}
+		commands = append(commands, command)
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{"models": []any{}}); err != nil {
+			t.Errorf("write models response: %v", err)
+		}
+	}))
+	defer control.Close()
+	h := newTestHandler(t, newFakeStore(), backendRouter{"10.0.0.1": control})
+	bodies := []string{
+		`{"agent_settings":{"acp_server":"opencode","acp_command":["npx","-y","opencode-ai@1.18.23","acp"]}}`,
+		`{"agent_settings":{"acp_server":"opencode","acp_command":["sh","-c","custom"]}}`,
+		`{"agent_settings":{"acp_server":"claude-code","acp_command":["npx","claude"]}}`,
+	}
+	for _, body := range bodies {
+		w := request(t, h, http.MethodPost, "http://localhost/api/acp/models", body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+		}
+	}
+	if len(commands) != 3 || len(commands[0]) != 1 || commands[0][0] != openCodeLauncher {
+		t.Fatalf("default OpenCode command = %#v", commands)
+	}
+	if len(commands[1]) != 3 || commands[1][0] != "sh" || len(commands[2]) != 2 || commands[2][0] != "npx" {
+		t.Fatalf("custom or non-OpenCode commands changed: %#v", commands)
+	}
+}
+
 func TestBatchConversationsMergesSandboxesInInputOrder(t *testing.T) {
 	store := newFakeStore()
 	id1 := "11111111-1111-1111-1111-111111111111"

@@ -111,6 +111,19 @@ data:
         hosts: ["unleash.codeium.com"]
         ports: [443]
         mode: tunnel
+      # OpenCode reads OPENCODE_API_KEY itself. Only its inference paths may
+      # carry the credential; its public model catalogue needs no token.
+      - name: opencode
+        hosts: ["opencode.ai"]
+        ports: [443]
+        mode: mitm
+        methods: ["GET", "POST"]
+        path_prefixes: ["/inference/"]
+        secrets: ["OPENCODE_API_KEY"]
+      - name: opencode-models
+        hosts: ["models.opencode.ai"]
+        ports: [443]
+        mode: tunnel
       - name: npm
         hosts: ["registry.npmjs.org"]
         ports: [443]
@@ -126,15 +139,23 @@ data:
     secrets:
       ANTHROPIC_API_KEY:
         placeholder: "nightshift:secret:ANTHROPIC_API_KEY"
+        file: "/etc/egress-secrets/REAL_ANTHROPIC_API_KEY"
         env: "REAL_ANTHROPIC_API_KEY"
       OPENAI_API_KEY:
         placeholder: "nightshift:secret:OPENAI_API_KEY"
+        file: "/etc/egress-secrets/REAL_OPENAI_API_KEY"
         env: "REAL_OPENAI_API_KEY"
       GEMINI_API_KEY:
         placeholder: "nightshift:secret:GEMINI_API_KEY"
+        file: "/etc/egress-secrets/REAL_GEMINI_API_KEY"
         env: "REAL_GEMINI_API_KEY"
+      OPENCODE_API_KEY:
+        placeholder: "nightshift:secret:OPENCODE_API_KEY"
+        file: "/etc/egress-secrets/REAL_OPENCODE_API_KEY"
+        env: "REAL_OPENCODE_API_KEY"
       GITHUB_TOKEN:
         placeholder: "nightshift:secret:GITHUB_TOKEN"
+        file: "/etc/egress-secrets/REAL_GITHUB_TOKEN"
         env: "REAL_GITHUB_TOKEN"
       # OAuth access tokens rotate: nightshift-auth rewrites them in
       # egress-secrets and the proxy re-reads these files without a restart.
@@ -220,6 +241,7 @@ data:
   GIT_SSL_CAINFO: /etc/nightshift/ca/ca.crt
   OPENAI_API_KEY: nightshift:secret:OPENAI_API_KEY
   GEMINI_API_KEY: nightshift:secret:GEMINI_API_KEY
+  OPENCODE_API_KEY: nightshift:secret:OPENCODE_API_KEY
   GITHUB_TOKEN: nightshift:secret:GITHUB_TOKEN
   CLAUDE_CODE_OAUTH_TOKEN: nightshift:secret:CLAUDE_ACCESS_TOKEN
 ---
