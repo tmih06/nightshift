@@ -348,21 +348,29 @@ func (h *Handler) needsStateRefresh(method, suffix string) bool {
 }
 
 func (h *Handler) deleteConversation(w http.ResponseWriter, r *http.Request, sandbox Sandbox, id string) {
-	body, err := readLimited(r.Body, maxSpecialBody)
-	if err != nil {
-		writeDetail(w, http.StatusRequestEntityTooLarge, err.Error())
-		return
-	}
-	call := backendCall{method: r.Method, path: r.URL.Path, query: r.URL.Query(), body: body}
-	resp, err := h.backendRequest(r, sandbox, call)
-	if err != nil {
-		writeDetail(w, http.StatusBadGateway, "the OpenHands sandbox did not answer: "+err.Error())
+	resp, ok := h.forwardConversation(w, r, sandbox)
+	if !ok {
 		return
 	}
 	if deleted(resp.status) {
 		h.forgetConversation(r, sandbox, id)
 	}
 	resp.write(w)
+}
+
+func (h *Handler) forwardConversation(w http.ResponseWriter, r *http.Request, sandbox Sandbox) (*backendResponse, bool) {
+	body, err := readLimited(r.Body, maxSpecialBody)
+	if err != nil {
+		writeDetail(w, http.StatusRequestEntityTooLarge, err.Error())
+		return nil, false
+	}
+	call := backendCall{method: r.Method, path: r.URL.Path, query: r.URL.Query(), body: body}
+	resp, err := h.backendRequest(r, sandbox, call)
+	if err != nil {
+		writeDetail(w, http.StatusBadGateway, "the OpenHands sandbox did not answer: "+err.Error())
+		return nil, false
+	}
+	return resp, true
 }
 
 func deleted(status int) bool {
@@ -384,15 +392,8 @@ func (h *Handler) forgetConversation(r *http.Request, sandbox Sandbox, id string
 }
 
 func (h *Handler) createRelatedConversation(w http.ResponseWriter, r *http.Request, sandbox Sandbox, suffix string) {
-	body, err := readLimited(r.Body, maxSpecialBody)
-	if err != nil {
-		writeDetail(w, http.StatusRequestEntityTooLarge, err.Error())
-		return
-	}
-	call := backendCall{method: r.Method, path: r.URL.Path, query: r.URL.Query(), body: body}
-	resp, err := h.backendRequest(r, sandbox, call)
-	if err != nil {
-		writeDetail(w, http.StatusBadGateway, "the OpenHands sandbox did not answer: "+err.Error())
+	resp, ok := h.forwardConversation(w, r, sandbox)
+	if !ok {
 		return
 	}
 	if resp.status >= 200 && resp.status < 300 {
