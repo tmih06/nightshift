@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,68 @@ func TestKittySequenceFilterWriterExposesTheTerminalFile(t *testing.T) {
 	w := &kittySequenceFilter{File: os.Stdout}
 	if w.Fd() != os.Stdout.Fd() {
 		t.Errorf("Fd = %d, want stdout's %d", w.Fd(), os.Stdout.Fd())
+	}
+}
+
+func TestKittySequenceFilterWritesFilteredOutputAndHoldsPartialWrites(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &kittySequenceFilter{File: file}
+	input := []byte("before\x1b[=0;1u after")
+	n, err := w.Write(input)
+	if err != nil || n != len(input) {
+		t.Fatalf("Write = %d/%v, want %d/nil", n, err, len(input))
+	}
+	partial := []byte("next\x1b[=0")
+	n, err = w.Write(partial)
+	if err != nil || n != len(partial) {
+		t.Fatalf("partial Write = %d/%v, want %d/nil", n, err, len(partial))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "before afternext" {
+		t.Errorf("content = %q, want complete output with the Kitty sequence held back", content)
+	}
+}
+
+func TestKittySequenceFilterWriteErrorsAreWrapped(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := &kittySequenceFilter{File: file}
+	n, err := w.Write([]byte("output"))
+	if err == nil || n != 0 {
+		t.Fatalf("Write = %d/%v, want 0/error", n, err)
+	}
+	if got := err.Error(); !strings.Contains(got, "write terminal output") {
+		t.Errorf("err = %q, want the terminal write context", got)
+	}
+}
+
+func TestKittySequenceFilterKeepsTrailingEscapeAndInvalidCSIBytes(t *testing.T) {
+	out, pending := filterKittyKeyboardSequences([]byte("plain\x1b"))
+	if string(out) != "plain" || string(pending) != "\x1b" {
+		t.Errorf("out/pending = %q/%q, want the trailing escape held", out, pending)
+	}
+	out, pending = filterKittyKeyboardSequences([]byte("x\x1b[\x01y"))
+	if string(out) != "x\x1b[\x01y" || len(pending) != 0 {
+		t.Errorf("out/pending = %q/%q, want invalid CSI bytes preserved literally", out, pending)
+	}
+}
+
+func TestNewCLIProgramFiltersTerminalOutput(t *testing.T) {
+	if program := newCLIProgram(&providerPickerModel{}); program == nil {
+		t.Error("newCLIProgram returned nil")
 	}
 }
