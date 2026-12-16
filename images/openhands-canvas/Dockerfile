@@ -1,8 +1,9 @@
-# Nightshift's OpenHands Canvas image. The frontend source is vendored in
-# web/openhands-canvas so Nightshift can customize and rebuild it rather than
-# depend on OpenHands's all-in-one prebuilt image.
+# Nightshift's OpenHands Canvas image. The frontend source is the pinned
+# web/openhands-canvas submodule, so Nightshift can rebuild a customized fork
+# rather than depend on OpenHands's all-in-one prebuilt image.
 FROM node:24.22.1-slim AS build
 
+USER root
 WORKDIR /build
 COPY web/openhands-canvas/package.json web/openhands-canvas/package-lock.json ./
 RUN npm ci
@@ -35,7 +36,6 @@ COPY web/openhands-canvas/scripts/mars-secret-store.mjs ./mars-secret-store.mjs
 COPY web/openhands-canvas/scripts/mars-lock-file.mjs ./mars-lock-file.mjs
 COPY web/openhands-canvas/scripts/mars-oauth.mjs ./mars-oauth.mjs
 COPY web/openhands-canvas/scripts/mars-session.mjs ./mars-session.mjs
-COPY web/openhands-canvas/scripts/mars-guest-front.mjs ./mars-guest-front.mjs
 COPY web/openhands-canvas/scripts/tunnel-client.mjs ./tunnel-client.mjs
 COPY web/openhands-canvas/scripts/tunnel-registry.mjs ./tunnel-registry.mjs
 COPY --from=build /build/node_modules/ws ./node_modules/ws

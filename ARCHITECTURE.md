@@ -142,10 +142,12 @@ OpenHands Agent Canvas is another frontend, but it does not use Nightshift's
 server-global settings and profiles go to one control sandbox, each new
 conversation gets a deterministic claim in `openhands-pool`, and
 conversation-scoped HTTP and WebSocket traffic is routed to the owning pod.
-Canvas source is vendored in `web/openhands-canvas` so it can be customized
-in this repository. `images/openhands-canvas` builds Nightshift's static
-frontend image, and `k8s/openhands.yaml` runs it reverse-proxied to
-nightshiftd. `docs/openhands-canvas.md` covers the lifecycle, image build,
+Canvas source enters as the pinned `web/openhands-canvas` git submodule, so
+Nightshift can build it without copying the upstream tree into this diff;
+deep customization belongs in an OpenHands fork whose commit the submodule
+records. `images/openhands-canvas` builds Nightshift's static frontend image,
+and `k8s/openhands.yaml` runs it reverse-proxied to nightshiftd.
+`docs/openhands-canvas.md` covers the lifecycle, image build, customization,
 and security boundary.
 
 ### One agent, three places

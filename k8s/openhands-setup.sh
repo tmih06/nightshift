@@ -34,6 +34,14 @@ fi
 
 k() { kubectl --context "${CONTEXT}" "$@"; }
 
+init_canvas_submodule() {
+  if [ ! -f "${REPO_ROOT}/web/openhands-canvas/package.json" ]; then
+    git -C "${REPO_ROOT}" submodule update --init --depth 1 \
+      web/openhands-canvas 2>/dev/null || \
+      git -C "${REPO_ROOT}" submodule update --init web/openhands-canvas
+  fi
+}
+
 echo "1/3 Creating the OpenHands keys if they do not exist..."
 created_key=0
 if ! k -n "${NS}" get secret openhands-session >/dev/null 2>&1; then
@@ -45,11 +53,13 @@ fi
 
 if [ "${IS_KIND}" = 1 ] && [ -z "${CANVAS_IMAGE:-}" ]; then
   echo "2/3 Building ${IMAGE} and loading it into kind cluster ${CLUSTER}..."
+  init_canvas_submodule
   docker build -f "${REPO_ROOT}/images/openhands-canvas/Dockerfile" \
     -t "${IMAGE}" "${REPO_ROOT}"
   kind load docker-image "${IMAGE}" --name "${CLUSTER}"
 elif [ "${CANVAS_BUILD:-0}" = 1 ]; then
   echo "2/3 Building and pushing ${IMAGE}..."
+  init_canvas_submodule
   docker build -f "${REPO_ROOT}/images/openhands-canvas/Dockerfile" \
     -t "${IMAGE}" "${REPO_ROOT}"
   docker push "${IMAGE}"

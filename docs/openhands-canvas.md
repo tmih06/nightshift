@@ -1,16 +1,21 @@
 # OpenHands Canvas on Nightshift
 
 Nightshift serves the MIT-licensed OpenHands Agent Canvas while Nightshift
-owns the sandboxes underneath it. The Canvas source is vendored in
-`web/openhands-canvas` so it can be customized here; provenance and the
-upstream license live in that directory. `images/openhands-canvas/Dockerfile`
-builds it into Nightshift's own static frontend and reverse-proxy image, and
-`k8s/openhands-setup.sh` builds and loads `nightshift-openhands-canvas:local`
-on kind. Outside kind it uses
+owns the sandboxes underneath it. `web/openhands-canvas` is a git submodule
+pinned to upstream OpenHands `v1.54.0`, not a copied snapshot in Nightshift's
+diff. `images/openhands-canvas/Dockerfile` builds it into Nightshift's own
+static frontend and reverse-proxy image, and `k8s/openhands-setup.sh` builds
+and loads `nightshift-openhands-canvas:local` on kind. Outside kind it uses
 `ghcr.io/tmih06/nightshift-openhands-canvas:latest` unless `CANVAS_IMAGE`
 names another image; `CANVAS_BUILD=1` builds and pushes that image locally.
 Its API, runtime, and socket routes point at `nightshiftd`, which implements
 the Agent Server-compatible control plane.
+
+The setup script initializes the submodule automatically when needed. For
+deep UI or behavior changes, fork OpenHands, point the submodule's `origin`
+at that fork, commit the customization in the fork, then commit the updated
+submodule gitlink in Nightshift. That keeps Nightshift small while preserving
+full control over the Canvas source.
 
 ## Run it
 

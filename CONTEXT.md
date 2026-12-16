@@ -70,8 +70,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   Pods tab reads warm sandboxes' usage from, patching in
   `--kubelet-insecure-tls` on kind; a cluster already serving metrics.k8s.io
   is left untouched. `openhands.yaml` and `openhands-setup.sh` install the
-  OpenHands Agent Server pool plus a Canvas image built from the vendored
-  source in `web/openhands-canvas`; `docs/openhands-canvas.md` describes how
+  OpenHands Agent Server pool plus a Canvas image built from the pinned
+  `web/openhands-canvas` submodule; `docs/openhands-canvas.md` describes how
   nightshiftd fronts them as the Agent Server-compatible control plane.
 - `images/base/` defines the common sandbox tools and Herdr; `images/agent/`
   adds one versioned Pi, Codex, Claude Code, Antigravity, OMPi slim,
@@ -171,9 +171,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 - `internal/tui/repoview` is Nightshift's 3-pane repository workspace for the
   GitHub tab (repository/scope tree, grouped Branches/PRs/Issues/Actions/Files
   list, and detail preview pane with active sandbox badges).
-- `web/openhands-canvas` is the vendored MIT-licensed OpenHands Agent Canvas
-  frontend. `images/openhands-canvas` builds its production static files and
-  reverse-proxy server into the Canvas workload image.
+- `web/openhands-canvas` is the pinned MIT-licensed OpenHands Agent Canvas
+  git submodule. `images/openhands-canvas` builds its production static files
+  and reverse-proxy server into the Canvas workload image.
 - `docs/nsh.md` is the user guide for the `nsh` CLI. The rest of `docs/`
   holds research notes. `docs/openhands-canvas.md` documents the OpenHands
   Canvas integration. `docs/software-factory.md` traces the term
