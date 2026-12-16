@@ -135,4 +135,8 @@ Source: [Using GitHub Codespaces with GitHub CLI](https://docs.github.com/en/cod
 6. Codespaces does not use Nightshift's warm pools, checkout volumes, Herdr,
    or the Nightshift API. Pool-, volume-, and attach-specific local flags are
    therefore invalid for the GitHub provider. Universal lifecycle commands
-   merge providers but route mutations only to the owning provider.
+   merge providers but route mutations only to the owning provider. Nightshift
+   shows `nsh sbx ssh`/`stop` hints rather than raw gh commands, treats gh
+   authentication and capability failures as "not connected", and omits an
+   unconnected provider from unfiltered lifecycle catalogues instead of
+   repeating gh's onboarding text beside working Local commands.

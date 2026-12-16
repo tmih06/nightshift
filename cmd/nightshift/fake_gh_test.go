@@ -14,6 +14,12 @@ func TestMain(m *testing.M) {
 }
 
 func fakeGHCommand(args []string) int {
+	if os.Getenv("NIGHTSHIFT_CMD_FAKE_GH_AUTH_FAIL") == "1" {
+		if _, err := fmt.Fprint(os.Stderr, "To get started with GitHub CLI, please run:  gh auth login -s codespace\n"); err != nil {
+			return 10
+		}
+		return 4
+	}
 	if len(args) < 2 || args[0] != "codespace" {
 		return 9
 	}

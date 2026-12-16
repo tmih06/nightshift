@@ -181,17 +181,17 @@ session ends instead (the last window's shell exits), the sandbox is kept by
 default. With `--destroy-on-exit` and without `--keep` it is destroyed; on a
 checkout, `--destroy-volume` deletes its volume too.
 
-For GitHub Codespaces, connect the account first with `gh auth login`; the
-token must be allowed to manage codespaces. Nightshift owns the creation
-choices instead of exposing gh's survey cascade: it infers the current
-GitHub repository or asks once for `OWNER/REPO`, uses the repository default
+For GitHub Codespaces, connect the account first with `gh auth login -s
+codespace` (or another gh login whose token is allowed to manage codespaces).
+Nightshift owns the creation choices instead of exposing gh's survey cascade:
+it infers the current GitHub repository or asks once for `OWNER/REPO`, uses the repository default
 branch unless `--branch` is given, chooses the first machine in GitHub's
 ordered machine list unless `--machine` is given, chooses the first
 devcontainer reported for the branch unless `--devcontainer-path` is given,
 and passes `--default-permissions` so creation continues without extra
 repository permissions. gh still owns validation, creation, SSH keys,
 tunneling, and the remote shell. When SSH exits, the codespace is preserved
-and `nsh` prints the `gh codespace ssh` and `gh codespace stop` commands.
+and `nsh` prints the universal `nsh sbx ssh` and `nsh sbx stop` commands.
 `--destroy-on-exit` is refused because deleting a codespace can discard
 unpushed work.
 
@@ -217,12 +217,13 @@ Lists sandboxes across providers, one per line, under the columns
 `PROVIDER`, `NAME`, `TEMPLATE`, `PHASE`, and `TARGET`. Local rows use the
 pod, template, Kubernetes phase, and volume target (`owner/name#7` or
 `owner/name@branch`). Codespaces rows use the codespace name, machine,
-GitHub state, and repository. A provider that cannot be listed produces a
-warning without hiding providers that still answer; if every provider
-fails, the command fails. Prints `no sandboxes` when reachable providers
-have none. The names it lists are what `sbx ssh` and `sbx stop` take; a
-Local claim name remains an alias for its pod. `--provider` accepts the same
-IDs and aliases as `sbx new`. `nsh ls` is an alias.
+GitHub state, and repository. A provider that was never connected is treated
+as absent in the merged list. A connected provider that cannot be listed
+produces a warning without hiding providers that still answer; if every
+provider fails, the command fails. Prints `no sandboxes` when reachable
+providers have none. The names it lists are what `sbx ssh` and `sbx stop`
+take; a Local claim name remains an alias for its pod. `--provider` accepts
+the same IDs and aliases as `sbx new`. `nsh ls` is an alias.
 
 ### nsh sbx ssh
 
@@ -234,9 +235,10 @@ Alias: `nsh sbx attach [SANDBOX]`. Reattaches through the provider that
 owns the sandbox: Local opens its Herdr windows, and GitHub Codespaces
 opens `gh codespace ssh`. With no name it shows an arrow-key picker of the
 merged sandbox list (`up`/`down` or `k`/`j` move, `enter` selects, `esc`,
-`ctrl+c`, or `q` cancels). A provider that cannot list warns before the
-picker instead of being silently omitted. It prints `no sandboxes` when
-there is nothing to pick from and `cancelled` when the picker is dismissed.
+`ctrl+c`, or `q` cancels). An unconnected provider is absent; a connected
+provider that cannot list warns before the picker instead of being silently
+omitted. It prints `no sandboxes` when there is nothing to pick from and
+`cancelled` when the picker is dismissed.
 Detaching or ending the session leaves the sandbox standing. SSH needs an
 interactive stdin. If two providers use the same name, pass `--provider`.
 
@@ -248,9 +250,10 @@ nsh sbx stop [SANDBOX] [--provider PROVIDER] [--destroy-volume]
 
 Stops a sandbox through the provider that owns it. Local accepts a pod name
 or the claim name that keeps it. With no name it opens the same picker as
-`sbx ssh`, including its partial-provider warnings. When the picked Local
-sandbox has a volume and `--destroy-volume`
-was not given, it asks before deleting the volume (`y` selects Yes at once,
+`sbx ssh`, including warnings for connected providers that fail to list.
+When the picked Local sandbox has a volume and
+`--destroy-volume` was not given, it asks before deleting the volume (`y`
+selects Yes at once,
 `n` or `enter` takes the default No, `left`/`right` or `h`/`l` move the
 choice, `esc` or `ctrl+c` cancels). Stopping a claim deletes the claim;
 stopping a checkout sandbox deletes the sandbox, and its volume only with

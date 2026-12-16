@@ -94,16 +94,25 @@ func suppliedOptions(fs *flag.FlagSet, values map[string]*providerFlagValue) map
 // selectSandboxProvider resolves --provider, or asks even when Local is the
 // only choice: the provider is now an explicit part of sandbox creation.
 func selectSandboxProvider(ctx context.Context, requested string, registry *provider.Registry) (provider.Provider, bool, error) {
-	if requested != "" {
-		selected, err := registry.Require(ctx, requested, sandboxProviderAliases())
-		if err != nil {
-			if strings.HasPrefix(err.Error(), "unknown provider") {
-				return nil, false, fmt.Errorf("%w (want one of: %s)", err, strings.Join(registry.IDs(), ", "))
-			}
-			return nil, false, fmt.Errorf("resolve provider %q: %w", requested, err)
-		}
+	if requested == "" {
+		return pickAvailableSandboxProvider(ctx, registry)
+	}
+	selected, err := registry.Require(ctx, requested, sandboxProviderAliases())
+	if err == nil {
 		return selected, false, nil
 	}
+	if strings.HasPrefix(err.Error(), "unknown provider") {
+		return nil, false, fmt.Errorf("%w (want one of: %s)", err, strings.Join(registry.IDs(), ", "))
+	}
+	if errors.Is(err, provider.ErrNotConnected) {
+		// Require already formatted the provider-facing guidance. Preserve that
+		// one concise line instead of prefixing it with resolver plumbing.
+		return nil, false, fmt.Errorf("%w", err)
+	}
+	return nil, false, fmt.Errorf("resolve provider %q: %w", requested, err)
+}
+
+func pickAvailableSandboxProvider(ctx context.Context, registry *provider.Registry) (provider.Provider, bool, error) {
 	available := registry.Available(ctx)
 	if len(available) == 0 {
 		return nil, false, errors.New("no healthy sandbox providers; connect a provider or start the local services")
@@ -203,7 +212,27 @@ func listProviderSandboxes(ctx context.Context, registry *provider.Registry, req
 	if err != nil {
 		return provider.ListResult{}, err
 	}
-	return provider.NewRegistry(providers...).ListSandboxes(ctx), nil
+	result := provider.NewRegistry(providers...).ListSandboxes(ctx)
+	if requested == "" {
+		before := len(result.Errors)
+		result.Errors = actionableListErrors(result.Errors)
+		result.Attempted -= before - len(result.Errors)
+	}
+	return result, nil
+}
+
+// actionableListErrors hides providers that were never connected when the
+// user asked for the merged catalogue. An optional provider must not spam gh
+// onboarding text into Local commands; explicitly selecting it keeps the
+// short connection guidance.
+func actionableListErrors(errs []error) []error {
+	actionable := make([]error, 0, len(errs))
+	for _, err := range errs {
+		if !errors.Is(err, provider.ErrNotConnected) {
+			actionable = append(actionable, err)
+		}
+	}
+	return actionable
 }
 
 func providerListFailure(result provider.ListResult) error {
@@ -323,7 +352,7 @@ func (so *shellArgs) createRequest() *provider.CreateRequest {
 }
 
 // runProviderSandbox is the generic lifecycle every provider shares: validate,
-// create, attach, then either clean up or print the provider-native way back.
+// create, attach, then either clean up or print the universal way back.
 func runProviderSandbox(ctx context.Context, registry *provider.Registry, selected provider.Provider, req *provider.CreateRequest) error {
 	if err := registry.ValidateCreate(selected, req); err != nil {
 		return fmt.Errorf("validate the create request: %w", err)

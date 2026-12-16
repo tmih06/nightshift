@@ -122,8 +122,38 @@ func (p *Codespaces) Available(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("GitHub Codespaces is not connected through gh: %w\n"+
-		"Install gh and run `gh auth login` with an account allowed to use Codespaces, then try again", err)
+	if notConnected := asNotConnected(err); notConnected != nil {
+		return notConnected
+	}
+	return fmt.Errorf("probe GitHub Codespaces through gh: %w", err)
+}
+
+// asNotConnected translates gh's authentication and capability failures into
+// the provider-neutral not-connected sentinel. The short guidance is enough;
+// gh's multi-line onboarding text must not leak into unrelated commands.
+func asNotConnected(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isGhMissing(err) {
+		return fmt.Errorf("%w: install gh, then run `gh auth login -s codespace`", provider.ErrNotConnected)
+	}
+	if isGhConnectionError(err) {
+		return fmt.Errorf("%w: run `gh auth login -s codespace`", provider.ErrNotConnected)
+	}
+	return nil
+}
+
+func isGhMissing(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "executable file not found")
+}
+
+func isGhConnectionError(err error) bool {
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "gh auth login") ||
+		strings.Contains(text, "not logged into") ||
+		strings.Contains(text, "resource not accessible by integration") ||
+		strings.Contains(text, "bad credentials")
 }
 
 func (p *Codespaces) ValidateCreate(req *provider.CreateRequest) error {
@@ -162,8 +192,8 @@ func (p *Codespaces) Create(ctx context.Context, req *provider.CreateRequest) (*
 	}
 	return &provider.Session{
 		Name:         name,
-		ReattachHint: "gh codespace ssh -c " + name,
-		StopHint:     "gh codespace stop -c " + name,
+		ReattachHint: "nsh sbx ssh " + name,
+		StopHint:     "nsh sbx stop " + name,
 	}, nil
 }
 
@@ -409,6 +439,9 @@ func (p *Codespaces) List(ctx context.Context) ([]provider.Sandbox, error) {
 	defer cancel()
 	out, err := p.cli.Output(ctx, "codespace", "list", "--json", "name,displayName,repository,state,machineName", "--limit", "100")
 	if err != nil {
+		if notConnected := asNotConnected(err); notConnected != nil {
+			return nil, notConnected
+		}
 		return nil, fmt.Errorf("list the codespaces: %w", err)
 	}
 	var entries []struct {
@@ -432,8 +465,8 @@ func (p *Codespaces) List(ctx context.Context) ([]provider.Sandbox, error) {
 			Template:     entry.MachineName,
 			Phase:        entry.State,
 			Target:       entry.Repository,
-			ReattachHint: "gh codespace ssh -c " + name,
-			StopHint:     "gh codespace stop -c " + name,
+			ReattachHint: "nsh sbx ssh " + name,
+			StopHint:     "nsh sbx stop " + name,
 		}
 		if entry.DisplayName != "" && entry.DisplayName != name {
 			sandbox.AlternateNames = []string{entry.DisplayName}

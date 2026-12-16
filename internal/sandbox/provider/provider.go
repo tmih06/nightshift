@@ -50,7 +50,7 @@ func (r *CreateRequest) HasOption(name string) bool {
 // Session is a sandbox handle passed to Attach. Create returns one; attach
 // and stop-by-name flows reconstruct one from the provider catalogue. Cleanup
 // destroys it when the user asked for destruction on exit and is nil when
-// the sandbox stays running. The hints are provider-native commands shown
+// the sandbox stays running. The hints are the universal nsh commands shown
 // after detach or shell exit.
 type Session struct {
 	Name         string
@@ -119,6 +119,11 @@ type StopRequest struct {
 // ErrUserCancelled marks a provider-owned follow-up prompt dismissed by the
 // user; the terminal prints the shared cancellation line.
 var ErrUserCancelled = errors.New("cancelled")
+
+// ErrNotConnected marks a provider whose account or backend was never
+// connected. Unfiltered lifecycle commands treat that provider as absent;
+// explicitly selecting it reports the provider's short connection guidance.
+var ErrNotConnected = errors.New("provider is not connected")
 
 // Stopper is the optional provider capability behind `sbx stop`.
 type Stopper interface {
@@ -368,6 +373,9 @@ func (r *Registry) Require(ctx context.Context, id string, aliases map[string]st
 	for _, p := range r.providers {
 		if p.Descriptor().ID == canonical {
 			if err := p.Available(ctx); err != nil {
+				if errors.Is(err, ErrNotConnected) {
+					return nil, fmt.Errorf("%s: %w", p.Descriptor().Name, err)
+				}
 				return nil, fmt.Errorf("%s is unavailable: %w", canonical, err)
 			}
 			return p, nil

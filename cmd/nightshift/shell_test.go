@@ -1061,6 +1061,34 @@ func TestClaimShellSandboxUnwritableProgress(t *testing.T) {
 	}
 }
 
+func TestShellListHidesUnconnectedGitHub(t *testing.T) {
+	installFakeGH(t)
+	t.Setenv("NIGHTSHIFT_CMD_FAKE_GH_AUTH_FAIL", "1")
+	srv, _ := newShellAPIServer(t)
+	var out string
+	var err error
+	warning := captureStderr(t, func() {
+		out, err = captureStdout(t, func() error {
+			return runShellList(options{api: srv.URL, token: "t"}, nil)
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warning != "" {
+		t.Errorf("stderr = %q, want no warning for a provider that was never connected", warning)
+	}
+	if !strings.Contains(out, "base-pool-x1") || strings.Contains(out, "GitHub Codespaces") {
+		t.Errorf("out = %q, want only the connected Local sandboxes", out)
+	}
+
+	err = runShellList(options{api: srv.URL, token: "t"}, []string{"--provider", "github"})
+	if err == nil || !strings.Contains(err.Error(), "provider is not connected: run `gh auth login -s codespace`") ||
+		strings.Contains(err.Error(), "To get started") {
+		t.Errorf("explicit github err = %q, want one short connection line", err)
+	}
+}
+
 func TestShellListMergesLocalAndGitHubSandboxes(t *testing.T) {
 	installFakeGH(t)
 	srv, _ := newShellAPIServer(t)

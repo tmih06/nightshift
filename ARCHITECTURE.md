@@ -175,7 +175,10 @@ sandbox rows and provider-specific stop flags. The terminal owns the pickers,
 dynamic flag binding, rejection of flags another provider owns, cross-provider
 name resolution, and the shared preserve-or-cleanup ending. Availability and
 provider listings run concurrently with provider-owned timeouts; a failed
-backend does not hide sandboxes another provider can still manage.
+backend does not hide sandboxes another provider can still manage. A provider
+that was never connected is absent from unfiltered lifecycle commands rather
+than a repeated warning, while explicitly selecting it prints its short
+connection guidance.
 
 `Local` is the existing Kubernetes fleet. Its adapter remains in
 `cmd/nightshift` because Local attach is the terminal's Herdr UI and because it

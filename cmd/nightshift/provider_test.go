@@ -123,6 +123,12 @@ func TestRequireProviderUsesAliasesAndAvailability(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "gh is not connected") {
 		t.Errorf("err = %v, want the backend availability error", err)
 	}
+	gh.descriptor.Name = "GitHub Codespaces"
+	gh.available = provider.ErrNotConnected
+	_, _, err = selectSandboxProvider(context.Background(), "github", registry)
+	if err == nil || err.Error() != "GitHub Codespaces: provider is not connected" {
+		t.Errorf("err = %v, want one concise not-connected line", err)
+	}
 	_, _, err = selectSandboxProvider(context.Background(), "bogus", registry)
 	if err == nil || !strings.Contains(err.Error(), "github-codespaces") {
 		t.Errorf("err = %v, want the valid provider IDs", err)
@@ -389,6 +395,28 @@ func captureStderr(t *testing.T, fn func()) string {
 		t.Fatalf("close stderr reader: %v", err)
 	}
 	return string(raw)
+}
+
+func TestMergedLifecycleHidesUnconnectedProviders(t *testing.T) {
+	gh := &terminalProvider{
+		descriptor: provider.Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"},
+		listErr:    provider.ErrNotConnected,
+	}
+	registry := provider.NewRegistry(gh)
+	result, err := listProviderSandboxes(context.Background(), registry, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Errors) != 0 {
+		t.Errorf("merged errors = %v, want the unconnected provider hidden", result.Errors)
+	}
+	result, err = listProviderSandboxes(context.Background(), registry, "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Errors) != 1 || !errors.Is(result.Errors[0], provider.ErrNotConnected) {
+		t.Errorf("explicit errors = %v, want the concise not-connected error", result.Errors)
+	}
 }
 
 func TestSelectSandboxEntryWarnsWhenAProviderCannotList(t *testing.T) {

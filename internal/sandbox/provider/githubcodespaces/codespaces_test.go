@@ -98,11 +98,14 @@ func TestAvailableUsesTheCodespaceListCapabilityProbe(t *testing.T) {
 		t.Errorf("calls = %+v, want %v", cli.calls, want)
 	}
 
-	cli = &fakeCLI{outputErr: errors.New("HTTP 403")}
+	cli = &fakeCLI{outputErr: errors.New("HTTP 403: Resource not accessible by integration")}
 	p = WithCLI(cli)
 	err := p.Available(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
-		t.Errorf("probe failure = %v, want gh login guidance", err)
+	if err == nil || !strings.Contains(err.Error(), "gh auth login -s codespace") {
+		t.Errorf("probe failure = %v, want short gh login guidance", err)
+	}
+	if !errors.Is(err, provider.ErrNotConnected) {
+		t.Errorf("probe failure = %v, want ErrNotConnected", err)
 	}
 }
 
@@ -141,7 +144,7 @@ func TestValidateCreateSeparatesProviderSpecificFlags(t *testing.T) {
 	}
 }
 
-func TestCreateBuildsTheCodespaceAndReturnsNativeHints(t *testing.T) {
+func TestCreateBuildsTheCodespaceAndReturnsUniversalHints(t *testing.T) {
 	cli := &fakeCLI{output: []byte(`[{"name":"octocat-demo-abc123","displayName":"nsh-test"}]`)}
 	p := WithCLI(cli)
 	p.displayName = func() (string, error) { return "nsh-test", nil }
@@ -182,9 +185,9 @@ func TestCreateBuildsTheCodespaceAndReturnsNativeHints(t *testing.T) {
 	if session.Name != "octocat-demo-abc123" {
 		t.Errorf("name = %q, want the machine name found through the display name", session.Name)
 	}
-	if session.ReattachHint != "gh codespace ssh -c octocat-demo-abc123" ||
-		session.StopHint != "gh codespace stop -c octocat-demo-abc123" {
-		t.Errorf("hints = %q / %q, want gh-native ssh and stop commands", session.ReattachHint, session.StopHint)
+	if session.ReattachHint != "nsh sbx ssh octocat-demo-abc123" ||
+		session.StopHint != "nsh sbx stop octocat-demo-abc123" {
+		t.Errorf("hints = %q / %q, want universal nsh ssh and stop commands", session.ReattachHint, session.StopHint)
 	}
 	if session.Cleanup != nil {
 		t.Error("cleanup is set; preserving must be the default")
@@ -391,8 +394,25 @@ func TestListMapsCodespacesToProviderNeutralSandboxes(t *testing.T) {
 	if !first.MatchesName("demo space") || sandboxes[1].MatchesName("space-two") && len(sandboxes[1].AlternateNames) != 0 {
 		t.Errorf("alternate names = %v / %v, want display names only when distinct", first.AlternateNames, sandboxes[1].AlternateNames)
 	}
-	if first.ReattachHint != "gh codespace ssh -c space-one" || first.StopHint != "gh codespace stop -c space-one" {
-		t.Errorf("hints = %q/%q, want gh-native lifecycle commands", first.ReattachHint, first.StopHint)
+	if first.ReattachHint != "nsh sbx ssh space-one" || first.StopHint != "nsh sbx stop space-one" {
+		t.Errorf("hints = %q/%q, want universal nsh lifecycle commands", first.ReattachHint, first.StopHint)
+	}
+}
+
+func TestListMarksAnUnconnectedGhWithoutTheOnboardingNoise(t *testing.T) {
+	cli := &fakeCLI{outputErr: errors.New("To get started with GitHub CLI, please run: gh auth login -s codespace")}
+	_, err := WithCLI(cli).List(context.Background())
+	if err == nil || !errors.Is(err, provider.ErrNotConnected) {
+		t.Fatalf("err = %v, want ErrNotConnected", err)
+	}
+	if strings.Contains(err.Error(), "To get started") || !strings.Contains(err.Error(), "gh auth login -s codespace") {
+		t.Errorf("err = %q, want only the short connection command", err)
+	}
+
+	cli.outputErr = errors.New(`exec: "gh": executable file not found in $PATH`)
+	_, err = WithCLI(cli).List(context.Background())
+	if err == nil || !errors.Is(err, provider.ErrNotConnected) || !strings.Contains(err.Error(), "install gh") {
+		t.Errorf("missing gh err = %v, want install guidance marked not connected", err)
 	}
 }
 

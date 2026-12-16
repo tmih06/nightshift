@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -195,6 +196,17 @@ func TestFirstForeignOptionIsDeterministic(t *testing.T) {
 	}
 	if name, foreign = firstForeignOption(selected.CreateFlags(), nil); foreign || name != "" {
 		t.Errorf("first foreign = %q/%t, want none", name, foreign)
+	}
+}
+
+func TestRegistryRequireReportsNotConnectedByDisplayName(t *testing.T) {
+	gh := fakeProvider{
+		descriptor: Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"},
+		available:  fmt.Errorf("%w: run `gh auth login -s codespace`", ErrNotConnected),
+	}
+	_, err := NewRegistry(gh).Require(context.Background(), "github-codespaces", nil)
+	if err == nil || err.Error() != "GitHub Codespaces: provider is not connected: run `gh auth login -s codespace`" {
+		t.Errorf("err = %v, want one concise not-connected line", err)
 	}
 }
 

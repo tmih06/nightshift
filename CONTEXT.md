@@ -158,7 +158,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   non-destructive `gh codespace stop`; the top-level `shell`/`ls`/`stop`
   spellings stay as aliases, and `--help`/`help` (bare `nsh sbx` included)
   print usage at every level. `sbx stop`/`ssh` with no name pick from the
-  merged sandboxes interactively (Local stop then asks about the volume).
+  merged sandboxes interactively (Local stop then asks about the volume);
+  providers that were never connected stay out of that merged catalogue
+  instead of warning on every Local command.
   Built as `nsh`, it reads `nsh sbx …`.
   It needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`); with
   neither it bootstraps the local cluster `NIGHTSHIFT_CONTEXT` names
