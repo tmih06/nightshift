@@ -148,15 +148,20 @@ func launchForward(ctx context.Context, ctxName string, port int) (cleanup func(
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("forward the API: %w", err)
 	}
-	cmd := kubectlCmd(ctx, "--context", ctxName, "-n", "nightshift",
+	// The forward deliberately outlives the setup context: cancellation of
+	// a health probe must not kill a forward whose lifetime is owned by the
+	// returned cleanup.
+	forwardCtx, cancelForward := context.WithCancel(context.WithoutCancel(ctx))
+	cmd := kubectlCmd(forwardCtx, "--context", ctxName, "-n", "nightshift",
 		"port-forward", "svc/nightshiftd", strconv.Itoa(port)+":7777")
 	cmd.Stdout = logf
 	cmd.Stderr = logf
 	if err := startForward(cmd, logf); err != nil {
+		cancelForward()
 		return nil, nil, nil, err
 	}
 	finished := watchForward(cmd)
-	return forwardCleanup(cmd, finished, logf), finished, logf, nil
+	return forwardCleanup(cmd, finished, logf, cancelForward), finished, logf, nil
 }
 
 // startForward starts cmd, removing its log file when the start fails.
@@ -187,8 +192,9 @@ func watchForward(cmd *exec.Cmd) <-chan struct{} {
 }
 
 // forwardCleanup ends a port-forward process and removes its log file.
-func forwardCleanup(cmd *exec.Cmd, done <-chan struct{}, logf *os.File) func() {
+func forwardCleanup(cmd *exec.Cmd, done <-chan struct{}, logf *os.File, cancelForward context.CancelFunc) func() {
 	return func() {
+		cancelForward()
 		defer func() {
 			if err := logf.Close(); err != nil {
 				return

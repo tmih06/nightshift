@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeKubectl puts a kubectl stand-in running script first on PATH.
@@ -57,6 +58,30 @@ func TestConnectBootstrapsTheLocalCluster(t *testing.T) {
 	}
 	if auth != "Bearer fresh" {
 		t.Errorf("authorization = %q, want the secret's token", auth)
+	}
+}
+
+// A provider health probe owns only the startup context. Cancelling that
+// context after the probe must not kill the port-forward the provider will
+// use for creation.
+func TestLocalForwardSurvivesTheSetupContext(t *testing.T) {
+	fakeKubectl(t, "#!/bin/sh\nexec sleep 30\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cleanup, done, _, err := launchForward(ctx, "kind-test", 17777)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("the setup context killed the port-forward")
+	case <-time.After(150 * time.Millisecond):
+	}
+	cleanup()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cleanup did not stop the port-forward")
 	}
 }
 
