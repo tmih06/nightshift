@@ -179,7 +179,7 @@ func firstForeignOption(selected Provider, req *CreateRequest) (string, bool) {
 
 func (r *Registry) flagOwner(name string, selected Provider) string {
 	for _, p := range r.providers {
-		if p == selected {
+		if p.Descriptor().ID == selected.Descriptor().ID {
 			continue
 		}
 		for _, spec := range p.CreateFlags() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,6 +12,7 @@ import (
 type fakeProvider struct {
 	descriptor Descriptor
 	available  error
+	validate   error
 	flags      []CreateFlag
 	delay      time.Duration
 }
@@ -29,7 +31,7 @@ func (f fakeProvider) Available(ctx context.Context) error {
 	}
 	return f.available
 }
-func (f fakeProvider) ValidateCreate(*CreateRequest) error { return nil }
+func (f fakeProvider) ValidateCreate(*CreateRequest) error { return f.validate }
 func (f fakeProvider) Create(context.Context, *CreateRequest) (*Session, error) {
 	return nil, errors.New("not implemented")
 }
@@ -141,5 +143,70 @@ func TestCreateRequestOptions(t *testing.T) {
 	}
 	if got := (&CreateRequest{}).Option("machine"); got != "" {
 		t.Errorf("missing option = %q, want empty", got)
+	}
+}
+
+func TestRegistryValidateCreateRejectsForeignFlagsBeforeProviderValidation(t *testing.T) {
+	selected := fakeProvider{
+		descriptor: Descriptor{ID: "selected", Name: "Selected"},
+		validate:   errors.New("provider validation must not run"),
+		flags:      []CreateFlag{{Name: "own"}},
+	}
+	other := fakeProvider{
+		descriptor: Descriptor{ID: "other", Name: "Other"},
+		flags:      []CreateFlag{{Name: "foreign"}},
+	}
+	registry := NewRegistry(selected, other)
+	err := registry.ValidateCreate(selected, &CreateRequest{Options: map[string]string{"foreign": "x"}})
+	if err == nil || err.Error() != "--foreign only applies to the Other provider" {
+		t.Errorf("foreign owner err = %v, want the owner named", err)
+	}
+
+	err = registry.ValidateCreate(selected, &CreateRequest{Options: map[string]string{"unknown": "x"}})
+	if err == nil || err.Error() != "--unknown is not a Selected create flag" {
+		t.Errorf("unknown flag err = %v, want the selected provider named", err)
+	}
+}
+
+func TestRegistryValidateCreateDelegatesAfterOwnershipPasses(t *testing.T) {
+	selected := fakeProvider{
+		descriptor: Descriptor{ID: "selected"},
+		validate:   errors.New("bad combination"),
+		flags:      []CreateFlag{{Name: "own"}},
+	}
+	registry := NewRegistry(selected)
+	if err := registry.ValidateCreate(selected, &CreateRequest{Options: map[string]string{"own": "x"}}); err == nil ||
+		!strings.Contains(err.Error(), "validate selected create request: bad combination") {
+		t.Errorf("err = %v, want the wrapped provider validation error", err)
+	}
+	selected.validate = nil
+	if err := registry.ValidateCreate(selected, &CreateRequest{Options: map[string]string{"own": "x"}}); err != nil {
+		t.Errorf("valid owned option: err = %v", err)
+	}
+}
+
+func TestFirstForeignOptionIsDeterministic(t *testing.T) {
+	selected := fakeProvider{flags: []CreateFlag{{Name: "own"}}}
+	name, foreign := firstForeignOption(selected, &CreateRequest{Options: map[string]string{
+		"zeta": "1", "alpha": "1", "own": "1",
+	}})
+	if !foreign || name != "alpha" {
+		t.Errorf("first foreign = %q/%t, want alpha", name, foreign)
+	}
+	if name, foreign = firstForeignOption(selected, &CreateRequest{}); foreign || name != "" {
+		t.Errorf("first foreign = %q/%t, want none", name, foreign)
+	}
+}
+
+func TestRegistryRequireReportsUnavailableAndIDs(t *testing.T) {
+	unavailable := fakeProvider{descriptor: Descriptor{ID: "github-codespaces"}, available: errors.New("not connected")}
+	local := fakeProvider{descriptor: Descriptor{ID: "local"}}
+	registry := NewRegistry(local, unavailable)
+	_, err := registry.Require(context.Background(), "github-codespaces", nil)
+	if err == nil || !strings.Contains(err.Error(), "github-codespaces is unavailable: not connected") {
+		t.Errorf("err = %v, want the availability error", err)
+	}
+	if got := registry.IDs(); !reflect.DeepEqual(got, []string{"local", "github-codespaces"}) {
+		t.Errorf("IDs = %v, want catalogue order", got)
 	}
 }
