@@ -243,6 +243,7 @@ func TestCreateClaimsACopiesSettingsToAConversationSandbox(t *testing.T) {
 func TestCreateOpenCodeConversationUsesTheSandboxLauncher(t *testing.T) {
 	store := newFakeStore()
 	var command []any
+	var model string
 	pod := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -257,6 +258,11 @@ func TestCreateOpenCodeConversationUsesTheSandboxLauncher(t *testing.T) {
 		if !commandOK {
 			t.Errorf("acp_command is %T, want a list", settings["acp_command"])
 		}
+		modelValue, modelOK := settings["acp_model"].(string)
+		if !modelOK {
+			t.Errorf("acp_model is %T, want a string", settings["acp_model"])
+		}
+		model = modelValue
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		if err := json.NewEncoder(w).Encode(map[string]any{"id": testID}); err != nil {
@@ -274,10 +280,14 @@ func TestCreateOpenCodeConversationUsesTheSandboxLauncher(t *testing.T) {
 	if len(command) != 1 || command[0] != openCodeLauncher {
 		t.Fatalf("acp_command = %#v, want the sandbox launcher", command)
 	}
+	if model != openCodeModel {
+		t.Fatalf("acp_model = %q, want %q", model, openCodeModel)
+	}
 }
 
-func TestACPModelsUsesTheSandboxLauncherOnlyForDefaultOpenCode(t *testing.T) {
+func TestACPModelsUsesTheSandboxLauncherAndFreeModel(t *testing.T) {
 	var commands [][]any
+	responses := make([]string, 0, 3)
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -293,7 +303,16 @@ func TestACPModelsUsesTheSandboxLauncherOnlyForDefaultOpenCode(t *testing.T) {
 		}
 		commands = append(commands, command)
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"models": []any{}}); err != nil {
+		response := map[string]any{
+			"current_model_id": "opencode/big-pickle",
+			"available_models": []any{
+				map[string]any{"model_id": openCodeModel},
+				map[string]any{"model_id": "opencode-go/gpt-5.6-luna"},
+			},
+			"efforts_by_model": map[string]any{openCodeModel: []any{}, "opencode-go/gpt-5.6-luna": []any{}},
+			"error":            nil,
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
 			t.Errorf("write models response: %v", err)
 		}
 	}))
@@ -309,12 +328,34 @@ func TestACPModelsUsesTheSandboxLauncherOnlyForDefaultOpenCode(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 		}
+		responses = append(responses, w.Body.String())
 	}
 	if len(commands) != 3 || len(commands[0]) != 1 || commands[0][0] != openCodeLauncher {
 		t.Fatalf("default OpenCode command = %#v", commands)
 	}
 	if len(commands[1]) != 3 || commands[1][0] != "sh" || len(commands[2]) != 2 || commands[2][0] != "npx" {
 		t.Fatalf("custom or non-OpenCode commands changed: %#v", commands)
+	}
+	var openCodeResponse struct {
+		Current string           `json:"current_model_id"`
+		Models  []map[string]any `json:"available_models"`
+	}
+	if err := json.Unmarshal([]byte(responses[0]), &openCodeResponse); err != nil {
+		t.Fatal(err)
+	}
+	if openCodeResponse.Current != openCodeModel || len(openCodeResponse.Models) != 1 ||
+		openCodeResponse.Models[0]["model_id"] != openCodeModel {
+		t.Fatalf("OpenCode models were not pinned to the free model: %s", responses[0])
+	}
+	var otherResponse struct {
+		Current string           `json:"current_model_id"`
+		Models  []map[string]any `json:"available_models"`
+	}
+	if err := json.Unmarshal([]byte(responses[2]), &otherResponse); err != nil {
+		t.Fatal(err)
+	}
+	if otherResponse.Current != "opencode/big-pickle" || len(otherResponse.Models) != 2 {
+		t.Fatalf("non-OpenCode models changed: %s", responses[2])
 	}
 }
 

@@ -78,8 +78,9 @@ in its own settings.
 `OPENCODE_API_KEY=nightshift:secret:OPENCODE_API_KEY`; an OpenCode ACP
 subprocess inherits that placeholder, and the proxy replaces it only on
 `opencode.ai/inference/`. The public `models.opencode.ai` catalogue is
-reachable without a token. OpenCode Go models are named as the CLI names
-them, for example `opencode-go/gpt-5.6-luna`.
+reachable without a token. OpenCode model IDs are named as the CLI names
+them. Nightshift offers only the free `opencode/muse-ember-1.1-free` model,
+which runs with the OpenCode key.
 
 The upstream Agent Server image does not preinstall OpenCode, and npm 12
 blocks the `opencode-ai` package's postinstall script there. Each sandbox

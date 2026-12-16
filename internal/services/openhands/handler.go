@@ -242,6 +242,9 @@ func (h *Handler) acpModels(w http.ResponseWriter, r *http.Request) {
 		writeDetail(w, http.StatusBadGateway, "the OpenHands control sandbox did not answer: "+err.Error())
 		return
 	}
+	if openCodeACPRequest(raw) {
+		resp.body = filterOpenCodeModels(resp.body)
+	}
 	resp.write(w)
 }
 
