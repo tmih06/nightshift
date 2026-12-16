@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func TestKittySequenceFilterDropsOnlyKittyKeyboardSequences(t *testing.T) {
-	input := []byte("before\x1b[=1;1u middle\x1b[=0;1u\x1b[?25l after")
-	got, pending := filterKittyKeyboardSequences(input)
+func TestTerminalSequenceFilterDropsOnlyUnsupportedNegotiations(t *testing.T) {
+	input := []byte("before\x1b[=1;1u middle\x1b[=0;1u\x1b[?2026$p\x1b[?2027$p\x1b[?25l after")
+	got, pending := filterUnsupportedTerminalSequences(input)
 	if len(pending) != 0 {
 		t.Fatalf("pending = %q, want none", pending)
 	}
@@ -18,31 +18,41 @@ func TestKittySequenceFilterDropsOnlyKittyKeyboardSequences(t *testing.T) {
 	}
 }
 
-func TestKittySequenceFilterKeepsSplitSequencesUntilTheyFinish(t *testing.T) {
-	first, pending := filterKittyKeyboardSequences([]byte("abc\x1b[=0"))
+func TestTerminalSequenceFilterKeepsSplitSequencesUntilTheyFinish(t *testing.T) {
+	first, pending := filterUnsupportedTerminalSequences([]byte("abc\x1b[=0"))
 	if string(first) != "abc" || string(pending) != "\x1b[=0" {
 		t.Fatalf("first = %q pending = %q, want abc and the partial sequence held", first, pending)
 	}
 	data := append(append([]byte(nil), pending...), ';', '1', 'u', 'z')
-	second, pending := filterKittyKeyboardSequences(data)
+	second, pending := filterUnsupportedTerminalSequences(data)
 	if len(pending) != 0 || string(second) != "z" {
-		t.Errorf("second = %q pending = %q, want only z with no pending bytes", second, pending)
+		t.Errorf("kitty second = %q pending = %q, want only z with no pending bytes", second, pending)
+	}
+
+	first, pending = filterUnsupportedTerminalSequences([]byte("abc\x1b[?2026"))
+	if string(first) != "abc" || string(pending) != "\x1b[?2026" {
+		t.Fatalf("probe first = %q pending = %q, want abc and the partial sequence held", first, pending)
+	}
+	data = append(append([]byte(nil), pending...), '$', 'p', 'z')
+	second, pending = filterUnsupportedTerminalSequences(data)
+	if len(pending) != 0 || string(second) != "z" {
+		t.Errorf("probe second = %q pending = %q, want only z with no pending bytes", second, pending)
 	}
 }
 
-func TestKittySequenceFilterWriterExposesTheTerminalFile(t *testing.T) {
-	w := &kittySequenceFilter{File: os.Stdout}
+func TestTerminalSequenceFilterWriterExposesTheTerminalFile(t *testing.T) {
+	w := &terminalSequenceFilter{File: os.Stdout}
 	if w.Fd() != os.Stdout.Fd() {
 		t.Errorf("Fd = %d, want stdout's %d", w.Fd(), os.Stdout.Fd())
 	}
 }
 
-func TestKittySequenceFilterWritesFilteredOutputAndHoldsPartialWrites(t *testing.T) {
+func TestTerminalSequenceFilterWritesFilteredOutputAndHoldsPartialWrites(t *testing.T) {
 	file, err := os.CreateTemp(t.TempDir(), "terminal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &kittySequenceFilter{File: file}
+	w := &terminalSequenceFilter{File: file}
 	input := []byte("before\x1b[=0;1u after")
 	n, err := w.Write(input)
 	if err != nil || n != len(input) {
@@ -65,7 +75,7 @@ func TestKittySequenceFilterWritesFilteredOutputAndHoldsPartialWrites(t *testing
 	}
 }
 
-func TestKittySequenceFilterWriteErrorsAreWrapped(t *testing.T) {
+func TestTerminalSequenceFilterWriteErrorsAreWrapped(t *testing.T) {
 	file, err := os.CreateTemp(t.TempDir(), "terminal")
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +83,7 @@ func TestKittySequenceFilterWriteErrorsAreWrapped(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	w := &kittySequenceFilter{File: file}
+	w := &terminalSequenceFilter{File: file}
 	input := []byte("output")
 	n, err := w.Write(input)
 	if err == nil || n != 0 {
@@ -84,12 +94,12 @@ func TestKittySequenceFilterWriteErrorsAreWrapped(t *testing.T) {
 	}
 }
 
-func TestKittySequenceFilterKeepsTrailingEscapeAndInvalidCSIBytes(t *testing.T) {
-	out, pending := filterKittyKeyboardSequences([]byte("plain\x1b"))
+func TestTerminalSequenceFilterKeepsTrailingEscapeAndInvalidCSIBytes(t *testing.T) {
+	out, pending := filterUnsupportedTerminalSequences([]byte("plain\x1b"))
 	if string(out) != "plain" || string(pending) != "\x1b" {
 		t.Errorf("out/pending = %q/%q, want the trailing escape held", out, pending)
 	}
-	out, pending = filterKittyKeyboardSequences([]byte("x\x1b[\x01y"))
+	out, pending = filterUnsupportedTerminalSequences([]byte("x\x1b[\x01y"))
 	if string(out) != "x\x1b[\x01y" || len(pending) != 0 {
 		t.Errorf("out/pending = %q/%q, want invalid CSI bytes preserved literally", out, pending)
 	}
