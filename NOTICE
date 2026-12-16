@@ -9,8 +9,12 @@ redistribution or derivative work must include a copy of LICENSE, retain
 this attribution notice for tmih06, and carry prominent notices on any
 modified files stating that you changed the files.
 
-Third-party vendored components:
+Third-party components:
 - internal/ghdash: gh-dash (https://github.com/dlvhdr/gh-dash),
   MIT License, Copyright (c) 2025 Dolev Hadar (internal/ghdash/LICENSE.txt).
 - internal/zenocto: zen-octo (https://github.com/praxis-labs-io/zen-octo),
   MIT License, Copyright (c) 2026 Drew White (internal/zenocto/LICENSE).
+- web/openhands-canvas: OpenHands Agent Canvas
+  (https://github.com/OpenHands/OpenHands), MIT License,
+  Copyright (c) 2025 OpenHands contributors, linked as a git submodule;
+  see the LICENSE inside that submodule.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -179,6 +180,47 @@ func TestShippedPolicyProxiesDevinsKeyAndHidesItsAccount(t *testing.T) {
 	for _, host := range []string{"app.devin.ai", "api.devin.ai", "static.devin.ai"} {
 		if r, ok := cfg.MatchHostPort(host, 443); ok {
 			t.Errorf("rule %q opens %s", r.Name, host)
+		}
+	}
+}
+
+// OpenCode reads OPENCODE_API_KEY itself and sends it to its inference
+// endpoints. The placeholder may cross only those paths; the public model
+// catalogue must stay reachable, while the rest of opencode.ai stays closed.
+func TestShippedPolicyProxiesOpenCodeOnlyOnInference(t *testing.T) {
+	cfg := shippedPolicy(t)
+	r, ok := cfg.MatchHostPort("opencode.ai", 443)
+	if !ok {
+		t.Fatal("no rule for opencode.ai")
+	}
+	if r.Mode != ModeMITM || !slices.Contains(r.Secrets, "OPENCODE_API_KEY") {
+		t.Errorf("rule %q: mode %s, secrets %v", r.Name, r.Mode, r.Secrets)
+	}
+	if !r.AllowsRequest("POST", "/inference/go/openai/v1/chat/completions") ||
+		r.AllowsRequest("POST", "/auth") {
+		t.Errorf("opencode rule method/path allowlist is wrong")
+	}
+	if b, ok := cfg.Secrets["OPENCODE_API_KEY"]; !ok ||
+		b.Placeholder != DefaultPlaceholderPrefix+"OPENCODE_API_KEY" ||
+		b.File != "/etc/egress-secrets/REAL_OPENCODE_API_KEY" || b.Env != "REAL_OPENCODE_API_KEY" {
+		t.Errorf("OPENCODE_API_KEY binding = %+v", b)
+	}
+	if r, ok := cfg.MatchHostPort("models.opencode.ai", 443); !ok || r.Mode != ModeTunnel {
+		t.Errorf("models.opencode.ai rule = %+v, %v; want a tunnel", r, ok)
+	}
+}
+
+// The proxy reads its Secret through the API object, where environment
+// bindings resolve to nothing. Every REAL_* key needs the matching file path
+// too; the env entry remains only for running the same policy off-cluster.
+func TestShippedRealKeyBindingsReadTheSecretObject(t *testing.T) {
+	for name, binding := range shippedPolicy(t).Secrets {
+		if !strings.HasPrefix(binding.Env, "REAL_") {
+			continue
+		}
+		want := "/etc/egress-secrets/" + binding.Env
+		if binding.File != want {
+			t.Errorf("%s file = %q, want %q so object-mode reloads resolve it", name, binding.File, want)
 		}
 	}
 }

@@ -1,0 +1,232 @@
+# OpenHands Agent Canvas on Nightshift. nightshiftd is the Agent
+# Server-compatible control plane: it claims one sandbox per conversation and
+# routes the Canvas API and event sockets there. The images are the upstream
+# MIT-licensed OpenHands images, pinned to the versions in
+# docs/openhands-free-use.md.
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: openhands-template
+  namespace: nightshift
+spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    # Unlike the shell-only agent sandboxes, these pods are API servers.
+    # nightshiftd alone may reach the Agent Server and its editor port.
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift
+        podSelector:
+          matchLabels:
+            app: nightshiftd
+      ports:
+      - protocol: TCP
+        port: 8000
+      - protocol: TCP
+        port: 8001
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: nightshift-egress
+        podSelector:
+          matchLabels:
+            app: egress-proxy
+      ports:
+      - protocol: TCP
+        port: 8080
+  podTemplate:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: agent
+        image: ghcr.io/openhands/agent-server:1.71.1-python
+        imagePullPolicy: IfNotPresent
+        command:
+        - sh
+        - -c
+        - |
+          c=/etc/nightshift/creds/creds.tar
+          w=/tmp/opencode-acp
+          # OpenCode is not one of the image's preinstalled ACP providers,
+          # and npm 12 blocks the npm package's postinstall script here.
+          # Install it on first use, run that postinstall explicitly, then
+          # launch the real binary. The facade points OpenCode sessions here.
+          cat >"$w" <<'EOF'
+          #!/bin/sh
+          set -eu
+          version=1.18.23
+          d=/tmp/opencode-acp-home
+          bin=$d/node_modules/.bin/opencode
+          if [ ! -x "$bin" ]; then
+            mkdir -p "$d"
+            cd "$d"
+            npm install --no-save "opencode-ai@$version"
+            (cd node_modules/opencode-ai && node postinstall.mjs)
+          fi
+          exec "$bin" acp
+          EOF
+          chmod +x "$w"
+          # Accounts can sign in after this warm sandbox started. Keep
+          # re-reading the credential tar; the proxy swaps only placeholders,
+          # so rewritten files never name the real account.
+          while :; do
+            if [ -f "$c" ]; then
+              tar -xf "$c" -C "$HOME" 2>/dev/null || true
+            fi
+            sleep 30
+          done &
+          exec tini -- /usr/local/bin/openhands-agent-server \
+            --host 0.0.0.0 --port 8000
+        ports:
+        - name: agent-server
+          containerPort: 8000
+        - name: vscode
+          containerPort: 8001
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 2Gi
+        env:
+        - name: OH_SESSION_API_KEYS_0
+          valueFrom:
+            secretKeyRef:
+              name: openhands-session
+              key: session-key
+        - name: OH_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: openhands-session
+              key: encryption-key
+        envFrom:
+        - configMapRef:
+            name: sandbox-egress-env
+            optional: true
+        volumeMounts:
+        - name: agent-creds
+          mountPath: /etc/nightshift/creds
+          readOnly: true
+        - name: egress-ca
+          mountPath: /etc/nightshift/ca
+          readOnly: true
+      volumes:
+      - name: agent-creds
+        secret:
+          secretName: agent-creds
+          optional: true
+      - name: egress-ca
+        configMap:
+          name: egress-ca
+          optional: true
+---
+# Two standbys cover the control sandbox and the first conversation. Claiming
+# one asks the controller to replenish the other.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: openhands-pool
+  namespace: nightshift
+spec:
+  updateStrategy:
+    type: Recreate
+  replicas: 2
+  sandboxTemplateRef:
+    name: openhands-template
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openhands-canvas
+  namespace: nightshift
+  labels:
+    nightshift.dev/component: openhands
+spec:
+  selector:
+    app: openhands-canvas
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openhands-canvas
+  namespace: nightshift
+  labels:
+    nightshift.dev/component: openhands
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: openhands-canvas
+  template:
+    metadata:
+      labels:
+        app: openhands-canvas
+        nightshift.dev/component: openhands
+    spec:
+      containers:
+      - name: canvas
+        image: ghcr.io/tmih06/nightshift-openhands-canvas:latest
+        imagePullPolicy: IfNotPresent
+        command:
+        - node
+        - /opt/agent-canvas/static-server.mjs
+        - --host
+        - 0.0.0.0
+        - --port
+        - "8080"
+        - --dir
+        - /opt/agent-canvas/frontend
+        - --base-path
+        - /canvas
+        - --allow-lan-session-key
+        - --disable-telemetry
+        - --route
+        - /api=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /sockets=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /server_info=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /alive=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /health=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /ready=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /docs=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /redoc=http://nightshiftd.nightshift.svc:7777
+        - --route
+        - /openapi.json=http://nightshiftd.nightshift.svc:7777
+        env:
+        - name: SESSION_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: openhands-session
+              key: session-key
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /canvas/
+            port: http
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 20m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi

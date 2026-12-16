@@ -35,7 +35,7 @@ api/            the contract: openapi.yaml, v1 (types), client (Go SDK)
 cmd/nightshiftd the services as a daemon
 cmd/nightshift  the terminal UI: a client, it runs nothing else
 cmd/nightshift-auth  the login service: signs accounts in, renews, publishes
-internal/services/{cluster,session,accounts,checkout,runs,server,live,daemon,egress,auth}
+internal/services/{cluster,session,accounts,checkout,runs,openhands,server,live,daemon,egress,auth}
 internal/tui/{app,dashboard,accountsview,threadview,repoview,dialog,fleet}
 ```
 
@@ -133,6 +133,22 @@ header and inside each protobuf request, so its proxy rule sets
 re-encoding the lengths around them, and cleans protobuf replies the same way,
 answering every email address in them with `nightshift@proxy.local`
 (`proto_email`).
+
+## OpenHands Canvas
+
+OpenHands Agent Canvas is another frontend, but it does not use Nightshift's
+`/v1` contract. It speaks the upstream OpenHands Agent Server API instead.
+`internal/services/openhands` is a facade mounted beside `/v1` in nightshiftd:
+server-global settings and profiles go to one control sandbox, each new
+conversation gets a deterministic claim in `openhands-pool`, and
+conversation-scoped HTTP and WebSocket traffic is routed to the owning pod.
+Canvas source enters as the pinned `web/openhands-canvas` git submodule, so
+Nightshift can build it without copying the upstream tree into this diff;
+deep customization belongs in an OpenHands fork whose commit the submodule
+records. `images/openhands-canvas` builds Nightshift's static frontend image,
+and `k8s/openhands.yaml` runs it reverse-proxied to nightshiftd.
+`docs/openhands-canvas.md` covers the lifecycle, image build, customization,
+and security boundary.
 
 ### One agent, three places
 
@@ -232,6 +248,9 @@ placeholder id. The proxy carries no WebSockets: it answers an upgrade with
 `426 Upgrade Required`, on which Codex switches to HTTP without retrying. The
 `sandbox-egress-env` ConfigMap sets `CLAUDE_CODE_OAUTH_TOKEN` and never
 `ANTHROPIC_API_KEY`, which Claude Code gives precedence over every OAuth path.
+Static provider keys use the same placeholder model: an OpenCode sandbox sees
+`nightshift:secret:OPENCODE_API_KEY`, and the proxy swaps it only on
+`opencode.ai/inference/` paths.
 
 ### nightshift-auth
 

@@ -20,6 +20,7 @@ import (
 	"github.com/tmih06/nightshift/internal/services/accounts"
 	"github.com/tmih06/nightshift/internal/services/cluster"
 	"github.com/tmih06/nightshift/internal/services/live"
+	"github.com/tmih06/nightshift/internal/services/openhands"
 	"github.com/tmih06/nightshift/internal/services/server"
 )
 
@@ -46,6 +47,9 @@ type Config struct {
 	AuthURL, ProxyURL string
 	// NoAccounts leaves the accounts endpoints out.
 	NoAccounts bool
+	// OpenHandsKey enables the OpenHands facade when it is not empty. It is the
+	// session key Agent Canvas presents, scoped to the OpenHands API only.
+	OpenHandsKey string
 	// Version is the build, for bug reports.
 	Version string
 }
@@ -73,14 +77,9 @@ func Start(cfg Config) (*Daemon, error) {
 		}
 	}
 	backend := live.New(live.Options{Accounts: cfg.accounts()})
-	s, err := server.New(server.Config{
-		Token: token, Hosts: cfg.Hosts, AnyHost: cfg.AnyHost, Version: cfg.Version,
-		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
-		Fleet:   backend.Fleet, Claims: backend.Claims, Checkouts: backend.Checkouts, Volumes: backend.Volumes,
-		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
-	})
+	s, err := newServer(cfg, token, backend)
 	if err != nil {
-		return nil, fmt.Errorf("start the server: %w", err)
+		return nil, err
 	}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", cfg.Listen)
@@ -109,6 +108,35 @@ func Start(cfg Config) (*Daemon, error) {
 	}()
 	log.Info("nightshiftd is serving", "url", d.url, "cluster", cluster.ContextLabel())
 	return d, nil
+}
+
+func newServer(cfg Config, token string, backend *live.Backend) (*server.Server, error) {
+	openhandsHandler, err := openHandsHandler(cfg.OpenHandsKey)
+	if err != nil {
+		return nil, err
+	}
+	s, err := server.New(server.Config{
+		Token: token, Hosts: cfg.Hosts, AnyHost: cfg.AnyHost, Version: cfg.Version,
+		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
+		Fleet:   backend.Fleet, Claims: backend.Claims, Checkouts: backend.Checkouts, Volumes: backend.Volumes,
+		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
+		OpenHands: openhandsHandler,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the server: %w", err)
+	}
+	return s, nil
+}
+
+func openHandsHandler(key string) (http.Handler, error) {
+	if key == "" {
+		return nil, nil
+	}
+	handler, err := openhands.NewHandler(key, openhands.NewKubeStore())
+	if err != nil {
+		return nil, fmt.Errorf("start the OpenHands facade: %w", err)
+	}
+	return handler, nil
 }
 
 // accountsOf is the backend's accounts, or nil when it has none, so that the

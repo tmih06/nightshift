@@ -91,6 +91,7 @@ secret_args=()
 [ -n "${ANTHROPIC_API_KEY:-}" ] && secret_args+=(--from-literal="REAL_ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}")
 [ -n "${OPENAI_API_KEY:-}" ] && secret_args+=(--from-literal="REAL_OPENAI_API_KEY=${OPENAI_API_KEY}")
 [ -n "${GEMINI_API_KEY:-}" ] && secret_args+=(--from-literal="REAL_GEMINI_API_KEY=${GEMINI_API_KEY}")
+[ -n "${OPENCODE_API_KEY:-}" ] && secret_args+=(--from-literal="REAL_OPENCODE_API_KEY=${OPENCODE_API_KEY}")
 [ -n "${gh_token}" ] && secret_args+=(--from-literal="REAL_GITHUB_TOKEN=${gh_token}")
 
 if [ "${#secret_args[@]}" -gt 0 ]; then

@@ -1,0 +1,3 @@
+[submodule "web/openhands-canvas"]
+	path = web/openhands-canvas
+	url = https://github.com/OpenHands/OpenHands.git

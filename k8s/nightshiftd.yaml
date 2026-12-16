@@ -280,6 +280,14 @@ spec:
             secretKeyRef:
               name: nightshiftd-token
               key: token
+        # The OpenHands facade is enabled when this key is present. It is
+        # scoped to OpenHands paths and cannot call Nightshift's /v1 API.
+        - name: OPENHANDS_SESSION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: openhands-session
+              key: session-key
+              optional: true
         ports:
         - name: api
           containerPort: 7777
