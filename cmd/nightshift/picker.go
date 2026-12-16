@@ -146,7 +146,7 @@ func pickSandboxFrom(ctx context.Context, api *client.Client, title string, inte
 			"pass a sandbox name (see 'nsh sbx ls')")
 	}
 	m := &pickerModel{title: title, items: items}
-	final, err := tea.NewProgram(m).Run()
+	final, err := newCLIProgram(m).Run()
 	if err != nil {
 		return nil, false, fmt.Errorf("pick a sandbox: %w", err)
 	}
@@ -205,7 +205,7 @@ func confirmOpt(label string, selected bool) string {
 // choice (No by default); esc cancels.
 func pickConfirm(prompt string) (answer, cancelled bool, err error) {
 	m := &confirmModel{prompt: prompt}
-	final, err := tea.NewProgram(m).Run()
+	final, err := newCLIProgram(m).Run()
 	if err != nil {
 		return false, false, fmt.Errorf("ask: %w", err)
 	}

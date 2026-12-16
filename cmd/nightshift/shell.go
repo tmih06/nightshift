@@ -757,7 +757,7 @@ type shellOutcome struct {
 
 func runShellTerminal(api *client.Client, sandbox, addr string) shellOutcome {
 	m := &shellModel{api: api, sandbox: sandbox, addr: addr, cache: map[string][]string{}, cursorHide: true}
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	if _, err := newCLIProgram(m).Run(); err != nil {
 		return shellOutcome{detached: m.detached, ended: m.ended, err: fmt.Errorf("shell: %w", err)}
 	}
 	return shellOutcome{detached: m.detached, ended: m.ended, err: m.err}

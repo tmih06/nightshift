@@ -164,7 +164,7 @@ func (m *providerPickerModel) View() tea.View {
 
 func pickProvider(items []provider.Provider) (choice provider.Provider, cancelled bool, err error) {
 	m := &providerPickerModel{items: items}
-	final, err := tea.NewProgram(m).Run()
+	final, err := newCLIProgram(m).Run()
 	if err != nil {
 		return nil, false, fmt.Errorf("pick a provider: %w", err)
 	}
