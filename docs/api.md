@@ -6,7 +6,7 @@ Nightshift is two programs with one contract between them.
   everything that touches Kubernetes: the sandbox fleet, claims, volumes and
   checkouts, runs, the terminals inside sandboxes, and the coding-agent
   accounts.
-- **nightshift-tui** (`cmd/nightshift`) is one frontend. It draws screens and
+- **nightshift-tui** (`cmd/nightshift`, built as `nsh`) is one frontend. It draws screens and
   turns key presses into API calls. It runs no `kubectl`, reads no cluster
   state, and imports no service code.
 
@@ -287,7 +287,7 @@ access to one parent's workers. Requests for another parent's worker return
 Mint one locally from the full API token:
 
 ```sh
-nightshift workers token --parent my-lead
+nsh workers token --parent my-lead
 ```
 
 Configure the lead's MCP client with the URL ending in `/v1/mcp` and the
@@ -304,7 +304,7 @@ bounded so a lead can keep them in context.
 `spawn_worker` takes a `role` and no agent or model. The user owns the
 mapping from each role to an agent, a model, and an effort: `GET /v1/roles`
 reads it and `PUT /v1/roles` replaces it (a full token only, never a lead's
-workers token), or `nightshift roles list|set|remove` does the same from a
+workers token), or `nsh roles list|set|remove` does the same from a
 shell, or the Roles tab of the TUI. It is kept in the `nightshift-roles` ConfigMap and read on every call,
 so a change applies to the next spawn with nothing restarted, and the tool's
 own list of roles follows it. A cluster starts with one `task` role; the first
@@ -324,7 +324,7 @@ has changed. Reconnect with the last received `id` as `after` or as the
 `Last-Event-ID` header. If Kubernetes has expired the cursor and the stream
 returns an error, reconnect without a cursor to get a new snapshot.
 
-The `nightshift workers` CLI mirrors the MCP tools for a lead that only has a
+The `nsh workers` CLI mirrors the MCP tools for a lead that only has a
 shell: `spawn`, `message`, `wait`, `get`, `list`, and `stop`.
 
 ## Terminals
@@ -374,6 +374,6 @@ export NIGHTSHIFT_TOKEN=$(kubectl -n nightshift get secret nightshiftd-token \
 # Any client: list the fleet.
 curl -H "Authorization: Bearer $NIGHTSHIFT_TOKEN" "$NIGHTSHIFT_API/v1/fleet"
 
-# The terminal UI, a client of the same server.
-nightshift
+# The terminal UI, a client of the same server (see docs/nsh.md).
+nsh
 ```

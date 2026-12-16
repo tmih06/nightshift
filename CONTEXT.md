@@ -133,8 +133,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `dialog` the shared widgets, and
   `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
   a client: it opens the TUI by default, mirrors the lead tools with
-  `nightshift workers`, and gives a Codespaces-style shell with
-  `nightshift sbx new` (claim a sandbox or check out `owner/repo` and
+  `nsh workers`, and gives a Codespaces-style shell with
+  `nsh sbx new` (claim a sandbox or check out `owner/repo` and
   attach its Herdr terminal — window tab bar on top, Herdr's ctrl+b
   prefix chords (c new, n/p and 1-9 tabs, x close, z zoom, q detach);
   detaching preserves the sandbox and every window and task in it,
@@ -166,7 +166,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 - `internal/tui/repoview` is Nightshift's 3-pane repository workspace for the
   GitHub tab (repository/scope tree, grouped Branches/PRs/Issues/Actions/Files
   list, and detail preview pane with active sandbox badges).
-- `docs/` holds research notes. `docs/software-factory.md` traces the term
+- `docs/nsh.md` is the user guide for the `nsh` CLI. The rest of `docs/`
+  holds research notes. `docs/software-factory.md` traces the term
   "software factory" through its definitions from 1968 to 2026.
   `docs/session-manager.md` describes session behavior.
   `docs/sandbox-egress-and-secrets.md` surveys open-source network egress

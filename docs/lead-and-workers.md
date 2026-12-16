@@ -104,7 +104,7 @@ flowchart LR
    link is down.
 4. **The lead talks to Nightshift through MCP.** A stateless streamable-HTTP
    MCP endpoint behind the load balancer, plus the same operations as
-   `nightshift workers` CLI commands for agents that only have a shell. A lead
+   `nsh workers` CLI commands for agents that only have a shell. A lead
    needs a URL and a token, and nothing else.
 5. **A worker asks the lead; it never asks a person.** Approvals stay off, and
    the sandbox and egress proxy contain the worker. When it needs a decision,
@@ -202,7 +202,7 @@ log unless asked for.
 
 | Tool | Does | Returns |
 | --- | --- | --- |
-| `spawn_worker` | `repo`, `task`, optional `role`, `name`, `branch`, `cluster`. The role picks the agent, model, and effort from the user's own mapping (`nightshift roles`, `GET`/`PUT /v1/roles`), read on every call; Nightshift picks the node, pool, clone, branch, credentials, timeout, and idempotency key | `id` at once |
+| `spawn_worker` | `repo`, `task`, optional `role`, `name`, `branch`, `cluster`. The role picks the agent, model, and effort from the user's own mapping (`nsh roles`, `GET`/`PUT /v1/roles`), read on every call; Nightshift picks the node, pool, clone, branch, credentials, timeout, and idempotency key | `id` at once |
 | `message_worker` | Steers or answers a worker | The message's `seq` |
 | `wait_for_workers` | Blocks up to `timeout` (at most 300 s) until any, or all, of the named workers wait, finish, fail, or move | Each changed worker's state, question or report, and progress |
 | `get_worker` | `view`: `summary`, `transcript` (paged), or `diff` | That view, bounded |
@@ -214,7 +214,7 @@ a lead would otherwise spend polling, and because it is served from the
 informer, the replica it lands on does not matter. A lead whose harness wakes
 it on events needs no call: in ompig-slim, a Nightshift extension turns the
 watch stream into the same `<task-notification>` turns local subagents use;
-in Claude Code, the lead runs `nightshift workers wait` in the background. A
+in Claude Code, the lead runs `nsh workers wait` in the background. A
 lead that is not connected at all gets a webhook, which the controller sends at
 least once and signs, A2A push-notification shaped.
 
@@ -334,7 +334,7 @@ entry. Pass a model the agent's CLI knows (`swe-2-flash-medium`, say).
 1. **Workers across nodes, ompig-slim pool only.** ompig-slim items 1 to 4. In
    Nightshift: the `Worker` resource and leader-elected controller, the link
    endpoint and its proxy route, messages, transcript, diff, watch, the
-   `workers` scope, the MCP endpoint, `nightshift workers`, several
+   `workers` scope, the MCP endpoint, `nsh workers`, several
    `nightshiftd` replicas, and per-turn checkpoint refs. The proxy's own
    replication is the same phase's last step.
 2. **Ship and wake.** Proxy-injected push credentials and an `open_pr` tool,

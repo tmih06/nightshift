@@ -49,6 +49,21 @@ flowchart LR
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the sandbox lifecycle in more detail.
 
+## Getting started
+
+`nsh` is the terminal for Nightshift: the dashboard and the sandbox shell.
+
+```sh
+make build      # build ./nsh
+make install    # install nsh (default ~/.local/bin)
+
+nsh                  # open the dashboard
+nsh sbx new owner/repo
+```
+
+With no server configured, `nsh` uses the local `kind-agent-sandbox`
+cluster. See [docs/nsh.md](docs/nsh.md) for the full command reference.
+
 ## Built with
 
 Nightshift builds on these projects:
