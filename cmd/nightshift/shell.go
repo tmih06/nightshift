@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmih06/nightshift/api/client"
 	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/sandbox/provider"
 )
 
 // defaultShellPool is the pool `nightshift shell` claims from when --pool
@@ -99,21 +100,24 @@ func dim(s string) string {
 	return "\x1b[2m" + s + "\x1b[0m"
 }
 
-// runShell is `nightshift shell`: claim a sandbox (or check a repository out
-// on its own volume) and attach its Herdr terminal over the terminal API,
-// tab bar and all. Detaching (ctrl+b q) or the shell ending leaves the sandbox
-// and every window in it running — --destroy-on-exit ends the sandbox
-// instead, and --attach joins one that already exists. The Codespace-shaped
-// command: no dashboard, no kubeconfig, just the API.
+// runShell is `nightshift sbx new`: pick a sandbox provider, create through
+// it, and attach. Local keeps the original behavior — claim a sandbox (or
+// check a repository out on its own volume) and attach its Herdr terminal,
+// tab bar and all. External providers own their own creation and attach
+// mechanisms. Detaching or ending a session preserves the sandbox unless a
+// provider supports --destroy-on-exit and the user asked for it.
 func runShell(o options, args []string) error {
 	fs, w := newShellFlags("shell", o)
+	registry := newSandboxProviderRegistry(w)
+	providerValues, err := registerProviderFlags(fs, registry.CreateFlags())
+	if err != nil {
+		return err
+	}
 	var so shellArgs
-	fs.StringVar(&so.pool, "pool", defaultShellPool, "warm pool to claim from")
+	fs.StringVar(&so.provider, "provider", "", "sandbox provider: local or github-codespaces")
 	fs.StringVar(&so.branch, "branch", "", "branch to check out (repository only)")
-	fs.StringVar(&so.attach, "attach", "", "attach to this sandbox instead of claiming one")
 	fs.BoolVar(&so.keep, "keep", false, "leave the sandbox running when the shell exits (the default)")
 	fs.BoolVar(&so.destroyOnExit, "destroy-on-exit", false, "destroy the sandbox when the shell session ends")
-	fs.BoolVar(&so.destroyVolume, "destroy-volume", false, "delete the repository volume when the shell exits")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
 		if helpRequested(err) {
@@ -121,6 +125,7 @@ func runShell(o options, args []string) error {
 		}
 		return err
 	}
+	so.options = suppliedOptions(fs, providerValues)
 	if err := so.parseRepo(positional); err != nil {
 		return err
 	}
@@ -129,17 +134,17 @@ func runShell(o options, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	api, stopForward, err := shellClient(ctx, w)
+	selected, cancelled, err := selectSandboxProvider(ctx, so.provider, registry)
 	if err != nil {
 		return err
 	}
-	defer stopForward()
-
-	sandbox, cleanup, err := so.setup(ctx, api)
-	if err != nil {
-		return err
+	if cancelled {
+		return printOut("cancelled\n")
 	}
-	return attachAndFinish(ctx, api, sandbox, cleanup)
+	if closer, ok := selected.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
+	return runProviderSandbox(ctx, registry, selected, so.createRequest())
 }
 
 // attachAndFinish attaches sandbox's terminal, runs the session, and ends
@@ -231,8 +236,18 @@ func attachPicked(ctx context.Context, w *workerOptions) error {
 	return attachAndFinish(ctx, api, pod.Name, nil)
 }
 
-// shellArgs is what `nightshift shell` was asked for.
+// shellArgs is what `nightshift shell` was asked for. Provider-specific
+// flags stay in options; only provider-independent lifecycle fields are typed.
 type shellArgs struct {
+	provider, branch, repo string
+	keep, destroyOnExit    bool
+	options                map[string]string
+}
+
+// localCreateArgs is the Local provider's creation request after its option
+// bag is interpreted. The setup methods below predate the provider contract
+// and remain Local's implementation.
+type localCreateArgs struct {
 	pool, branch, attach, repo string
 	keep, destroyOnExit        bool
 	destroyVolume              bool
@@ -242,19 +257,13 @@ type shellArgs struct {
 // and shells ending preserve it and everything running in it by default;
 // --destroy-on-exit opts back into ending it, and --keep (kept for
 // compatibility) wins over that.
-func (so *shellArgs) destroysOnExit() bool { return so.destroyOnExit && !so.keep }
+func (lo *localCreateArgs) destroysOnExit() bool { return lo.destroyOnExit && !lo.keep }
 
 // parseRepo validates the positional arguments and reads the repository, if
 // any, out of them.
 func (so *shellArgs) parseRepo(positional []string) error {
 	if len(positional) > 1 {
-		return errors.New("usage: nightshift sbx new [--pool POOL] [--keep] [OWNER/REPO]")
-	}
-	if so.attach != "" && len(positional) > 0 {
-		return errors.New("sbx new --attach takes no repository (use sbx ssh SANDBOX)")
-	}
-	if so.destroyVolume && len(positional) == 0 {
-		return errors.New("--destroy-volume only applies to a repository checkout")
+		return errors.New("usage: nightshift sbx new [flags] [OWNER/REPO]")
 	}
 	if len(positional) == 0 {
 		return nil
@@ -269,36 +278,36 @@ func (so *shellArgs) parseRepo(positional []string) error {
 
 // setup puts the sandbox the shell attaches to in place and returns how to
 // end it afterwards (nil when it stays: --keep, or an attached sandbox).
-func (so *shellArgs) setup(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
+func (lo *localCreateArgs) setup(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
 	switch {
-	case so.attach != "":
-		return so.attach, nil, nil
-	case so.repo != "":
-		return so.setupCheckout(ctx, api)
+	case lo.attach != "":
+		return lo.attach, nil, nil
+	case lo.repo != "":
+		return lo.setupCheckout(ctx, api)
 	default:
-		return so.setupClaim(ctx, api)
+		return lo.setupClaim(ctx, api)
 	}
 }
 
-func (so *shellArgs) setupCheckout(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
-	sandbox, err = checkoutShellSandbox(ctx, api, so.repo, so.branch, so.pool)
+func (lo *localCreateArgs) setupCheckout(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
+	sandbox, err = checkoutShellSandbox(ctx, api, lo.repo, lo.branch, lo.pool)
 	if err != nil {
 		return "", nil, err
 	}
-	if !so.destroysOnExit() {
+	if !lo.destroysOnExit() {
 		return sandbox, nil, nil
 	}
-	cleanup = func(ctx context.Context) error { return api.DeleteSandbox(ctx, sandbox, so.destroyVolume) }
+	cleanup = func(ctx context.Context) error { return api.DeleteSandbox(ctx, sandbox, lo.destroyVolume) }
 	return sandbox, cleanup, nil
 }
 
-func (so *shellArgs) setupClaim(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
+func (lo *localCreateArgs) setupClaim(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
 	var claimName string
-	sandbox, claimName, err = claimShellSandbox(ctx, api, so.pool)
+	sandbox, claimName, err = claimShellSandbox(ctx, api, lo.pool)
 	if err != nil {
 		return "", nil, err
 	}
-	if !so.destroysOnExit() {
+	if !lo.destroysOnExit() {
 		return sandbox, nil, nil
 	}
 	cleanup = func(ctx context.Context) error { return api.DeleteClaim(ctx, claimName) }
@@ -312,31 +321,16 @@ func (so *shellArgs) setupClaim(ctx context.Context, api *client.Client) (sandbo
 // sandbox and every window in it keep running — detaching (or the shell
 // ending) only ends this session, and says how to rejoin or stop it.
 func finishShell(ctx context.Context, sandbox string, cleanup func(context.Context) error, outcome shellOutcome) error {
-	// Detaching always preserves: it is the user saying "leave it running",
-	// even under --destroy-on-exit.
-	if outcome.detached && outcome.err == nil {
-		return sayf("detached from %s — it keeps running.\n  SSH back: nsh sbx ssh %s\n  Stop:     nsh sbx stop %s\n",
-			bold(sandbox), bold(sandbox), bold(sandbox))
+	session := &provider.Session{
+		Name:         sandbox,
+		Cleanup:      cleanup,
+		ReattachHint: "nsh sbx ssh " + sandbox,
+		StopHint:     "nsh sbx stop " + sandbox,
 	}
-	if cleanup != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if err := cleanup(ctx); err != nil {
-			return errors.Join(outcome.err, fmt.Errorf("end the sandbox: %w", err))
-		}
-		if outcome.err != nil {
-			return outcome.err
-		}
-		return sayf("✓ destroyed %s\n", bold(sandbox))
-	}
-	if outcome.err != nil {
-		return outcome.err
-	}
-	if outcome.ended {
-		return sayf("shell ended; %s keeps running.\n  SSH back: nsh sbx ssh %s\n  Stop:     nsh sbx stop %s\n",
-			bold(sandbox), bold(sandbox), bold(sandbox))
-	}
-	return nil
+	return finishProviderSession(ctx, session, provider.AttachOutcome{
+		Detached: outcome.detached,
+		Ended:    outcome.ended,
+	}, outcome.err)
 }
 
 // claimShellSandbox claims a sandbox from pool and waits for one to adopt.

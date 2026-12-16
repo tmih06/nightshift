@@ -20,6 +20,8 @@ const pickerWindow = 10
 const (
 	keyEnter  = "enter"
 	keyEscape = "esc"
+	keyDown   = "down"
+	keyCtrlC  = "ctrl+c"
 	keyLeft   = "left"
 	keyRight  = "right"
 )
@@ -45,14 +47,14 @@ func (m *pickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch key.String() {
 	case "up", "k":
 		m.move(-1)
-	case "down", "j":
+	case keyDown, "j":
 		m.move(1)
 	case keyEnter:
 		if len(m.items) > 0 {
 			m.chosen = &m.items[m.cursor]
 		}
 		return m, tea.Quit
-	case keyEscape, "ctrl+c", "q":
+	case keyEscape, keyCtrlC, "q":
 		m.cancelled = true
 		return m, tea.Quit
 	}
@@ -180,7 +182,7 @@ func (m *confirmModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.answer = false
 	case keyRight, "l":
 		m.answer = true
-	case keyEscape, "ctrl+c":
+	case keyEscape, keyCtrlC:
 		m.cancelled = true
 		return m, tea.Quit
 	}

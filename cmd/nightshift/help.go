@@ -111,19 +111,35 @@ func printSBXNewHelp() error { return printOut(sbxNewHelpText()) }
 func sbxNewHelpText() string {
 	var b strings.Builder
 	b.WriteString(bold("Usage:") + " nsh sbx new [flags] [OWNER/REPO]\n\n")
-	b.WriteString("Claim a sandbox from a warm pool — or check out a repository\n")
-	b.WriteString("on its own volume — and attach its Herdr terminal. Detaching\n")
-	b.WriteString("leaves the sandbox and every window running; rejoin with\n")
-	b.WriteString("nsh sbx ssh, end it with nsh sbx stop.\n\n")
+	b.WriteString("Pick a sandbox provider, then create and enter its shell. Local\n")
+	b.WriteString("claims a warm Kubernetes sandbox or checks a repository out on its\n")
+	b.WriteString("own volume. GitHub Codespaces appears when the active gh login can\n")
+	b.WriteString("manage codespaces; gh then creates the codespace and opens SSH.\n\n")
 	b.WriteString(bold("Flags:") + "\n")
-	helpRowW(&b, "--pool string", 22, "warm pool to claim from (default \"base-pool\")")
+	helpRowW(&b, "--provider string", 22, "provider ID (default: ask)")
 	helpRowW(&b, "--branch string", 22, "branch to check out (repository only)")
 	helpRowW(&b, "--destroy-on-exit", 22, "destroy the sandbox when the session ends")
-	helpRowW(&b, "--destroy-volume", 22, "delete the repository volume on exit (repository only)")
 	helpRowW(&b, "--keep", 22, "leave the sandbox running (the default)")
-	helpRowW(&b, "--attach string", 22, "attach to this sandbox instead of claiming one")
-	helpRowW(&b, "--api, --token", 22, "services address and token")
-	b.WriteString("\n" + bold("Keys (inside the shell):") + "\n")
+	helpRowW(&b, "--api, --token", 22, "Local services address and token")
+	for _, p := range newSandboxProviderRegistry(&workerOptions{}).Catalogue() {
+		flags := p.CreateFlags()
+		if len(flags) == 0 {
+			continue
+		}
+		b.WriteString("\n" + bold(p.Descriptor().Name+" flags:") + "\n")
+		for _, spec := range flags {
+			name := "--" + spec.Name
+			if !spec.Bool {
+				name += " string"
+			}
+			usage := spec.Usage
+			if spec.Default != "" {
+				usage += fmt.Sprintf(" (default %q)", spec.Default)
+			}
+			helpRowW(&b, name, 28, usage)
+		}
+	}
+	b.WriteString("\n" + bold("Keys (inside a Local shell):") + "\n")
 	b.WriteString("  ctrl+b c        new window        ctrl+b x    close window\n")
 	b.WriteString("  ctrl+b n/p      next/prev tab     ctrl+b z    zoom\n")
 	b.WriteString("  ctrl+b 1-9      jump to a tab     ctrl+b q    detach\n")

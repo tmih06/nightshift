@@ -138,18 +138,24 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `dialog` the shared widgets, and
   `fleet` what the TUI makes of the contract's types. `cmd/nightshift` is only
   a client: it opens the TUI by default, mirrors the lead tools with
-  `nsh workers`, and gives a Codespaces-style shell with
-  `nsh sbx new` (claim a sandbox or check out `owner/repo` and
-  attach its Herdr terminal — window tab bar on top, Herdr's ctrl+b
-  prefix chords (c new, n/p and 1-9 tabs, x close, z zoom, q detach);
-  detaching preserves the sandbox and every window and task in it,
-  `--destroy-on-exit` ends it instead), `sbx ls`, `sbx ssh`
-  (alias `attach`),
-  and `sbx stop` — the top-level `shell`/`ls`/`stop` spellings stay as
-  aliases, and `--help`/`help` (bare `nsh sbx` included) print usage at
-  every level; `sbx stop`/`ssh` with no name pick from the claimed
-  sandboxes interactively (stop then asks about the volume). Built as
-  `nsh`, it reads `nsh sbx …`.
+  `nsh workers`, and is the provider-aware sandbox gateway behind
+  `nsh sbx new`. Creation asks which provider to use unless
+  `--provider` names one. `Local` is the existing Kubernetes fleet: claim a
+  sandbox or check out `owner/repo`, then attach its Herdr terminal — window
+  tab bar on top, Herdr's ctrl+b prefix chords (c new, n/p and 1-9 tabs, x
+  close, z zoom, q detach); detaching preserves the sandbox and every window
+  and task in it, and `--destroy-on-exit` ends it instead. `GitHub
+  Codespaces` appears when the active `gh` login can manage codespaces;
+  creation, remaining prompts, and SSH are delegated to `gh`, while
+  `--destroy-on-exit` is refused because deleting a codespace can discard
+  unpushed work. Providers declare their own flags, which `sbx new` binds
+  dynamically and validates against the selected provider. `sbx ls`,
+  `sbx ssh` (alias `attach`), and `sbx stop` remain Local-fleet operations;
+  the top-level `shell`/`ls`/`stop` spellings stay as aliases, and
+  `--help`/`help` (bare `nsh sbx` included) print usage at every level.
+  `sbx stop`/`ssh` with no name pick from the claimed sandboxes
+  interactively (stop then asks about the volume). Built as `nsh`, it reads
+  `nsh sbx …`.
   It needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`); with
   neither it bootstraps the local cluster `NIGHTSHIFT_CONTEXT` names
   (default `kind-agent-sandbox`): reads the `nightshiftd-token` secret and
@@ -158,6 +164,12 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   (`k8s/nightshiftd.yaml`, `k8s/nightshiftd-setup.sh`). `NIGHTSHIFT_CONTEXT` picks the cluster,
   `NIGHTSHIFT_CONTEXT=-` means the one the services run in. The TUI logs
   through charm's log, never the standard one, which would draw over it.
+- `internal/sandbox/provider` is the terminal's sandbox-provider contract and
+  registry. Provider implementations declare capability detection, creation
+  flags, validation, creation, and attach behavior; `githubcodespaces` is the
+  first external implementation and delegates to the GitHub CLI. The Local
+  adapter stays in `cmd/nightshift` because its attach path is the terminal's
+  Herdr UI.
 - `internal/ghdash` is a vendored copy of
   [gh-dash](https://github.com/dlvhdr/gh-dash) (MIT), the GitHub tab.
   Its Go packages are copied with the import paths rewritten; see
@@ -185,6 +197,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   lead agent orchestrates worker agents through Nightshift.
   `docs/e2b-and-boat.md` compares the E2B sandbox platform and boat.dev, a
   hosted cloud-VM sandbox service, with Nightshift.
+  `docs/github-codespaces-provider.md` records the GitHub Codespaces provider
+  research and integration constraints.
 - `formal/` holds bounded formal models. `scripts/formal/` runs them;
   `formal/openhands-conversation-ownership` model-checks SandboxClaim
   ownership interleavings, and its operating instructions live in

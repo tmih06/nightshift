@@ -37,6 +37,7 @@ cmd/nightshift  the terminal UI: a client, it runs nothing else
 cmd/nightshift-auth  the login service: signs accounts in, renews, publishes
 internal/services/{cluster,session,accounts,checkout,runs,openhands,server,live,daemon,egress,auth}
 internal/tui/{app,dashboard,accountsview,threadview,repoview,dialog,fleet}
+internal/sandbox/provider  the terminal's provider contract, registry, and external providers
 ```
 
 Everything runs in the cluster, each part in its own pod: the services
@@ -51,10 +52,12 @@ can talk to several servers. Run one replica per cluster: what a server keeps in
 memory, the progress of running checkouts and its connections into sandboxes, is
 rebuilt from the cluster after a restart.
 
-Two things keep the halves apart. The terminal UI imports only `api/v1` and
-`api/client`, which `internal/architecture_test.go` enforces in both directions,
-and the HTTP layer imports nothing of the cluster, so the contract is the only
-thing they share.
+Two things keep the halves apart. For cluster access, the terminal reaches
+the services only through `api/v1` and `api/client`, which
+`internal/architecture_test.go` enforces in both directions, and the HTTP layer
+imports nothing of the cluster, so the contract is the only thing they share.
+External sandbox providers may use their own local CLIs, but no frontend may
+import the services.
 
 ## Sandbox fleet
 
@@ -159,6 +162,33 @@ release). `k8s/warmpool.sh` makes its template and pool from that directory,
 and both image workflows list their matrix from it.
 `TestEveryAgentHasAnImageAndAPool` and `TestWarmPoolIsWhatTheAgentsRender`
 fail until the three agree.
+
+## Provider-aware sandbox creation
+
+`nsh sbx new` is the provider-aware creation entrypoint. The contract lives in
+`internal/sandbox/provider`: each provider reports a picker descriptor,
+declares provider-specific create flags, probes whether its backend is
+configured, validates a provider-neutral `CreateRequest` plus its option bag,
+creates a sandbox, and owns the interactive attach. The terminal owns the
+picker, dynamic flag binding, rejection of flags another provider owns, and
+the shared preserve-or-cleanup ending.
+Availability probes run concurrently, so a slow external account does not delay
+the picker.
+
+`Local` is the existing Kubernetes fleet. Its adapter remains in
+`cmd/nightshift` because Local attach is the terminal's Herdr UI and because it
+reuses the lazy API bootstrap/port-forward; its behavior is unchanged. `GitHub
+Codespaces` is the first external provider, implemented in
+`internal/sandbox/provider/githubcodespaces`. It appears when
+`gh codespace list --limit 1` succeeds, delegates creation and SSH to `gh`, and
+leaves repository, machine, devcontainer, permission, key, and tunnel handling
+to the GitHub CLI. A codespace is preserved when SSH exits; Nightshift prints
+the provider-native `gh codespace ssh` and `gh codespace stop` commands.
+`--destroy-on-exit` is refused there because deletion can discard unpushed
+work. `sbx ls`, `sbx ssh`, and `sbx stop` still operate on the Local fleet;
+universal lifecycle commands can grow from the same provider contract later.
+`docs/github-codespaces-provider.md` records the research behind these
+boundaries.
 
 ## Pull request, issue, and repository volumes
 
