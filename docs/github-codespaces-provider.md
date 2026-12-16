@@ -110,7 +110,12 @@ Source: [Using GitHub Codespaces with GitHub CLI](https://docs.github.com/en/cod
    first two prompts.
 2. The first implementation should delegate provider-specific creation and
    SSH to `gh` rather than reimplementing tunneling, key management, machine
-   validation, or permission prompts.
+   validation, or permission prompts. Creation must keep stdin and stdout on
+   the real terminal: piping stdout to capture the printed name makes `gh`
+   report `failed to prompt: no terminal` as soon as a repository,
+   devcontainer, machine, or permission choice is needed. Nightshift instead
+   passes a random `--display-name` and reads the created machine name back
+   from `gh codespace list --json name,displayName`.
 3. `Available` after `gh codespace create` is enough to attempt SSH. Waiting
    for post-create setup is a separate choice and should not be mandatory.
 4. `stop` and `delete` must remain distinct. Nightshift's existing

@@ -7,9 +7,11 @@ package githubcodespaces
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -31,11 +33,12 @@ const (
 )
 
 // CLI is the piece of the GitHub CLI the provider uses. Output captures
-// stdout; Interactive and InteractiveOutput attach the user's terminal.
+// stdout for machine-readable queries; Interactive attaches the user's real
+// terminal so gh can own repository, devcontainer, machine, and permission
+// prompts.
 type CLI interface {
 	Output(ctx context.Context, args ...string) ([]byte, error)
 	Interactive(ctx context.Context, args ...string) error
-	InteractiveOutput(ctx context.Context, args ...string) (string, error)
 }
 
 // processCLI runs the real gh executable.
@@ -75,29 +78,19 @@ func (processCLI) Interactive(ctx context.Context, args ...string) error {
 	return nil
 }
 
-// InteractiveOutput attaches stdout to the user's terminal while copying it.
-// gh prints the created codespace's name as stdout's last line, after every
-// prompt and progress message.
-func (processCLI) InteractiveOutput(ctx context.Context, args ...string) (string, error) {
-	cmd := ghCommand(ctx, args...)
-	var out bytes.Buffer
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = io.MultiWriter(os.Stdout, &out)
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return out.String(), fmt.Errorf("gh %s: %w", strings.Join(args, " "), err)
-	}
-	return out.String(), nil
-}
-
 // Codespaces is the provider implementation. Tests can substitute CLI.
 type Codespaces struct {
-	cli CLI
+	cli         CLI
+	displayName func() (string, error)
 }
 
-func New() *Codespaces { return &Codespaces{cli: processCLI{}} }
+func New() *Codespaces {
+	return &Codespaces{cli: processCLI{}, displayName: nightshiftDisplayName}
+}
 
-func WithCLI(cli CLI) *Codespaces { return &Codespaces{cli: cli} }
+func WithCLI(cli CLI) *Codespaces {
+	return &Codespaces{cli: cli, displayName: nightshiftDisplayName}
+}
 
 func (p *Codespaces) Descriptor() provider.Descriptor {
 	return provider.Descriptor{
@@ -146,21 +139,56 @@ func (p *Codespaces) ValidateCreate(req *provider.CreateRequest) error {
 }
 
 func (p *Codespaces) Create(ctx context.Context, req *provider.CreateRequest) (*provider.Session, error) {
+	displayName, err := p.displayName()
+	if err != nil {
+		return nil, fmt.Errorf("name the codespace for lookup: %w", err)
+	}
+	args := append(createArgs(req), "--display-name", displayName)
 	createCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	out, err := p.cli.InteractiveOutput(createCtx, createArgs(req)...)
+	err = p.cli.Interactive(createCtx, args...)
 	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("create the codespace: %w", err)
 	}
-	name := lastOutputLine(out)
-	if name == "" {
-		return nil, errors.New("create the codespace: gh finished without printing its name")
+	name, err := p.createdName(ctx, req.Repository, displayName)
+	if err != nil {
+		return nil, err
 	}
 	return &provider.Session{
 		Name:         name,
 		ReattachHint: "gh codespace ssh -c " + name,
 		StopHint:     "gh codespace stop -c " + name,
 	}, nil
+}
+
+// createdName finds the machine name gh printed but did not expose to us.
+// Interactive creation keeps stdout attached to the terminal so gh's prompts
+// work; the random display name is the join key that finds the new codespace
+// without parsing terminal output or turning stdout back into a pipe.
+func (p *Codespaces) createdName(ctx context.Context, repository, displayName string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	args := []string{"codespace", "list", "--json", "name,displayName", "--limit", "100"}
+	if repository != "" {
+		args = append(args, "--repo", repository)
+	}
+	out, err := p.cli.Output(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("find the created codespace: %w", err)
+	}
+	var entries []struct {
+		Name        string `json:"name"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := json.Unmarshal(out, &entries); err != nil {
+		return "", fmt.Errorf("read the codespace list: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.DisplayName == displayName && entry.Name != "" {
+			return entry.Name, nil
+		}
+	}
+	return "", fmt.Errorf("find the created codespace: no codespace has display name %q", displayName)
 }
 
 func (p *Codespaces) Attach(ctx context.Context, session *provider.Session) (provider.AttachOutcome, error) {
@@ -207,12 +235,10 @@ func firstOutputLine(text string) string {
 	return ""
 }
 
-func lastOutputLine(text string) string {
-	last := ""
-	for line := range strings.Lines(text) {
-		if line = strings.TrimSpace(line); line != "" {
-			last = line
-		}
+func nightshiftDisplayName() (string, error) {
+	entropy := make([]byte, 8)
+	if _, err := rand.Read(entropy); err != nil {
+		return "", fmt.Errorf("read randomness: %w", err)
 	}
-	return last
+	return "nsh-" + hex.EncodeToString(entropy), nil
 }
