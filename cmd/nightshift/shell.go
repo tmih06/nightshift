@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmih06/nightshift/api/client"
 	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/sandbox/provider"
 )
 
 // defaultShellPool is the pool `nightshift shell` claims from when --pool
@@ -99,21 +100,31 @@ func dim(s string) string {
 	return "\x1b[2m" + s + "\x1b[0m"
 }
 
-// runShell is `nightshift shell`: claim a sandbox (or check a repository out
-// on its own volume) and attach its Herdr terminal over the terminal API,
-// tab bar and all. Detaching (ctrl+b q) or the shell ending leaves the sandbox
-// and every window in it running — --destroy-on-exit ends the sandbox
-// instead, and --attach joins one that already exists. The Codespace-shaped
-// command: no dashboard, no kubeconfig, just the API.
+func green(s string) string {
+	if !shellColor() {
+		return s
+	}
+	return "\x1b[32m" + s + "\x1b[0m"
+}
+
+// runShell is `nightshift sbx new`: pick a sandbox provider, create through
+// it, and attach. Local keeps the original behavior — claim a sandbox (or
+// check a repository out on its own volume) and attach its Herdr terminal,
+// tab bar and all. External providers own their own creation and attach
+// mechanisms. Detaching or ending a session preserves the sandbox unless a
+// provider supports --destroy-on-exit and the user asked for it.
 func runShell(o options, args []string) error {
 	fs, w := newShellFlags("shell", o)
+	registry := newSandboxProviderRegistry(w)
+	providerValues, err := registerProviderFlags(fs, registry.CreateFlags())
+	if err != nil {
+		return err
+	}
 	var so shellArgs
-	fs.StringVar(&so.pool, "pool", defaultShellPool, "warm pool to claim from")
+	fs.StringVar(&so.provider, "provider", "", "sandbox provider: local or github-codespaces")
 	fs.StringVar(&so.branch, "branch", "", "branch to check out (repository only)")
-	fs.StringVar(&so.attach, "attach", "", "attach to this sandbox instead of claiming one")
 	fs.BoolVar(&so.keep, "keep", false, "leave the sandbox running when the shell exits (the default)")
 	fs.BoolVar(&so.destroyOnExit, "destroy-on-exit", false, "destroy the sandbox when the shell session ends")
-	fs.BoolVar(&so.destroyVolume, "destroy-volume", false, "delete the repository volume when the shell exits")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
 		if helpRequested(err) {
@@ -121,6 +132,7 @@ func runShell(o options, args []string) error {
 		}
 		return err
 	}
+	so.options = suppliedOptions(fs, providerValues)
 	if err := so.parseRepo(positional); err != nil {
 		return err
 	}
@@ -129,28 +141,15 @@ func runShell(o options, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	api, stopForward, err := shellClient(ctx, w)
+	defer closeSandboxProviders(registry)
+	selected, cancelled, err := selectSandboxProvider(ctx, so.provider, registry)
 	if err != nil {
 		return err
 	}
-	defer stopForward()
-
-	sandbox, cleanup, err := so.setup(ctx, api)
-	if err != nil {
-		return err
+	if cancelled {
+		return printOut("cancelled\n")
 	}
-	return attachAndFinish(ctx, api, sandbox, cleanup)
-}
-
-// attachAndFinish attaches sandbox's terminal, runs the session, and ends
-// the sandbox afterwards when cleanup says to.
-func attachAndFinish(ctx context.Context, api *client.Client, sandbox string, cleanup func(context.Context) error) error {
-	term, err := shellTerminal(ctx, api, sandbox)
-	if err != nil {
-		return err
-	}
-	outcome := runShellTerminal(api, sandbox, term)
-	return finishShell(ctx, sandbox, cleanup, outcome)
+	return runProviderSandbox(ctx, registry, selected, so.createRequest())
 }
 
 // runSBX is `nightshift sbx`: the sandbox commands (new, ls, ssh, stop)
@@ -178,10 +177,12 @@ func runSBX(o options, args []string) error {
 func helpRequested(err error) bool { return errors.Is(err, flag.ErrHelp) }
 
 // runShellAttach is `nightshift sbx ssh SANDBOX` (alias attach): join a
-// sandbox that already exists (a kept claim, a checkout's) and leave it
-// standing when the shell exits. `nightshift sbx ls` names them.
+// sandbox that already exists through whichever provider owns it. `nightshift
+// sbx ls` names them.
 func runShellAttach(o options, args []string) error {
 	fs, w := newShellFlags("sbx ssh", o)
+	var providerName string
+	fs.StringVar(&providerName, "provider", "", "sandbox provider: local or github-codespaces")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
 		if helpRequested(err) {
@@ -190,49 +191,41 @@ func runShellAttach(o options, args []string) error {
 		return err
 	}
 	if len(positional) > 1 {
-		return errors.New("usage: nightshift sbx ssh [SANDBOX]")
-	}
-	if len(positional) == 0 {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return attachPicked(ctx, w)
+		return errors.New("usage: nightshift sbx ssh [SANDBOX] [--provider PROVIDER]")
 	}
 	if !isTerminal(os.Stdin) {
 		return errors.New("nightshift sbx ssh needs an interactive terminal")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	api, cleanup, err := shellClient(ctx, w)
+	registry := newSandboxProviderRegistry(w)
+	defer closeSandboxProviders(registry)
+	name := ""
+	if len(positional) == 1 {
+		name = positional[0]
+	}
+	entry, cancelled, err := selectSandboxEntry(ctx, registry, providerName, name, "SSH to which sandbox?")
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-	return attachAndFinish(ctx, api, positional[0], nil)
+	if message, done := sandboxSelectionEndMessage(entry, cancelled); done {
+		return printOut(message)
+	}
+	return attachProviderSandbox(ctx, entry)
 }
 
-// attachPicked is `sbx ssh` with no name: pick a sandbox from the
-// list with the arrow keys, then attach to it.
-func attachPicked(ctx context.Context, w *workerOptions) error {
-	api, cleanup, err := shellClient(ctx, w)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	pod, cancelled, err := pickSandbox(ctx, api, "SSH to which sandbox?")
-	if err != nil {
-		return err
-	}
-	if pod == nil {
-		return printOut("no claimed sandboxes\n")
-	}
-	if cancelled {
-		return printOut("cancelled\n")
-	}
-	return attachAndFinish(ctx, api, pod.Name, nil)
-}
-
-// shellArgs is what `nightshift shell` was asked for.
+// shellArgs is what `nightshift shell` was asked for. Provider-specific
+// flags stay in options; only provider-independent lifecycle fields are typed.
 type shellArgs struct {
+	provider, branch, repo string
+	keep, destroyOnExit    bool
+	options                map[string]string
+}
+
+// localCreateArgs is the Local provider's creation request after its option
+// bag is interpreted. The setup methods below predate the provider contract
+// and remain Local's implementation.
+type localCreateArgs struct {
 	pool, branch, attach, repo string
 	keep, destroyOnExit        bool
 	destroyVolume              bool
@@ -242,19 +235,13 @@ type shellArgs struct {
 // and shells ending preserve it and everything running in it by default;
 // --destroy-on-exit opts back into ending it, and --keep (kept for
 // compatibility) wins over that.
-func (so *shellArgs) destroysOnExit() bool { return so.destroyOnExit && !so.keep }
+func (lo *localCreateArgs) destroysOnExit() bool { return lo.destroyOnExit && !lo.keep }
 
 // parseRepo validates the positional arguments and reads the repository, if
 // any, out of them.
 func (so *shellArgs) parseRepo(positional []string) error {
 	if len(positional) > 1 {
-		return errors.New("usage: nightshift sbx new [--pool POOL] [--keep] [OWNER/REPO]")
-	}
-	if so.attach != "" && len(positional) > 0 {
-		return errors.New("sbx new --attach takes no repository (use sbx ssh SANDBOX)")
-	}
-	if so.destroyVolume && len(positional) == 0 {
-		return errors.New("--destroy-volume only applies to a repository checkout")
+		return errors.New("usage: nightshift sbx new [flags] [OWNER/REPO]")
 	}
 	if len(positional) == 0 {
 		return nil
@@ -269,74 +256,40 @@ func (so *shellArgs) parseRepo(positional []string) error {
 
 // setup puts the sandbox the shell attaches to in place and returns how to
 // end it afterwards (nil when it stays: --keep, or an attached sandbox).
-func (so *shellArgs) setup(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
+func (lo *localCreateArgs) setup(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
 	switch {
-	case so.attach != "":
-		return so.attach, nil, nil
-	case so.repo != "":
-		return so.setupCheckout(ctx, api)
+	case lo.attach != "":
+		return lo.attach, nil, nil
+	case lo.repo != "":
+		return lo.setupCheckout(ctx, api)
 	default:
-		return so.setupClaim(ctx, api)
+		return lo.setupClaim(ctx, api)
 	}
 }
 
-func (so *shellArgs) setupCheckout(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
-	sandbox, err = checkoutShellSandbox(ctx, api, so.repo, so.branch, so.pool)
+func (lo *localCreateArgs) setupCheckout(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
+	sandbox, err = checkoutShellSandbox(ctx, api, lo.repo, lo.branch, lo.pool)
 	if err != nil {
 		return "", nil, err
 	}
-	if !so.destroysOnExit() {
+	if !lo.destroysOnExit() {
 		return sandbox, nil, nil
 	}
-	cleanup = func(ctx context.Context) error { return api.DeleteSandbox(ctx, sandbox, so.destroyVolume) }
+	cleanup = func(ctx context.Context) error { return api.DeleteSandbox(ctx, sandbox, lo.destroyVolume) }
 	return sandbox, cleanup, nil
 }
 
-func (so *shellArgs) setupClaim(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
+func (lo *localCreateArgs) setupClaim(ctx context.Context, api *client.Client) (sandbox string, cleanup func(context.Context) error, err error) {
 	var claimName string
-	sandbox, claimName, err = claimShellSandbox(ctx, api, so.pool)
+	sandbox, claimName, err = claimShellSandbox(ctx, api, lo.pool)
 	if err != nil {
 		return "", nil, err
 	}
-	if !so.destroysOnExit() {
+	if !lo.destroysOnExit() {
 		return sandbox, nil, nil
 	}
 	cleanup = func(ctx context.Context) error { return api.DeleteClaim(ctx, claimName) }
 	return sandbox, cleanup, nil
-}
-
-// finishShell ends the sandbox a shell session created, when cleanup is
-// set, and joins its error with the session's. Cleanup runs on a context
-// the session's cancellation cannot reach: the user may have interrupted
-// the session, and the sandbox still has to go. Without cleanup the
-// sandbox and every window in it keep running — detaching (or the shell
-// ending) only ends this session, and says how to rejoin or stop it.
-func finishShell(ctx context.Context, sandbox string, cleanup func(context.Context) error, outcome shellOutcome) error {
-	// Detaching always preserves: it is the user saying "leave it running",
-	// even under --destroy-on-exit.
-	if outcome.detached && outcome.err == nil {
-		return sayf("detached from %s — it keeps running.\n  SSH back: nsh sbx ssh %s\n  Stop:     nsh sbx stop %s\n",
-			bold(sandbox), bold(sandbox), bold(sandbox))
-	}
-	if cleanup != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if err := cleanup(ctx); err != nil {
-			return errors.Join(outcome.err, fmt.Errorf("end the sandbox: %w", err))
-		}
-		if outcome.err != nil {
-			return outcome.err
-		}
-		return sayf("✓ destroyed %s\n", bold(sandbox))
-	}
-	if outcome.err != nil {
-		return outcome.err
-	}
-	if outcome.ended {
-		return sayf("shell ended; %s keeps running.\n  SSH back: nsh sbx ssh %s\n  Stop:     nsh sbx stop %s\n",
-			bold(sandbox), bold(sandbox), bold(sandbox))
-	}
-	return nil
 }
 
 // claimShellSandbox claims a sandbox from pool and waits for one to adopt.
@@ -484,6 +437,8 @@ func shellTerminal(ctx context.Context, api *client.Client, sandbox string) (str
 
 func runShellList(o options, args []string) error {
 	fs, w := newShellFlags("ls", o)
+	var providerName string
+	fs.StringVar(&providerName, "provider", "", "sandbox provider: local or github-codespaces")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
 		if helpRequested(err) {
@@ -492,61 +447,76 @@ func runShellList(o options, args []string) error {
 		return err
 	}
 	if len(positional) != 0 {
-		return errors.New("usage: nightshift sbx ls")
+		return errors.New("usage: nightshift sbx ls [--provider PROVIDER]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	api, cleanup, err := shellClient(ctx, w)
+	registry := newSandboxProviderRegistry(w)
+	defer closeSandboxProviders(registry)
+	result, err := listProviderSandboxes(ctx, registry, providerName)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-	fleet, err := api.Fleet(ctx)
-	if err != nil {
-		return fmt.Errorf("list the sandboxes: %w", err)
+	if err := providerListFailure(result); err != nil {
+		return err
 	}
-	claimed := claimedPods(&fleet)
-	if len(claimed) == 0 {
-		return printOut("no claimed sandboxes\n")
+	if len(result.Entries) == 0 {
+		if err := printOut("no sandboxes\n"); err != nil {
+			return err
+		}
+		return printListWarnings(result.Errors)
 	}
-	return printOut(sandboxLines(claimed))
+	if err := printOut(sandboxEntryLines(result.Entries)); err != nil {
+		return err
+	}
+	return printListWarnings(result.Errors)
 }
 
-// sandboxLines is the claimed sandboxes as an aligned table with a
-// header: name first (what attach and stop take), then template and
-// phase dimmed, then what a volume keeps.
-func sandboxLines(pods []v1.Pod) string {
-	nameW, tmplW, phaseW := 0, 0, 0
-	for i := range pods {
-		nameW = max(nameW, ansi.StringWidth(pods[i].Name))
-		tmplW = max(tmplW, ansi.StringWidth(pods[i].Template))
-		phaseW = max(phaseW, ansi.StringWidth(pods[i].Phase))
+func printListWarnings(errs []error) error {
+	for _, err := range errs {
+		if _, writeErr := fmt.Fprintf(os.Stderr, "warning: %v\n", err); writeErr != nil {
+			return fmt.Errorf("write the provider warning: %w", writeErr)
+		}
+	}
+	return nil
+}
+
+// sandboxEntryLines is the merged provider catalogue as an aligned table:
+// provider first so every actionable name has an owner, then the generic
+// template/state/target fields each provider maps from its native API.
+func sandboxEntryLines(entries []provider.SandboxEntry) string {
+	providerW, nameW, tmplW, phaseW := 0, 0, 0, 0
+	for i := range entries {
+		providerW = max(providerW, ansi.StringWidth(entries[i].Provider.Descriptor().Name))
+		nameW = max(nameW, ansi.StringWidth(entries[i].Sandbox.Name))
+		tmplW = max(tmplW, ansi.StringWidth(entries[i].Sandbox.Template))
+		phaseW = max(phaseW, ansi.StringWidth(entries[i].Sandbox.Phase))
 	}
 	var out strings.Builder
 	header := []string{
+		dim(padRight("PROVIDER", providerW)),
 		dim(padRight("NAME", nameW)),
 		dim(padRight("TEMPLATE", tmplW)),
 		dim(padRight("PHASE", phaseW)),
 		dim("TARGET"),
 	}
 	out.WriteString(strings.Join(header, "  ") + "\n")
-	for i := range pods {
-		out.WriteString(sandboxLine(&pods[i], nameW, tmplW, phaseW))
+	for i := range entries {
+		out.WriteString(sandboxEntryLine(&entries[i], providerW, nameW, tmplW, phaseW))
 		out.WriteByte('\n')
 	}
 	return out.String()
 }
 
-func sandboxLine(p *v1.Pod, nameW, tmplW, phaseW int) string {
-	fields := []string{bold(padRight(p.Name, nameW))}
-	if p.Template != "" {
-		fields = append(fields, dim(padRight(p.Template, tmplW)))
+func sandboxEntryLine(entry *provider.SandboxEntry, providerW, nameW, tmplW, phaseW int) string {
+	fields := []string{
+		dim(padRight(entry.Provider.Descriptor().Name, providerW)),
+		bold(padRight(entry.Sandbox.Name, nameW)),
+		dim(padRight(entry.Sandbox.Template, tmplW)),
+		dim(padRight(entry.Sandbox.Phase, phaseW)),
 	}
-	if p.Phase != "" {
-		fields = append(fields, dim(padRight(p.Phase, phaseW)))
-	}
-	if p.Target != nil {
-		fields = append(fields, targetText(p.Target))
+	if entry.Sandbox.Target != "" {
+		fields = append(fields, entry.Sandbox.Target)
 	}
 	return strings.Join(fields, "  ")
 }
@@ -578,8 +548,13 @@ func targetText(t *v1.Target) string {
 
 func runShellStop(o options, args []string) error {
 	fs, w := newShellFlags("stop", o)
-	var destroyVolume bool
-	fs.BoolVar(&destroyVolume, "destroy-volume", false, "delete the sandbox's volume too")
+	registry := newSandboxProviderRegistry(w)
+	providerValues, err := registerProviderFlags(fs, registry.StopFlags())
+	if err != nil {
+		return err
+	}
+	var providerName string
+	fs.StringVar(&providerName, "provider", "", "sandbox provider: local or github-codespaces")
 	positional, err := splitWorkerArgs(fs, args)
 	if err != nil {
 		if helpRequested(err) {
@@ -588,91 +563,40 @@ func runShellStop(o options, args []string) error {
 		return err
 	}
 	if len(positional) > 1 {
-		return errors.New("usage: nightshift sbx stop [SANDBOX] [--destroy-volume]")
+		return errors.New("usage: nightshift sbx stop [SANDBOX] [--provider PROVIDER] [--destroy-volume]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	api, cleanup, err := shellClient(ctx, w)
+	defer closeSandboxProviders(registry)
+	name := ""
+	if len(positional) == 1 {
+		name = positional[0]
+	}
+	entry, cancelled, err := selectSandboxEntry(ctx, registry, providerName, name, "Stop which sandbox?")
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-	if len(positional) == 0 {
-		return stopPicked(ctx, api, destroyVolume)
+	if message, done := sandboxSelectionEndMessage(entry, cancelled); done {
+		return printOut(message)
 	}
-	fleet, err := api.Fleet(ctx)
-	if err != nil {
-		return fmt.Errorf("list the sandboxes: %w", err)
-	}
-	name := positional[0]
-	pod := findSandboxPod(&fleet, name)
-	if pod == nil {
-		return fmt.Errorf("unknown sandbox %q (try: nightshift sbx ls)", name)
-	}
-	return stopAndSay(ctx, api, pod, destroyVolume)
+	return stopProviderSandbox(ctx, registry, entry, &provider.StopRequest{Options: suppliedOptions(fs, providerValues), Interactive: name == ""})
 }
 
-// stopPicked is `sbx stop` with no name: pick a sandbox from the list
-// with the arrow keys, ask about its volume when it has one, then stop it.
-func stopPicked(ctx context.Context, api *client.Client, destroyVolume bool) error {
-	pod, cancelled, err := pickSandbox(ctx, api, "Stop which sandbox?")
-	if err != nil {
-		return err
+func stopProviderSandbox(ctx context.Context, registry *provider.Registry, entry *provider.SandboxEntry, req *provider.StopRequest) error {
+	stopper, ok := entry.Provider.(provider.Stopper)
+	if !ok {
+		return fmt.Errorf("%s does not support stopping sandboxes", entry.Provider.Descriptor().Name)
 	}
-	if pod == nil {
-		return printOut("no claimed sandboxes\n")
+	if err := registry.ValidateStop(entry.Provider, req); err != nil {
+		return fmt.Errorf("validate the stop request: %w", err)
 	}
-	if cancelled {
-		return printOut("cancelled\n")
-	}
-	if pod.Volume != "" && !destroyVolume {
-		yes, cancelled, err := pickConfirm(fmt.Sprintf("Delete volume %s (its clone and unpushed work)?", pod.Volume))
-		if err != nil {
-			return err
-		}
-		if cancelled {
+	if err := stopper.Stop(ctx, &entry.Sandbox, req); err != nil {
+		if errors.Is(err, provider.ErrUserCancelled) {
 			return printOut("cancelled\n")
 		}
-		destroyVolume = yes
+		return fmt.Errorf("stop %s: %w", entry.Sandbox.Name, err)
 	}
-	return stopAndSay(ctx, api, pod, destroyVolume)
-}
-
-func stopAndSay(ctx context.Context, api *client.Client, pod *v1.Pod, destroyVolume bool) error {
-	if err := stopSandboxPod(ctx, api, pod, destroyVolume); err != nil {
-		return err
-	}
-	return printOut("✓ stopped " + bold(pod.Name) + "\n")
-}
-
-// findSandboxPod is the fleet pod named name — by its pod name, or by the
-// claim that keeps it.
-func findSandboxPod(fleet *v1.Fleet, name string) *v1.Pod {
-	for i := range fleet.Pods {
-		p := &fleet.Pods[i]
-		if p.Name == name || (p.Owner.Kind == "SandboxClaim" && p.Owner.Name == name) {
-			return p
-		}
-	}
-	return nil
-}
-
-// stopSandboxPod ends one claimed sandbox: its claim when a claim keeps it,
-// the sandbox itself (and its volume when asked) for a checkout's.
-func stopSandboxPod(ctx context.Context, api *client.Client, pod *v1.Pod, destroyVolume bool) error {
-	switch {
-	case pod.Owner.Kind == "SandboxClaim":
-		if err := api.DeleteClaim(ctx, pod.Owner.Name); err != nil {
-			return fmt.Errorf("stop %s: %w", pod.Name, err)
-		}
-	case pod.Volume != "":
-		if err := api.DeleteSandbox(ctx, pod.Name, destroyVolume); err != nil {
-			return fmt.Errorf("stop %s: %w", pod.Name, err)
-		}
-	default:
-		return fmt.Errorf("%s is not a claimed sandbox (role %s); nothing to stop", pod.Name, pod.Role)
-	}
-	return nil
+	return printOut("✓ stopped " + bold(entry.Sandbox.Name) + "\n")
 }
 
 // --- the attached terminal ---
@@ -763,7 +687,7 @@ type shellOutcome struct {
 
 func runShellTerminal(api *client.Client, sandbox, addr string) shellOutcome {
 	m := &shellModel{api: api, sandbox: sandbox, addr: addr, cache: map[string][]string{}, cursorHide: true}
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	if _, err := newCLIProgram(m).Run(); err != nil {
 		return shellOutcome{detached: m.detached, ended: m.ended, err: fmt.Errorf("shell: %w", err)}
 	}
 	return shellOutcome{detached: m.detached, ended: m.ended, err: m.err}

@@ -93,10 +93,10 @@ func sbxHelpText() string {
 	b.WriteString(bold("Usage:") + "\n")
 	b.WriteString("  nsh sbx <command> [flags]\n\n")
 	b.WriteString(bold("Commands:") + "\n")
-	helpRow(&b, "new", "Claim a sandbox and attach its shell (default pool: base)")
-	helpRow(&b, "ls", "List your claimed sandboxes")
-	helpRow(&b, cmdSSH, "SSH to a sandbox's Herdr windows (alias: attach)")
-	helpRow(&b, cmdStop, "End a sandbox")
+	helpRow(&b, "new", "Create a sandbox and attach its shell")
+	helpRow(&b, "ls", "List sandboxes across providers")
+	helpRow(&b, cmdSSH, "SSH to a sandbox (alias: attach)")
+	helpRow(&b, cmdStop, "Stop a sandbox")
 	b.WriteString("\n" + bold("Examples:") + "\n")
 	b.WriteString("  nsh sbx new\n")
 	b.WriteString("  nsh sbx new owner/repo --branch feat/x\n")
@@ -111,19 +111,37 @@ func printSBXNewHelp() error { return printOut(sbxNewHelpText()) }
 func sbxNewHelpText() string {
 	var b strings.Builder
 	b.WriteString(bold("Usage:") + " nsh sbx new [flags] [OWNER/REPO]\n\n")
-	b.WriteString("Claim a sandbox from a warm pool — or check out a repository\n")
-	b.WriteString("on its own volume — and attach its Herdr terminal. Detaching\n")
-	b.WriteString("leaves the sandbox and every window running; rejoin with\n")
-	b.WriteString("nsh sbx ssh, end it with nsh sbx stop.\n\n")
+	b.WriteString("Pick a sandbox provider, then create and enter its shell. Local\n")
+	b.WriteString("claims a warm Kubernetes sandbox or checks a repository out on its\n")
+	b.WriteString("own volume. GitHub Codespaces appears when the active gh login can\n")
+	b.WriteString("manage codespaces; Nightshift chooses the repository default branch,\n")
+	b.WriteString("first available machine, repository devcontainer, and default\n")
+	b.WriteString("permissions unless a flag overrides them, then gh opens SSH.\n\n")
 	b.WriteString(bold("Flags:") + "\n")
-	helpRowW(&b, "--pool string", 22, "warm pool to claim from (default \"base-pool\")")
+	helpRowW(&b, "--provider string", 22, "provider ID (default: ask)")
 	helpRowW(&b, "--branch string", 22, "branch to check out (repository only)")
 	helpRowW(&b, "--destroy-on-exit", 22, "destroy the sandbox when the session ends")
-	helpRowW(&b, "--destroy-volume", 22, "delete the repository volume on exit (repository only)")
 	helpRowW(&b, "--keep", 22, "leave the sandbox running (the default)")
-	helpRowW(&b, "--attach string", 22, "attach to this sandbox instead of claiming one")
-	helpRowW(&b, "--api, --token", 22, "services address and token")
-	b.WriteString("\n" + bold("Keys (inside the shell):") + "\n")
+	helpRowW(&b, "--api, --token", 22, "Local services address and token")
+	for _, p := range newSandboxProviderRegistry(&workerOptions{}).Catalogue() {
+		flags := p.CreateFlags()
+		if len(flags) == 0 {
+			continue
+		}
+		b.WriteString("\n" + bold(p.Descriptor().Name+" flags:") + "\n")
+		for _, spec := range flags {
+			name := "--" + spec.Name
+			if !spec.Bool {
+				name += " string"
+			}
+			usage := spec.Usage
+			if spec.Default != "" {
+				usage += fmt.Sprintf(" (default %q)", spec.Default)
+			}
+			helpRowW(&b, name, 28, usage)
+		}
+	}
+	b.WriteString("\n" + bold("Keys (inside a Local shell):") + "\n")
 	b.WriteString("  ctrl+b c        new window        ctrl+b x    close window\n")
 	b.WriteString("  ctrl+b n/p      next/prev tab     ctrl+b z    zoom\n")
 	b.WriteString("  ctrl+b 1-9      jump to a tab     ctrl+b q    detach\n")
@@ -131,22 +149,23 @@ func sbxNewHelpText() string {
 }
 
 func sbxListHelpText() string {
-	return bold("Usage:") + " nsh sbx ls [flags]\n\n" +
-		"List your claimed sandboxes: name, template, phase, and the\n" +
-		"repository a volume keeps. Names here are what ssh and\n" +
-		"stop take.\n"
+	return bold("Usage:") + " nsh sbx ls [--provider PROVIDER]\n\n" +
+		"List sandboxes across every provider Nightshift can reach. The\n" +
+		"provider, name, template/machine, state, and target are shown;\n" +
+		"names here are what ssh and stop take.\n"
 }
 
 func sbxAttachHelpText() string {
-	return bold("Usage:") + " nsh sbx ssh SANDBOX\n\n" +
-		"Reattach to a sandbox's Herdr windows. Everything running\n" +
-		"in them is still running.\n"
+	return bold("Usage:") + " nsh sbx ssh [SANDBOX] [--provider PROVIDER]\n\n" +
+		"Reattach to a sandbox through the provider that owns it. Local\n" +
+		"opens its Herdr windows; GitHub Codespaces opens gh's SSH session.\n"
 }
 
 func sbxStopHelpText() string {
-	return bold("Usage:") + " nsh sbx stop SANDBOX [--destroy-volume]\n\n" +
-		"End a claimed sandbox, by pod name or claim name. Its\n" +
-		"volume is kept unless --destroy-volume is given.\n"
+	return bold("Usage:") + " nsh sbx stop [SANDBOX] [--provider PROVIDER] [--destroy-volume]\n\n" +
+		"Stop a sandbox through the provider that owns it. Local accepts\n" +
+		"a pod or claim name and keeps its volume unless --destroy-volume\n" +
+		"is given. Codespaces are stopped, not deleted.\n"
 }
 
 func workersHelpText() string {
