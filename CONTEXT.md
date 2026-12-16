@@ -149,7 +149,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   creation, remaining prompts, and SSH are delegated to `gh`, while
   `--destroy-on-exit` is refused because deleting a codespace can discard
   unpushed work. Providers declare their own flags, which `sbx new` binds
-  dynamically and validates against the selected provider. `sbx ls`,
+  dynamically and validates against the selected provider. Every provider in
+  the picker carries a green health tick because it passed its live probe.
+  `sbx ls`,
   `sbx ssh` (alias `attach`), and `sbx stop` remain Local-fleet operations;
   the top-level `shell`/`ls`/`stop` spellings stay as aliases, and
   `--help`/`help` (bare `nsh sbx` included) print usage at every level.

@@ -135,8 +135,10 @@ Picks a provider, creates a sandbox through it, and attaches. `nsh shell` is
 an alias for this command. With more than one provider configured, or even
 with only Local available, the arrow-key picker asks where to create the
 sandbox (`up`/`down` or `k`/`j` move, `enter` selects, `esc`, `ctrl+c`, or
-`q` cancels). `--provider local`, `--provider github-codespaces`, or the
-aliases `github`, `codespace`, and `codespaces` skip the picker.
+`q` cancels). Every listed provider carries a green `✓`: it passed that
+provider's live health probe while the picker was built. `--provider local`,
+`--provider github-codespaces`, or the aliases `github`, `codespace`, and
+`codespaces` skip the picker.
 
 Provider-independent flags:
 

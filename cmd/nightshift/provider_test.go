@@ -130,8 +130,12 @@ func TestProviderPickerModelKeys(t *testing.T) {
 	if !asProviderPicker(t, next).cancelled {
 		t.Error("esc did not cancel the provider picker")
 	}
-	if view := m.View().Content; !strings.Contains(view, "Create a sandbox where?") || !strings.Contains(view, "GitHub Codespaces") {
+	view := m.View().Content
+	if !strings.Contains(view, "Create a sandbox where?") || !strings.Contains(view, "GitHub Codespaces") {
 		t.Errorf("view = %q, want the picker title and provider", view)
+	}
+	if !strings.Contains(view, "✓ Local") || !strings.Contains(view, "✓ "+bold("GitHub Codespaces")) {
+		t.Errorf("view = %q, want a health tick on the left of every provider", view)
 	}
 }
 

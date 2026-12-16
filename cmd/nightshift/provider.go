@@ -156,7 +156,7 @@ func (m *providerPickerModel) View() tea.View {
 			marker = "› "
 			name = bold(name)
 		}
-		b.WriteString(marker + name + "  " + dim(descriptor.Detail) + "\n")
+		b.WriteString(marker + green("✓") + " " + name + "  " + dim(descriptor.Detail) + "\n")
 	}
 	b.WriteString("\n" + dim("↑/↓ move · enter select · esc cancel") + "\n")
 	return tea.NewView(b.String())
