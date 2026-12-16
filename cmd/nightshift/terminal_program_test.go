@@ -74,7 +74,8 @@ func TestKittySequenceFilterWriteErrorsAreWrapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &kittySequenceFilter{File: file}
-	n, err := w.Write([]byte("output"))
+	input := []byte("output")
+	n, err := w.Write(input)
 	if err == nil || n != 0 {
 		t.Fatalf("Write = %d/%v, want 0/error", n, err)
 	}

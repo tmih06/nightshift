@@ -3,6 +3,7 @@ package githubcodespaces
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -10,6 +11,36 @@ import (
 
 	"github.com/tmih06/nightshift/internal/sandbox/provider"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("NIGHTSHIFT_FAKE_GH") == "1" {
+		os.Exit(fakeGHMain())
+	}
+	os.Exit(m.Run())
+}
+
+func fakeGHMain() int {
+	switch os.Args[1] {
+	case "probe":
+		if _, err := fmt.Fprint(os.Stdout, "probe-out"); err != nil {
+			return 10
+		}
+		return 0
+	case "fail-detail":
+		if _, err := fmt.Fprint(os.Stderr, "first problem\nsecond problem\n"); err != nil {
+			return 10
+		}
+		return 7
+	case "fail-quiet":
+		return 7
+	case "interactive-ok":
+		return 0
+	case "interactive-fail":
+		return 8
+	default:
+		return 9
+	}
+}
 
 type call struct {
 	kind string
@@ -193,21 +224,15 @@ func TestAttachOpensGHSSH(t *testing.T) {
 
 func TestProcessCLIOutputAndInteractiveUseTheGHExecutable(t *testing.T) {
 	dir := t.TempDir()
-	script := `#!/bin/sh
-case "$1" in
-  probe) printf 'probe-out' ; exit 0 ;;
-  fail-detail) printf 'first problem\nsecond problem\n' >&2; exit 7 ;;
-  fail-quiet) exit 7 ;;
-  interactive-ok) exit 0 ;;
-  interactive-fail) exit 8 ;;
-  *) exit 9 ;;
-esac
-`
-	path := dir + "/gh"
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(executable, dir+"/gh"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("NIGHTSHIFT_FAKE_GH", "1")
 
 	cli := processCLI{}
 	out, err := cli.Output(context.Background(), "probe")
