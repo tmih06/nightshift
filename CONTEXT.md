@@ -185,6 +185,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   lead agent orchestrates worker agents through Nightshift.
   `docs/e2b-and-boat.md` compares the E2B sandbox platform and boat.dev, a
   hosted cloud-VM sandbox service, with Nightshift.
+- `formal/` holds bounded formal models. `scripts/formal/` runs them;
+  `formal/openhands-conversation-ownership` model-checks SandboxClaim
+  ownership interleavings, and its operating instructions live in
+  `.agents/skills/verify-openhands-conversation-ownership`.
 - `scripts/quality/`, `.golangci.yml`, and `.semgrep/` are the quality gate,
   run with `make gate` locally, by the agent Stop hook in
   `.agents/settings.json`, and in `.github/workflows/quality-gate.yml`.
