@@ -1,3 +1,10 @@
 /.pi/
 /.tools/
 /nsh
+
+# Vendored OpenHands Canvas build artifacts
+node_modules/
+web/openhands-canvas/build/
+web/openhands-canvas/src/i18n/declaration.ts
+web/openhands-canvas/.react-router/
+web/openhands-canvas/.vite/

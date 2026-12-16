@@ -1,0 +1,5 @@
+.git
+.tools
+node_modules
+web/openhands-canvas/node_modules
+web/openhands-canvas/build

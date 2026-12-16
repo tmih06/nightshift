@@ -14,3 +14,7 @@ Third-party vendored components:
   MIT License, Copyright (c) 2025 Dolev Hadar (internal/ghdash/LICENSE.txt).
 - internal/zenocto: zen-octo (https://github.com/praxis-labs-io/zen-octo),
   MIT License, Copyright (c) 2026 Drew White (internal/zenocto/LICENSE).
+- web/openhands-canvas: OpenHands Agent Canvas
+  (https://github.com/OpenHands/OpenHands), MIT License,
+  Copyright (c) 2025 OpenHands contributors
+  (web/openhands-canvas/LICENSE).

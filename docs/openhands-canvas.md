@@ -1,10 +1,16 @@
 # OpenHands Canvas on Nightshift
 
-Nightshift can serve the upstream OpenHands Agent Canvas while Nightshift owns
-the sandboxes underneath it. Canvas is not forked: `k8s/openhands.yaml` runs
-the pinned upstream `ghcr.io/openhands/agent-canvas:1.54.0` image as a static
-frontend and reverse proxy. Its API, runtime, and socket routes point at
-`nightshiftd`, which implements the Agent Server-compatible control plane.
+Nightshift serves the MIT-licensed OpenHands Agent Canvas while Nightshift
+owns the sandboxes underneath it. The Canvas source is vendored in
+`web/openhands-canvas` so it can be customized here; provenance and the
+upstream license live in that directory. `images/openhands-canvas/Dockerfile`
+builds it into Nightshift's own static frontend and reverse-proxy image, and
+`k8s/openhands-setup.sh` builds and loads `nightshift-openhands-canvas:local`
+on kind. Outside kind it uses
+`ghcr.io/tmih06/nightshift-openhands-canvas:latest` unless `CANVAS_IMAGE`
+names another image; `CANVAS_BUILD=1` builds and pushes that image locally.
+Its API, runtime, and socket routes point at `nightshiftd`, which implements
+the Agent Server-compatible control plane.
 
 ## Run it
 
@@ -91,9 +97,10 @@ and `/api/acp/models`; an explicitly custom command is left untouched.
 
 ## Scope and limits
 
-- The integration uses the MIT-licensed Agent Canvas and Agent Server images.
-  It does not use OpenHands Cloud or Enterprise code, accounts, organizations,
-  billing, hosted automation, or the automation service.
+- The integration uses the MIT-licensed Agent Canvas source and the pinned
+  upstream Agent Server image. It does not use OpenHands Cloud or Enterprise
+  code, accounts, organizations, billing, hosted automation, or the
+  automation service.
 - Control-plane state is pod-local. Replacing the control sandbox loses
   settings and profiles that have not been copied into an existing
   conversation sandbox. Durable OpenHands profile storage is future work.

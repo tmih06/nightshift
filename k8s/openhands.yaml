@@ -176,7 +176,7 @@ spec:
     spec:
       containers:
       - name: canvas
-        image: ghcr.io/openhands/agent-canvas:1.54.0
+        image: ghcr.io/tmih06/nightshift-openhands-canvas:latest
         imagePullPolicy: IfNotPresent
         command:
         - node

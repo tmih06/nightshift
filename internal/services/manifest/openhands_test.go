@@ -129,7 +129,7 @@ func TestOpenHandsCanvasIsAStaticFrontendProxiedToNightshiftd(t *testing.T) {
 		t.Fatalf("canvas containers: %+v", dep.Spec.Template.Spec.Containers)
 	}
 	c := dep.Spec.Template.Spec.Containers[0]
-	if c.Image != "ghcr.io/openhands/agent-canvas:1.54.0" {
+	if c.Image != "ghcr.io/tmih06/nightshift-openhands-canvas:latest" {
 		t.Errorf("canvas image = %q", c.Image)
 	}
 	command := strings.Join(c.Command, "\n")
