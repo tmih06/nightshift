@@ -51,12 +51,35 @@ type fakeCLI struct {
 	calls       []call
 	output      []byte
 	outputErr   error
+	outputFor   func(args []string) ([]byte, error)
 	interactive error
 }
 
 func (f *fakeCLI) Output(_ context.Context, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, call{kind: "output", args: append([]string(nil), args...)})
+	if f.outputFor != nil {
+		return f.outputFor(args)
+	}
 	return f.output, f.outputErr
+}
+
+func defaultingOutputs(codespaces string) func(args []string) ([]byte, error) {
+	return func(args []string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "api" {
+			switch {
+			case strings.Contains(args[1], "/codespaces/devcontainers"):
+				return []byte(`{"devcontainers":[{"path":".devcontainer/devcontainer.json"}]}`), nil
+			case strings.Contains(args[1], "/codespaces/machines"):
+				return []byte(`{"machines":[{"name":"basicLinux32gb"}]}`), nil
+			default:
+				return []byte(`{"id":123,"default_branch":"main"}`), nil
+			}
+		}
+		if len(args) >= 2 && args[0] == "codespace" && args[1] == "list" {
+			return []byte(codespaces), nil
+		}
+		return nil, errors.New("unexpected gh api query")
+	}
 }
 
 func (f *fakeCLI) Interactive(_ context.Context, args ...string) error {
@@ -145,7 +168,7 @@ func TestCreateBuildsTheCodespaceAndReturnsNativeHints(t *testing.T) {
 		"--devcontainer-path", ".devcontainer/devcontainer.json",
 		"--idle-timeout", "30m",
 		"--retention-period", "72h",
-		"--display-name", "nsh-test",
+		"--display-name", "nsh-test", "--default-permissions",
 	}
 	wantList := []string{
 		"codespace", "list", "--json", "name,displayName", "--limit", "100", "--repo", "octocat/demo",
@@ -168,25 +191,60 @@ func TestCreateBuildsTheCodespaceAndReturnsNativeHints(t *testing.T) {
 	}
 }
 
-func TestCreateDefaultsToInteractiveSelectionWithoutARepository(t *testing.T) {
-	cli := &fakeCLI{output: []byte(`[{"name":"named-space","displayName":"nsh-test"}]`)}
+func TestCreatePromptsOnceForRepositoryThenOwnsTheDefaults(t *testing.T) {
+	defaults := defaultingOutputs(`[{"name":"named-space","displayName":"nsh-test"}]`)
+	cli := &fakeCLI{outputFor: func(args []string) ([]byte, error) {
+		if args[0] == "repo" {
+			return nil, errors.New("not a repository")
+		}
+		return defaults(args)
+	}}
 	p := WithCLI(cli)
 	p.displayName = func() (string, error) { return "nsh-test", nil }
+	p.repositoryPrompt = func() (string, error) { return "octocat/demo", nil }
 	if _, err := p.Create(context.Background(), &provider.CreateRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	wantCreate := []string{"codespace", "create", "--display-name", "nsh-test"}
-	wantList := []string{"codespace", "list", "--json", "name,displayName", "--limit", "100"}
-	if len(cli.calls) != 2 || !reflect.DeepEqual(cli.calls[0].args, wantCreate) {
-		t.Errorf("create call = %+v, want just %v", cli.calls, wantCreate)
+	wantCreate := []string{
+		"codespace", "create",
+		"--repo", "octocat/demo",
+		"--branch", "main",
+		"--machine", "basicLinux32gb",
+		"--devcontainer-path", ".devcontainer/devcontainer.json",
+		"--display-name", "nsh-test", "--default-permissions",
 	}
-	if !reflect.DeepEqual(cli.calls[1].args, wantList) {
-		t.Errorf("lookup call = %+v, want unfiltered list %v", cli.calls[1], wantList)
+	var create []string
+	for _, got := range cli.calls {
+		if got.kind == "interactive" {
+			create = got.args
+		}
+	}
+	if !reflect.DeepEqual(create, wantCreate) {
+		t.Errorf("create args = %v, want Nightshift-owned defaults %v; all calls %+v", create, wantCreate, cli.calls)
+	}
+	for _, fragment := range []string{"repos/octocat/demo", "codespaces/devcontainers", "codespaces/machines"} {
+		found := false
+		for _, got := range cli.calls {
+			if got.kind == "output" && len(got.args) > 1 && strings.Contains(strings.Join(got.args, " "), fragment) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("calls = %+v, want a metadata query containing %q", cli.calls, fragment)
+		}
+	}
+	for _, got := range cli.calls {
+		joined := strings.Join(got.args, " ")
+		if strings.Contains(joined, "codespaces/devcontainers") || strings.Contains(joined, "codespaces/machines") {
+			if !strings.Contains(joined, "--method GET") {
+				t.Errorf("metadata query %v lacks --method GET; gh would POST the parameters", got.args)
+			}
+		}
 	}
 }
 
 func TestCreateRequiresALookupMatch(t *testing.T) {
-	p := WithCLI(&fakeCLI{output: []byte(`[]`)})
+	p := WithCLI(&fakeCLI{outputFor: defaultingOutputs(`[]`)})
 	p.displayName = func() (string, error) { return "nsh-test", nil }
 	_, err := p.Create(context.Background(), &provider.CreateRequest{Repository: "octocat/demo"})
 	if err == nil || !strings.Contains(err.Error(), `no codespace has display name "nsh-test"`) {
@@ -195,14 +253,19 @@ func TestCreateRequiresALookupMatch(t *testing.T) {
 }
 
 func TestCreateDoesNotLookUpAFailedCreation(t *testing.T) {
-	cli := &fakeCLI{interactive: errors.New("create failed")}
+	cli := &fakeCLI{interactive: errors.New("create failed"), outputFor: defaultingOutputs(`[]`)}
 	p := WithCLI(cli)
 	_, err := p.Create(context.Background(), &provider.CreateRequest{Repository: "octocat/demo"})
 	if err == nil || !strings.Contains(err.Error(), "create failed") {
 		t.Errorf("err = %v, want the create failure", err)
 	}
-	if len(cli.calls) != 1 || cli.calls[0].kind != "interactive" {
-		t.Errorf("calls = %+v, want creation only, with no list lookup", cli.calls)
+	if len(cli.calls) == 0 || cli.calls[len(cli.calls)-1].kind != "interactive" {
+		t.Errorf("calls = %+v, want creation last, with no list lookup", cli.calls)
+	}
+	for _, got := range cli.calls {
+		if got.kind == "output" && len(got.args) > 1 && got.args[0] == "codespace" && got.args[1] == "list" {
+			t.Errorf("calls = %+v, want no list lookup after failed creation", cli.calls)
+		}
 	}
 }
 
@@ -302,5 +365,77 @@ func TestAttachReportsSSHFailures(t *testing.T) {
 	_, err := p.Attach(context.Background(), &provider.Session{Name: "space"})
 	if err == nil || !strings.Contains(err.Error(), "ssh into space: ssh failed") {
 		t.Errorf("err = %v, want the attach failure", err)
+	}
+}
+
+func TestListMapsCodespacesToProviderNeutralSandboxes(t *testing.T) {
+	cli := &fakeCLI{output: []byte(`[
+		{"name":"space-one","displayName":"demo space","repository":"octocat/demo","state":"Available","machineName":"basicLinux32gb"},
+		{"name":"space-two","displayName":"space-two","repository":"octocat/second","state":"Stopped","machineName":"standardLinux32gb"}
+	]`)}
+	sandboxes, err := WithCLI(cli).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs := []string{"codespace", "list", "--json", "name,displayName,repository,state,machineName", "--limit", "100"}
+	if len(cli.calls) != 1 || !reflect.DeepEqual(cli.calls[0].args, wantArgs) {
+		t.Errorf("calls = %+v, want %v", cli.calls, wantArgs)
+	}
+	if len(sandboxes) != 2 {
+		t.Fatalf("sandboxes = %+v, want two", sandboxes)
+	}
+	first := sandboxes[0]
+	if first.Name != "space-one" || first.Template != "basicLinux32gb" || first.Phase != "Available" || first.Target != "octocat/demo" {
+		t.Errorf("first = %+v, want the machine/state/repository mapping", first)
+	}
+	if !first.MatchesName("demo space") || sandboxes[1].MatchesName("space-two") && len(sandboxes[1].AlternateNames) != 0 {
+		t.Errorf("alternate names = %v / %v, want display names only when distinct", first.AlternateNames, sandboxes[1].AlternateNames)
+	}
+	if first.ReattachHint != "gh codespace ssh -c space-one" || first.StopHint != "gh codespace stop -c space-one" {
+		t.Errorf("hints = %q/%q, want gh-native lifecycle commands", first.ReattachHint, first.StopHint)
+	}
+}
+
+func TestStopStopsTheNamedCodespaceWithoutDeletingIt(t *testing.T) {
+	cli := &fakeCLI{}
+	p := WithCLI(cli)
+	err := p.Stop(context.Background(), &provider.Sandbox{Name: "space-one"}, &provider.StopRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"codespace", "stop", "--codespace", "space-one"}
+	if len(cli.calls) != 1 || cli.calls[0].kind != "output" || !reflect.DeepEqual(cli.calls[0].args, want) {
+		t.Errorf("calls = %+v, want output args %v", cli.calls, want)
+	}
+
+	cli = &fakeCLI{outputErr: errors.New("stop failed")}
+	err = WithCLI(cli).Stop(context.Background(), &provider.Sandbox{Name: "space-one"}, &provider.StopRequest{})
+	if err == nil || !strings.Contains(err.Error(), "stop space-one: stop failed") {
+		t.Errorf("err = %v, want the named stop failure", err)
+	}
+}
+
+func TestCreateInfersTheCurrentRepository(t *testing.T) {
+	defaults := defaultingOutputs(`[{"name":"named-space","displayName":"nsh-test"}]`)
+	cli := &fakeCLI{outputFor: func(args []string) ([]byte, error) {
+		if args[0] == "repo" {
+			return []byte("octocat/demo\n"), nil
+		}
+		return defaults(args)
+	}}
+	p := WithCLI(cli)
+	p.displayName = func() (string, error) { return "nsh-test", nil }
+	p.repositoryPrompt = func() (string, error) { return "", errors.New("prompt must not run") }
+	if _, err := p.Create(context.Background(), &provider.CreateRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	var create []string
+	for _, got := range cli.calls {
+		if got.kind == "interactive" {
+			create = got.args
+		}
+	}
+	if len(create) < 4 || create[2] != "--repo" || create[3] != "octocat/demo" {
+		t.Errorf("create args = %v, want the inferred repository; calls %+v", create, cli.calls)
 	}
 }

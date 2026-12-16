@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,7 @@ func (v *providerFlagValue) IsBoolFlag() bool { return v.bool }
 // registerProviderFlags binds every provider's declared flags. Duplicates are
 // a catalogue error: silently merging them would make one flag mean two
 // different things.
-func registerProviderFlags(fs *flag.FlagSet, specs []provider.CreateFlag) (map[string]*providerFlagValue, error) {
+func registerProviderFlags(fs *flag.FlagSet, specs []provider.OptionFlag) (map[string]*providerFlagValue, error) {
 	values := map[string]*providerFlagValue{}
 	for _, spec := range specs {
 		if _, exists := values[spec.Name]; exists {
@@ -103,7 +104,11 @@ func selectSandboxProvider(ctx context.Context, requested string, registry *prov
 		}
 		return selected, false, nil
 	}
-	choice, cancelled, err := pickProvider(registry.Available(ctx))
+	available := registry.Available(ctx)
+	if len(available) == 0 {
+		return nil, false, errors.New("no healthy sandbox providers; connect a provider or start the local services")
+	}
+	choice, cancelled, err := pickProvider(available)
 	if err != nil || cancelled || choice == nil {
 		return nil, cancelled, err
 	}
@@ -175,6 +180,131 @@ func pickProvider(items []provider.Provider) (choice provider.Provider, cancelle
 	return picked.chosen, picked.cancelled, nil
 }
 
+// lifecycleProviders resolves an optional provider filter without probing
+// health. Listing is itself the health probe: a backend that cannot list is
+// reported beside the providers that still answer.
+func lifecycleProviders(registry *provider.Registry, requested string) ([]provider.Provider, error) {
+	if requested == "" {
+		return registry.Catalogue(), nil
+	}
+	canonical := strings.ToLower(strings.TrimSpace(requested))
+	if id, ok := sandboxProviderAliases()[canonical]; ok {
+		canonical = id
+	}
+	selected, ok := registry.Lookup(canonical)
+	if !ok {
+		return nil, fmt.Errorf("unknown provider %q (want one of: %s)", requested, strings.Join(registry.IDs(), ", "))
+	}
+	return []provider.Provider{selected}, nil
+}
+
+func listProviderSandboxes(ctx context.Context, registry *provider.Registry, requested string) (provider.ListResult, error) {
+	providers, err := lifecycleProviders(registry, requested)
+	if err != nil {
+		return provider.ListResult{}, err
+	}
+	return provider.NewRegistry(providers...).ListSandboxes(ctx), nil
+}
+
+func providerListFailure(result provider.ListResult) error {
+	if result.Attempted == 0 {
+		return errors.New("the selected providers do not support listing sandboxes")
+	}
+	if len(result.Errors) == result.Attempted {
+		return errors.Join(result.Errors...)
+	}
+	return nil
+}
+
+func matchingSandboxEntries(entries []provider.SandboxEntry, name string) []provider.SandboxEntry {
+	var matches []provider.SandboxEntry
+	for i := range entries {
+		if entries[i].Sandbox.MatchesName(name) {
+			matches = append(matches, entries[i])
+		}
+	}
+	return matches
+}
+
+// selectSandboxEntry resolves name across the provider catalogue, or asks
+// with the generic arrow-key picker when name is empty. A nil entry with no
+// cancellation means there is simply nothing to select.
+func selectSandboxEntry(ctx context.Context, registry *provider.Registry, requestedProvider, name, title string) (*provider.SandboxEntry, bool, error) {
+	result, err := listProviderSandboxes(ctx, registry, requestedProvider)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := providerListFailure(result); err != nil {
+		return nil, false, err
+	}
+	if name != "" {
+		entry, err := sandboxEntryByName(result, name)
+		return entry, false, err
+	}
+	if len(result.Errors) > 0 {
+		if err := printListWarnings(result.Errors); err != nil {
+			return nil, false, err
+		}
+	}
+	if len(result.Entries) == 0 {
+		return nil, false, nil
+	}
+	rows := make([]pickerRow, 0, len(result.Entries))
+	for i := range result.Entries {
+		rows = append(rows, pickerRow{name: result.Entries[i].Sandbox.Name, detail: sandboxEntryDetail(&result.Entries[i])})
+	}
+	chosen, cancelled, err := pickRows(title, rows, isTerminal(os.Stdin))
+	if err != nil || cancelled || chosen < 0 {
+		return nil, cancelled, err
+	}
+	return &result.Entries[chosen], false, nil
+}
+
+func sandboxEntryByName(result provider.ListResult, name string) (*provider.SandboxEntry, error) {
+	matches := matchingSandboxEntries(result.Entries, name)
+	switch len(matches) {
+	case 1:
+		return &matches[0], nil
+	case 0:
+		if len(result.Errors) > 0 {
+			return nil, fmt.Errorf("unknown sandbox %q; some providers failed to list: %w", name, errors.Join(result.Errors...))
+		}
+		return nil, fmt.Errorf("unknown sandbox %q (try: nightshift sbx ls)", name)
+	default:
+		return nil, fmt.Errorf("sandbox %q exists on more than one provider; pass --provider", name)
+	}
+}
+
+func sandboxEntryDetail(entry *provider.SandboxEntry) string {
+	parts := []string{entry.Provider.Descriptor().Name}
+	for _, part := range []string{entry.Sandbox.Template, entry.Sandbox.Phase, entry.Sandbox.Target} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func closeSandboxProviders(registry *provider.Registry) {
+	for _, p := range registry.Catalogue() {
+		if closer, ok := p.(interface{ Close() }); ok {
+			closer.Close()
+		}
+	}
+}
+
+// sandboxSelectionEndMessage gives cancellation precedence over emptiness:
+// a dismissed picker has no selected entry, but it is not an empty catalogue.
+func sandboxSelectionEndMessage(entry *provider.SandboxEntry, cancelled bool) (message string, done bool) {
+	if cancelled {
+		return "cancelled\n", true
+	}
+	if entry == nil {
+		return "no sandboxes\n", true
+	}
+	return "", false
+}
+
 // createRequest converts the parsed CLI flags into the provider-neutral
 // request. Provider-specific values stay in Options, so adding another
 // provider does not change this type.
@@ -203,6 +333,18 @@ func runProviderSandbox(ctx context.Context, registry *provider.Registry, select
 		return fmt.Errorf("create the sandbox: %w", err)
 	}
 	outcome, attachErr := selected.Attach(ctx, session)
+	return finishProviderSession(ctx, session, outcome, attachErr)
+}
+
+// attachProviderSandbox reattaches to an existing sandbox through the provider
+// that listed it. Reattach never destroys anything, so cleanup is nil.
+func attachProviderSandbox(ctx context.Context, entry *provider.SandboxEntry) error {
+	session := &provider.Session{
+		Name:         entry.Sandbox.Name,
+		ReattachHint: entry.Sandbox.ReattachHint,
+		StopHint:     entry.Sandbox.StopHint,
+	}
+	outcome, attachErr := entry.Provider.Attach(ctx, session)
 	return finishProviderSession(ctx, session, outcome, attachErr)
 }
 

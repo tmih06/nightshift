@@ -7,6 +7,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -46,14 +47,83 @@ func (r *CreateRequest) HasOption(name string) bool {
 	return ok
 }
 
-// Session is a created sandbox handle. Cleanup destroys it when the user
-// asked for destruction on exit; it is nil when the sandbox stays running.
-// The hints are provider-native commands shown after detach or shell exit.
+// Session is a sandbox handle passed to Attach. Create returns one; attach
+// and stop-by-name flows reconstruct one from the provider catalogue. Cleanup
+// destroys it when the user asked for destruction on exit and is nil when
+// the sandbox stays running. The hints are provider-native commands shown
+// after detach or shell exit.
 type Session struct {
 	Name         string
 	Cleanup      func(context.Context) error
 	ReattachHint string
 	StopHint     string
+}
+
+// Sandbox is one existing sandbox in a provider-neutral list. Name is what
+// the provider's attach and stop operations take; alternate names preserve
+// provider aliases such as a Local claim name. Template, phase, and target
+// are display fields rather than required semantics: a provider fills in the
+// closest native machine/template, state, and repository or workload target.
+type Sandbox struct {
+	Name           string
+	AlternateNames []string
+	Template       string
+	Phase          string
+	Target         string
+	Volume         string
+	OwnerKind      string
+	OwnerName      string
+	ReattachHint   string
+	StopHint       string
+}
+
+// MatchesName is whether name identifies this sandbox by its primary or an
+// alternate provider-native name.
+func (s *Sandbox) MatchesName(name string) bool {
+	if s.Name == name {
+		return true
+	}
+	return slices.Contains(s.AlternateNames, name)
+}
+
+// SandboxEntry attaches the owning provider to one listed sandbox.
+type SandboxEntry struct {
+	Provider Provider
+	Sandbox  Sandbox
+}
+
+// ListResult is the merged result across providers. Errors are per-provider:
+// one unavailable backend must not hide the sandboxes another provider can
+// still manage.
+type ListResult struct {
+	Entries   []SandboxEntry
+	Errors    []error
+	Attempted int
+}
+
+// Lister is the optional provider capability behind `sbx ls` and name
+// resolution for attach/stop.
+type Lister interface {
+	List(ctx context.Context) ([]Sandbox, error)
+}
+
+// StopRequest carries provider-specific stop options. The registry rejects
+// flags owned by another provider before Stop runs. Interactive is true when
+// the user picked the sandbox in a terminal and can answer provider-specific
+// follow-up questions.
+type StopRequest struct {
+	Options     map[string]string
+	Interactive bool
+}
+
+// ErrUserCancelled marks a provider-owned follow-up prompt dismissed by the
+// user; the terminal prints the shared cancellation line.
+var ErrUserCancelled = errors.New("cancelled")
+
+// Stopper is the optional provider capability behind `sbx stop`.
+type Stopper interface {
+	StopFlags() []OptionFlag
+	Stop(ctx context.Context, sandbox *Sandbox, req *StopRequest) error
 }
 
 // AttachOutcome is how an interactive attach ended. External SSH clients do
@@ -64,12 +134,12 @@ type AttachOutcome struct {
 	Ended    bool
 }
 
-// CreateFlag is one provider-specific command-line flag. Bool flags accept
+// OptionFlag is one provider-specific command-line flag. Bool flags accept
 // both `--name` and `--name=true`; every other value is passed to the
 // provider as a string so the provider owns its validation. Default is shown
 // in help but deliberately not supplied in CreateRequest.Options: an absent
 // option means the provider applies its own default.
-type CreateFlag struct {
+type OptionFlag struct {
 	Name    string
 	Usage   string
 	Default string
@@ -82,7 +152,7 @@ type CreateFlag struct {
 // terminal until the session ends.
 type Provider interface {
 	Descriptor() Descriptor
-	CreateFlags() []CreateFlag
+	CreateFlags() []OptionFlag
 	Available(ctx context.Context) error
 	ValidateCreate(req *CreateRequest) error
 	Create(ctx context.Context, req *CreateRequest) (*Session, error)
@@ -98,6 +168,16 @@ func NewRegistry(providers ...Provider) *Registry {
 	return &Registry{providers: append([]Provider(nil), providers...)}
 }
 
+// Lookup finds a provider by canonical ID without probing its health.
+func (r *Registry) Lookup(id string) (Provider, bool) {
+	for _, p := range r.providers {
+		if p.Descriptor().ID == id {
+			return p, true
+		}
+	}
+	return nil, false
+}
+
 // Catalogue is every registered provider, whether currently configured or not.
 func (r *Registry) Catalogue() []Provider {
 	return append([]Provider(nil), r.providers...)
@@ -105,16 +185,65 @@ func (r *Registry) Catalogue() []Provider {
 
 // CreateFlags is the catalogue's provider-specific flags in provider order.
 // The terminal rejects duplicate registrations when it binds them.
-func (r *Registry) CreateFlags() []CreateFlag {
-	var out []CreateFlag
+func (r *Registry) CreateFlags() []OptionFlag {
+	var out []OptionFlag
 	for _, p := range r.providers {
 		out = append(out, p.CreateFlags()...)
 	}
 	return out
 }
 
+// StopFlags is the catalogue's provider-specific stop flags in provider order.
+func (r *Registry) StopFlags() []OptionFlag {
+	var out []OptionFlag
+	for _, p := range r.providers {
+		if stopper, ok := p.(Stopper); ok {
+			out = append(out, stopper.StopFlags()...)
+		}
+	}
+	return out
+}
+
+// ListSandboxes lists every provider that supports listing, concurrently and
+// in catalogue order. A provider's failure is recorded beside the successes
+// instead of failing the whole gateway.
+func (r *Registry) ListSandboxes(ctx context.Context) ListResult {
+	entries := make([][]Sandbox, len(r.providers))
+	errs := make([]error, len(r.providers))
+	attempted := 0
+	var wg sync.WaitGroup
+	for i, p := range r.providers {
+		lister, ok := p.(Lister)
+		if !ok {
+			continue
+		}
+		attempted++
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			listed, err := lister.List(ctx)
+			if err != nil {
+				errs[i] = fmt.Errorf("%s: %w", p.Descriptor().Name, err)
+				return
+			}
+			entries[i] = listed
+		}()
+	}
+	wg.Wait()
+	out := ListResult{Attempted: attempted}
+	for i, p := range r.providers {
+		if errs[i] != nil {
+			out.Errors = append(out.Errors, errs[i])
+		}
+		for j := range entries[i] {
+			out.Entries = append(out.Entries, SandboxEntry{Provider: p, Sandbox: entries[i][j]})
+		}
+	}
+	return out
+}
+
 // Available lists providers whose backends are configured, in catalogue order.
-// Probes run concurrently so one slow external account cannot delay the rest.
+// Probes run concurrently, so the wait is the slowest probe rather than their sum.
 func (r *Registry) Available(ctx context.Context) []Provider {
 	ok := make([]bool, len(r.providers))
 	var wg sync.WaitGroup
@@ -149,7 +278,7 @@ func (r *Registry) ValidateCreate(selected Provider, req *CreateRequest) error {
 }
 
 func (r *Registry) validateOptionOwnership(selected Provider, req *CreateRequest) error {
-	name, foreign := firstForeignOption(selected, req)
+	name, foreign := firstForeignOption(selected.CreateFlags(), req.Options)
 	if !foreign {
 		return nil
 	}
@@ -159,13 +288,30 @@ func (r *Registry) validateOptionOwnership(selected Provider, req *CreateRequest
 	return fmt.Errorf("--%s is not a %s create flag", name, selected.Descriptor().Name)
 }
 
-func firstForeignOption(selected Provider, req *CreateRequest) (string, bool) {
+// ValidateStop rejects flags owned by another provider before delegating the
+// stop itself. Stop flag ownership uses the same catalogue rule as creation.
+func (r *Registry) ValidateStop(selected Provider, req *StopRequest) error {
+	stopper, ok := selected.(Stopper)
+	if !ok {
+		return fmt.Errorf("%s does not support stopping sandboxes", selected.Descriptor().Name)
+	}
+	name, foreign := firstForeignOption(stopper.StopFlags(), req.Options)
+	if !foreign {
+		return nil
+	}
+	if owner := r.stopFlagOwner(name, selected); owner != "" {
+		return fmt.Errorf("--%s only applies to the %s provider", name, owner)
+	}
+	return fmt.Errorf("--%s is not a %s stop flag", name, selected.Descriptor().Name)
+}
+
+func firstForeignOption(specs []OptionFlag, options map[string]string) (string, bool) {
 	owned := map[string]bool{}
-	for _, spec := range selected.CreateFlags() {
+	for _, spec := range specs {
 		owned[spec.Name] = true
 	}
 	var foreign []string
-	for name := range req.Options {
+	for name := range options {
 		if !owned[name] {
 			foreign = append(foreign, name)
 		}
@@ -183,6 +329,24 @@ func (r *Registry) flagOwner(name string, selected Provider) string {
 			continue
 		}
 		for _, spec := range p.CreateFlags() {
+			if spec.Name == name {
+				return p.Descriptor().Name
+			}
+		}
+	}
+	return ""
+}
+
+func (r *Registry) stopFlagOwner(name string, selected Provider) string {
+	for _, p := range r.providers {
+		if p.Descriptor().ID == selected.Descriptor().ID {
+			continue
+		}
+		stopper, ok := p.(Stopper)
+		if !ok {
+			continue
+		}
+		for _, spec := range stopper.StopFlags() {
 			if spec.Name == name {
 				return p.Descriptor().Name
 			}

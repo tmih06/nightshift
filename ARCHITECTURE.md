@@ -163,32 +163,37 @@ and both image workflows list their matrix from it.
 `TestEveryAgentHasAnImageAndAPool` and `TestWarmPoolIsWhatTheAgentsRender`
 fail until the three agree.
 
-## Provider-aware sandbox creation
+## Provider-aware sandbox lifecycle
 
-`nsh sbx new` is the provider-aware creation entrypoint. The contract lives in
+`nsh sbx` is the provider-aware lifecycle entrypoint. The contract lives in
 `internal/sandbox/provider`: each provider reports a picker descriptor,
 declares provider-specific create flags, probes whether its backend is
 configured, validates a provider-neutral `CreateRequest` plus its option bag,
-creates a sandbox, and owns the interactive attach. The terminal owns the
-picker, dynamic flag binding, rejection of flags another provider owns, and
-the shared preserve-or-cleanup ending.
-Availability probes run concurrently, so a slow external account does not delay
-the picker.
+creates a sandbox, and owns the interactive attach. Providers that implement
+the optional `Lister` and `Stopper` capabilities also expose provider-neutral
+sandbox rows and provider-specific stop flags. The terminal owns the pickers,
+dynamic flag binding, rejection of flags another provider owns, cross-provider
+name resolution, and the shared preserve-or-cleanup ending. Availability and
+provider listings run concurrently with provider-owned timeouts; a failed
+backend does not hide sandboxes another provider can still manage.
 
 `Local` is the existing Kubernetes fleet. Its adapter remains in
 `cmd/nightshift` because Local attach is the terminal's Herdr UI and because it
-reuses the lazy API bootstrap/port-forward; its behavior is unchanged. `GitHub
+reuses the lazy API bootstrap/port-forward; claim deletion, checkout deletion,
+volume confirmation, and `--destroy-volume` semantics are unchanged. `GitHub
 Codespaces` is the first external provider, implemented in
 `internal/sandbox/provider/githubcodespaces`. It appears when
-`gh codespace list --limit 1` succeeds, delegates creation and SSH to `gh`, and
-leaves repository, machine, devcontainer, permission, key, and tunnel handling
-to the GitHub CLI. A codespace is preserved when SSH exits; Nightshift prints
-the provider-native `gh codespace ssh` and `gh codespace stop` commands.
-`--destroy-on-exit` is refused there because deletion can discard unpushed
-work. `sbx ls`, `sbx ssh`, and `sbx stop` still operate on the Local fleet;
-universal lifecycle commands can grow from the same provider contract later.
-`docs/github-codespaces-provider.md` records the research behind these
-boundaries.
+`gh codespace list --limit 1` succeeds. For creation Nightshift owns the
+avoidable survey choices: it infers the current GitHub repository or asks once
+for `OWNER/REPO`, reads repository/devcontainer/machine metadata through
+`gh api`, selects the default branch, first reported devcontainer, and first
+machine in GitHub's order unless flags override them, and passes
+`--default-permissions`. gh still owns validation, creation, SSH keys,
+tunneling, and the remote shell. Listing maps `gh codespace list --json` onto
+the generic rows; stopping invokes non-destructive `gh codespace stop`. A
+codespace is preserved when SSH exits and is never deleted by `sbx stop` because
+deletion can discard unpushed work. `docs/github-codespaces-provider.md` records
+the research behind these boundaries.
 
 ## Pull request, issue, and repository volumes
 

@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,17 +19,22 @@ import (
 type terminalProvider struct {
 	descriptor provider.Descriptor
 	available  error
-	flags      []provider.CreateFlag
+	flags      []provider.OptionFlag
 	validate   error
 	session    *provider.Session
 	attach     provider.AttachOutcome
 	attachErr  error
 	created    bool
+	sandboxes  []provider.Sandbox
+	listErr    error
+	stopFlags  []provider.OptionFlag
+	stopped    string
+	stopErr    error
 }
 
 func (p *terminalProvider) Descriptor() provider.Descriptor { return p.descriptor }
-func (p *terminalProvider) CreateFlags() []provider.CreateFlag {
-	return append([]provider.CreateFlag(nil), p.flags...)
+func (p *terminalProvider) CreateFlags() []provider.OptionFlag {
+	return append([]provider.OptionFlag(nil), p.flags...)
 }
 func (p *terminalProvider) Available(context.Context) error { return p.available }
 func (p *terminalProvider) ValidateCreate(*provider.CreateRequest) error {
@@ -39,9 +48,20 @@ func (p *terminalProvider) Attach(context.Context, *provider.Session) (provider.
 	return p.attach, p.attachErr
 }
 
+func (p *terminalProvider) List(context.Context) ([]provider.Sandbox, error) {
+	return append([]provider.Sandbox(nil), p.sandboxes...), p.listErr
+}
+func (p *terminalProvider) StopFlags() []provider.OptionFlag {
+	return append([]provider.OptionFlag(nil), p.stopFlags...)
+}
+func (p *terminalProvider) Stop(_ context.Context, sandbox *provider.Sandbox, _ *provider.StopRequest) error {
+	p.stopped = sandbox.Name
+	return p.stopErr
+}
+
 func TestProviderFlagsAreDynamicAndOnlySuppliedWhenChanged(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	values, err := registerProviderFlags(fs, []provider.CreateFlag{
+	values, err := registerProviderFlags(fs, []provider.OptionFlag{
 		{Name: "machine", Usage: "machine type"},
 		{Name: "pool", Usage: "warm pool", Default: "base-pool"},
 		{Name: "destroy-volume", Usage: "delete the volume", Bool: true},
@@ -70,7 +90,7 @@ func TestProviderFlagsAreDynamicAndOnlySuppliedWhenChanged(t *testing.T) {
 
 func TestProviderFlagDuplicatesAreCatalogueErrors(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	_, err := registerProviderFlags(fs, []provider.CreateFlag{{Name: "same"}, {Name: "same"}})
+	_, err := registerProviderFlags(fs, []provider.OptionFlag{{Name: "same"}, {Name: "same"}})
 	if err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Errorf("err = %v, want a duplicate registration error", err)
 	}
@@ -237,5 +257,180 @@ func TestSBXNewHelpIsGeneratedFromTheCatalogue(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("sbx new help lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestSelectSandboxEntryResolvesNamesAcrossProviders(t *testing.T) {
+	local := &terminalProvider{
+		descriptor: provider.Descriptor{ID: "local", Name: "Local"},
+		sandboxes: []provider.Sandbox{{
+			Name:           "pod-one",
+			AlternateNames: []string{"claim-one"},
+			Template:       "base",
+			Phase:          "Running",
+		}},
+	}
+	gh := &terminalProvider{
+		descriptor: provider.Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"},
+		sandboxes:  []provider.Sandbox{{Name: "space-one", Phase: "Available", Target: "octocat/demo"}},
+	}
+	registry := provider.NewRegistry(local, gh)
+	entry, cancelled, err := selectSandboxEntry(context.Background(), registry, "", "claim-one", "Stop which sandbox?")
+	if err != nil || cancelled {
+		t.Fatalf("entry=%+v cancelled=%t err=%v", entry, cancelled, err)
+	}
+	if entry.Provider != local || entry.Sandbox.Name != "pod-one" {
+		t.Errorf("entry = %+v, want the Local pod through its claim alias", entry)
+	}
+	entry, _, err = selectSandboxEntry(context.Background(), registry, "github", "space-one", "Stop which sandbox?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Provider != gh {
+		t.Errorf("entry provider = %+v, want GitHub after the provider filter", entry.Provider.Descriptor())
+	}
+	if _, _, err := selectSandboxEntry(context.Background(), registry, "", "missing", "Stop which sandbox?"); err == nil ||
+		!strings.Contains(err.Error(), `unknown sandbox "missing"`) {
+		t.Errorf("missing err = %v, want unknown sandbox", err)
+	}
+}
+
+func TestSelectSandboxEntryReportsAmbiguousNamesAndProviderFailures(t *testing.T) {
+	local := &terminalProvider{descriptor: provider.Descriptor{ID: "local", Name: "Local"}, sandboxes: []provider.Sandbox{{Name: "same"}}}
+	gh := &terminalProvider{descriptor: provider.Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"}, sandboxes: []provider.Sandbox{{Name: "same"}}}
+	_, _, err := selectSandboxEntry(context.Background(), provider.NewRegistry(local, gh), "", "same", "Stop which sandbox?")
+	if err == nil || !strings.Contains(err.Error(), "pass --provider") {
+		t.Errorf("ambiguous err = %v, want the provider filter hint", err)
+	}
+
+	broken := &terminalProvider{descriptor: provider.Descriptor{ID: "broken", Name: "Broken"}, listErr: errors.New("backend down")}
+	_, _, err = selectSandboxEntry(context.Background(), provider.NewRegistry(broken), "", "anything", "Stop which sandbox?")
+	if err == nil || !strings.Contains(err.Error(), "Broken: backend down") {
+		t.Errorf("all-failed err = %v, want the provider list failure", err)
+	}
+}
+
+func TestSandboxEntryLinesIncludeProviderAndGenericFields(t *testing.T) {
+	local := &terminalProvider{descriptor: provider.Descriptor{ID: "local", Name: "Local"}}
+	gh := &terminalProvider{descriptor: provider.Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"}}
+	lines := sandboxEntryLines([]provider.SandboxEntry{
+		{Provider: local, Sandbox: provider.Sandbox{Name: "pod-one", Template: "base", Phase: "Running", Target: "acme/rocket@main"}},
+		{Provider: gh, Sandbox: provider.Sandbox{Name: "space-one", Template: "basicLinux32gb", Phase: "Available", Target: "octocat/demo"}},
+	})
+	for _, want := range []string{"PROVIDER", "Local", "GitHub Codespaces", "pod-one", "space-one", "Available", "octocat/demo"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("lines lack %q:\n%s", want, lines)
+		}
+	}
+}
+
+func TestStopProviderSandboxUsesTheOwningProvider(t *testing.T) {
+	gh := &terminalProvider{descriptor: provider.Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"}}
+	registry := provider.NewRegistry(gh)
+	entry := &provider.SandboxEntry{Provider: gh, Sandbox: provider.Sandbox{Name: "space-one"}}
+	out, err := captureStdout(t, func() error {
+		return stopProviderSandbox(context.Background(), registry, entry, &provider.StopRequest{Options: map[string]string{}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gh.stopped != "space-one" || !strings.Contains(out, "stopped space-one") {
+		t.Errorf("stopped=%q out=%q, want the GitHub sandbox stopped", gh.stopped, out)
+	}
+}
+
+func TestLifecycleProvidersResolveAliasesWithoutAvailabilityProbes(t *testing.T) {
+	gh := &terminalProvider{descriptor: provider.Descriptor{ID: "github-codespaces"}, available: errors.New("must not probe")}
+	registry := provider.NewRegistry(&terminalProvider{descriptor: provider.Descriptor{ID: "local"}}, gh)
+	providers, err := lifecycleProviders(registry, "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 1 || providers[0] != gh {
+		t.Errorf("providers = %+v, want only the aliased GitHub provider", providers)
+	}
+	if _, err := lifecycleProviders(registry, "bogus"); err == nil || !strings.Contains(err.Error(), "unknown provider") {
+		t.Errorf("err = %v, want unknown provider", err)
+	}
+}
+
+func TestSandboxSelectionEndMessageGivesCancellationPrecedence(t *testing.T) {
+	message, done := sandboxSelectionEndMessage(nil, true)
+	if !done || message != "cancelled\n" {
+		t.Errorf("cancelled selection message = %q/%t, want cancelled", message, done)
+	}
+	message, done = sandboxSelectionEndMessage(nil, false)
+	if !done || message != "no sandboxes\n" {
+		t.Errorf("empty selection message = %q/%t, want no sandboxes", message, done)
+	}
+	if message, done = sandboxSelectionEndMessage(&provider.SandboxEntry{}, false); done || message != "" {
+		t.Errorf("selected entry message = %q/%t, want no terminal message", message, done)
+	}
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe stderr: %v", err)
+	}
+	os.Stderr = w
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close stderr pipe: %v", err)
+	}
+	os.Stderr = old
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stderr pipe: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("close stderr reader: %v", err)
+	}
+	return string(raw)
+}
+
+func TestSelectSandboxEntryWarnsWhenAProviderCannotList(t *testing.T) {
+	empty := &terminalProvider{descriptor: provider.Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"}}
+	broken := &terminalProvider{descriptor: provider.Descriptor{ID: "local", Name: "Local"}, listErr: errors.New("cluster unavailable")}
+	var entry *provider.SandboxEntry
+	var cancelled bool
+	var err error
+	warning := captureStderr(t, func() {
+		entry, cancelled, err = selectSandboxEntry(context.Background(), provider.NewRegistry(empty, broken), "", "", "Stop which sandbox?")
+	})
+	if err != nil || cancelled || entry != nil {
+		t.Fatalf("entry=%+v cancelled=%t err=%v, want an empty partial catalogue", entry, cancelled, err)
+	}
+	if !strings.Contains(warning, "warning: Local: cluster unavailable") {
+		t.Errorf("stderr = %q, want the partial provider warning before 'no sandboxes'", warning)
+	}
+}
+
+func TestLocalProviderAvailableProbesTheServices(t *testing.T) {
+	srv, _ := newShellAPIServer(t)
+	local := newLocalSandboxProvider(&workerOptions{api: srv.URL, token: "t"})
+	if err := local.Available(context.Background()); err != nil {
+		t.Fatalf("healthy Local services: %v", err)
+	}
+	local.Close()
+
+	unhealthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"code":"unavailable","message":"down"}`, http.StatusServiceUnavailable)
+	}))
+	defer unhealthy.Close()
+	local = newLocalSandboxProvider(&workerOptions{api: unhealthy.URL, token: "t"})
+	if err := local.Available(context.Background()); err == nil || !strings.Contains(err.Error(), "probe the Local services") {
+		t.Errorf("err = %v, want the health probe failure", err)
+	}
+}
+
+func TestSelectSandboxProviderFailsWhenNoneAreHealthy(t *testing.T) {
+	local := &terminalProvider{descriptor: provider.Descriptor{ID: "local"}, available: errors.New("cluster down")}
+	gh := &terminalProvider{descriptor: provider.Descriptor{ID: "github-codespaces"}, available: errors.New("gh offline")}
+	_, _, err := selectSandboxProvider(context.Background(), "", provider.NewRegistry(local, gh))
+	if err == nil || !strings.Contains(err.Error(), "no healthy sandbox providers") {
+		t.Errorf("err = %v, want a no-healthy-provider error instead of an empty picker", err)
 	}
 }

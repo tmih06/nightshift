@@ -146,18 +146,20 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   close, z zoom, q detach); detaching preserves the sandbox and every window
   and task in it, and `--destroy-on-exit` ends it instead. `GitHub
   Codespaces` appears when the active `gh` login can manage codespaces;
-  creation, remaining prompts, and SSH are delegated to `gh`, while
-  `--destroy-on-exit` is refused because deleting a codespace can discard
-  unpushed work. Providers declare their own flags, which `sbx new` binds
-  dynamically and validates against the selected provider. Every provider in
-  the picker carries a green health tick because it passed its live probe.
-  `sbx ls`,
-  `sbx ssh` (alias `attach`), and `sbx stop` remain Local-fleet operations;
-  the top-level `shell`/`ls`/`stop` spellings stay as aliases, and
-  `--help`/`help` (bare `nsh sbx` included) print usage at every level.
-  `sbx stop`/`ssh` with no name pick from the claimed sandboxes
-  interactively (stop then asks about the volume). Built as `nsh`, it reads
-  `nsh sbx …`.
+  Nightshift infers or asks once for the repository, chooses branch,
+  devcontainer, machine, and default-permission creation inputs through gh's
+  API, and gh owns creation, keys, tunneling, and SSH. `--destroy-on-exit`
+  is refused because deleting a codespace can discard unpushed work.
+  Providers declare their own flags, which `sbx new` binds dynamically and
+  validates against the selected provider. Every provider in the picker
+  carries a green health tick because it passed its live probe. `sbx ls`
+  merges provider listings, `sbx ssh` (alias `attach`) routes reattach to
+  the owning provider, and `sbx stop` routes Local claim/sandbox deletion or
+  non-destructive `gh codespace stop`; the top-level `shell`/`ls`/`stop`
+  spellings stay as aliases, and `--help`/`help` (bare `nsh sbx` included)
+  print usage at every level. `sbx stop`/`ssh` with no name pick from the
+  merged sandboxes interactively (Local stop then asks about the volume).
+  Built as `nsh`, it reads `nsh sbx …`.
   It needs `-api` (or `NIGHTSHIFT_API` and `NIGHTSHIFT_TOKEN`); with
   neither it bootstraps the local cluster `NIGHTSHIFT_CONTEXT` names
   (default `kind-agent-sandbox`): reads the `nightshiftd-token` secret and
@@ -168,10 +170,10 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   through charm's log, never the standard one, which would draw over it.
 - `internal/sandbox/provider` is the terminal's sandbox-provider contract and
   registry. Provider implementations declare capability detection, creation
-  flags, validation, creation, and attach behavior; `githubcodespaces` is the
-  first external implementation and delegates to the GitHub CLI. The Local
-  adapter stays in `cmd/nightshift` because its attach path is the terminal's
-  Herdr UI.
+  flags, validation, creation, attach, listing, and stop behavior;
+  `githubcodespaces` is the first external implementation and delegates backend
+  operations to the GitHub CLI. The Local adapter stays in `cmd/nightshift`
+  because its attach path is the terminal's Herdr UI.
 - `internal/ghdash` is a vendored copy of
   [gh-dash](https://github.com/dlvhdr/gh-dash) (MIT), the GitHub tab.
   Its Go packages are copied with the import paths rewritten; see

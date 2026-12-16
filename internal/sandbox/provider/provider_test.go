@@ -13,13 +13,13 @@ type fakeProvider struct {
 	descriptor Descriptor
 	available  error
 	validate   error
-	flags      []CreateFlag
+	flags      []OptionFlag
 	delay      time.Duration
 }
 
 func (f fakeProvider) Descriptor() Descriptor { return f.descriptor }
-func (f fakeProvider) CreateFlags() []CreateFlag {
-	return append([]CreateFlag(nil), f.flags...)
+func (f fakeProvider) CreateFlags() []OptionFlag {
+	return append([]OptionFlag(nil), f.flags...)
 }
 func (f fakeProvider) Available(ctx context.Context) error {
 	if f.delay != 0 {
@@ -116,7 +116,7 @@ func TestRegistryRequireResolvesAliasesAndReportsUnknown(t *testing.T) {
 func TestRegistryCatalogueAndFlagsAreCopies(t *testing.T) {
 	one := fakeProvider{
 		descriptor: Descriptor{ID: "one"},
-		flags:      []CreateFlag{{Name: "one"}},
+		flags:      []OptionFlag{{Name: "one"}},
 	}
 	registry := NewRegistry(one)
 	catalogue := registry.Catalogue()
@@ -150,11 +150,11 @@ func TestRegistryValidateCreateRejectsForeignFlagsBeforeProviderValidation(t *te
 	selected := fakeProvider{
 		descriptor: Descriptor{ID: "selected", Name: "Selected"},
 		validate:   errors.New("provider validation must not run"),
-		flags:      []CreateFlag{{Name: "own"}},
+		flags:      []OptionFlag{{Name: "own"}},
 	}
 	other := fakeProvider{
 		descriptor: Descriptor{ID: "other", Name: "Other"},
-		flags:      []CreateFlag{{Name: "foreign"}},
+		flags:      []OptionFlag{{Name: "foreign"}},
 	}
 	registry := NewRegistry(selected, other)
 	err := registry.ValidateCreate(selected, &CreateRequest{Options: map[string]string{"foreign": "x"}})
@@ -172,7 +172,7 @@ func TestRegistryValidateCreateDelegatesAfterOwnershipPasses(t *testing.T) {
 	selected := fakeProvider{
 		descriptor: Descriptor{ID: "selected"},
 		validate:   errors.New("bad combination"),
-		flags:      []CreateFlag{{Name: "own"}},
+		flags:      []OptionFlag{{Name: "own"}},
 	}
 	registry := NewRegistry(selected)
 	if err := registry.ValidateCreate(selected, &CreateRequest{Options: map[string]string{"own": "x"}}); err == nil ||
@@ -186,14 +186,14 @@ func TestRegistryValidateCreateDelegatesAfterOwnershipPasses(t *testing.T) {
 }
 
 func TestFirstForeignOptionIsDeterministic(t *testing.T) {
-	selected := fakeProvider{flags: []CreateFlag{{Name: "own"}}}
-	name, foreign := firstForeignOption(selected, &CreateRequest{Options: map[string]string{
+	selected := fakeProvider{flags: []OptionFlag{{Name: "own"}}}
+	name, foreign := firstForeignOption(selected.CreateFlags(), map[string]string{
 		"zeta": "1", "alpha": "1", "own": "1",
-	}})
+	})
 	if !foreign || name != "alpha" {
 		t.Errorf("first foreign = %q/%t, want alpha", name, foreign)
 	}
-	if name, foreign = firstForeignOption(selected, &CreateRequest{}); foreign || name != "" {
+	if name, foreign = firstForeignOption(selected.CreateFlags(), nil); foreign || name != "" {
 		t.Errorf("first foreign = %q/%t, want none", name, foreign)
 	}
 }
@@ -208,5 +208,82 @@ func TestRegistryRequireReportsUnavailableAndIDs(t *testing.T) {
 	}
 	if got := registry.IDs(); !reflect.DeepEqual(got, []string{"local", "github-codespaces"}) {
 		t.Errorf("IDs = %v, want catalogue order", got)
+	}
+}
+
+type lifecycleFake struct {
+	fakeProvider
+	sandboxes []Sandbox
+	listErr   error
+	stopFlags []OptionFlag
+	stopped   string
+}
+
+func (f *lifecycleFake) List(context.Context) ([]Sandbox, error) {
+	return append([]Sandbox(nil), f.sandboxes...), f.listErr
+}
+
+func (f *lifecycleFake) StopFlags() []OptionFlag {
+	return append([]OptionFlag(nil), f.stopFlags...)
+}
+
+func (f *lifecycleFake) Stop(_ context.Context, sandbox *Sandbox, _ *StopRequest) error {
+	f.stopped = sandbox.Name
+	return nil
+}
+
+func TestRegistryListSandboxesMergesSuccessesAndProviderFailures(t *testing.T) {
+	local := &lifecycleFake{
+		fakeProvider: fakeProvider{descriptor: Descriptor{ID: "local", Name: "Local"}},
+		sandboxes:    []Sandbox{{Name: "local-box"}},
+	}
+	gh := &lifecycleFake{
+		fakeProvider: fakeProvider{descriptor: Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"}},
+		sandboxes:    []Sandbox{{Name: "space"}},
+	}
+	broken := &lifecycleFake{
+		fakeProvider: fakeProvider{descriptor: Descriptor{ID: "broken", Name: "Broken"}},
+		listErr:      errors.New("backend down"),
+	}
+	result := NewRegistry(local, gh, broken, fakeProvider{descriptor: Descriptor{ID: "create-only"}}).ListSandboxes(context.Background())
+	if result.Attempted != 3 {
+		t.Errorf("attempted = %d, want the three list-capable providers", result.Attempted)
+	}
+	if len(result.Entries) != 2 || result.Entries[0].Sandbox.Name != "local-box" || result.Entries[1].Sandbox.Name != "space" {
+		t.Errorf("entries = %+v, want Local then GitHub sandboxes", result.Entries)
+	}
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Error(), "Broken: backend down") {
+		t.Errorf("errors = %v, want the provider-named failure", result.Errors)
+	}
+}
+
+func TestRegistryValidateStopOwnsProviderFlags(t *testing.T) {
+	local := &lifecycleFake{
+		fakeProvider: fakeProvider{descriptor: Descriptor{ID: "local", Name: "Local"}},
+		stopFlags:    []OptionFlag{{Name: "destroy-volume"}},
+	}
+	gh := &lifecycleFake{fakeProvider: fakeProvider{descriptor: Descriptor{ID: "github-codespaces", Name: "GitHub Codespaces"}}}
+	registry := NewRegistry(local, gh)
+	if err := registry.ValidateStop(local, &StopRequest{Options: map[string]string{"destroy-volume": "true"}}); err != nil {
+		t.Errorf("owned stop flag: %v", err)
+	}
+	err := registry.ValidateStop(gh, &StopRequest{Options: map[string]string{"destroy-volume": "true"}})
+	if err == nil || !strings.Contains(err.Error(), "--destroy-volume only applies to the Local provider") {
+		t.Errorf("foreign stop flag err = %v, want the Local owner", err)
+	}
+	err = registry.ValidateStop(gh, &StopRequest{Options: map[string]string{"bogus": "true"}})
+	if err == nil || !strings.Contains(err.Error(), "not a GitHub Codespaces stop flag") {
+		t.Errorf("unknown stop flag err = %v", err)
+	}
+	if err := registry.ValidateStop(fakeProvider{descriptor: Descriptor{ID: "create-only", Name: "Create only"}}, &StopRequest{}); err == nil ||
+		!strings.Contains(err.Error(), "does not support stopping") {
+		t.Errorf("create-only err = %v, want unsupported stop", err)
+	}
+}
+
+func TestSandboxMatchesPrimaryAndAlternateNames(t *testing.T) {
+	sandbox := &Sandbox{Name: "pod-name", AlternateNames: []string{"claim-name"}}
+	if !sandbox.MatchesName("pod-name") || !sandbox.MatchesName("claim-name") || sandbox.MatchesName("other") {
+		t.Error("MatchesName does not cover exactly the primary and alternate names")
 	}
 }

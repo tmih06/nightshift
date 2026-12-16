@@ -104,24 +104,35 @@ Source: [Using GitHub Codespaces with GitHub CLI](https://docs.github.com/en/cod
 
 ## Integration consequences
 
-1. GitHub Codespaces is repository-centric. A blank `nsh sbx new` can still
-   select it, after which `gh` prompts for repository, branch, devcontainer,
-   and machine as needed. Passing `OWNER/REPO` and `--branch` removes the
-   first two prompts.
-2. The first implementation should delegate provider-specific creation and
-   SSH to `gh` rather than reimplementing tunneling, key management, machine
-   validation, or permission prompts. Creation must keep stdin and stdout on
-   the real terminal: piping stdout to capture the printed name makes `gh`
-   report `failed to prompt: no terminal` as soon as a repository,
-   devcontainer, machine, or permission choice is needed. Nightshift instead
-   passes a random `--display-name` and reads the created machine name back
-   from `gh codespace list --json name,displayName`.
-3. `Available` after `gh codespace create` is enough to attempt SSH. Waiting
+1. GitHub Codespaces is repository-centric. Nightshift must therefore learn
+   one repository before it can remove the rest of gh's setup cascade: it
+   uses `gh repo view` in the current repository, or asks once for
+   `OWNER/REPO` when there is no positional repository and no current one.
+2. Creation and SSH should delegate backend behavior to `gh` rather than
+   reimplementing tunneling, key management, machine validation, or the API
+   create call. Nightshift owns the avoidable choices before invoking
+   creation: repository default branch, first reported devcontainer, first
+   machine in GitHub's ordered machine list, and `--default-permissions`.
+   The metadata queries use `gh api --method GET` because adding `-f`
+   parameters otherwise changes `gh api` from GET to POST. Explicit
+   `--branch`, `--machine`, `--devcontainer-path`, `--location`, idle, and
+   retention flags remain overrides.
+3. Creation must keep stdin and stdout on the real terminal: piping stdout
+   to capture the printed name makes `gh` report `failed to prompt: no
+   terminal` whenever any prompt remains. Nightshift passes a random
+   `--display-name` and reads the created machine name back from
+   `gh codespace list --json name,displayName`. Because Nightshift pre-fills
+   the survey choices, that terminal is now for progress and unexpected
+   backend interaction rather than a cascade of required questions.
+4. `Available` after `gh codespace create` is enough to attempt SSH. Waiting
    for post-create setup is a separate choice and should not be mandatory.
-4. `stop` and `delete` must remain distinct. Nightshift's existing
+5. `stop` and `delete` must remain distinct. `nsh sbx stop` uses
+   `gh codespace stop`, never `delete`, so files and unpushed work persist
+   and the codespace can start again. Nightshift's existing
    `--destroy-on-exit` means deletion for local sandboxes, but applying it to
-   a Codespace would destroy unpushed work. The first integration refuses
-   that combination rather than silently choosing a destructive meaning.
-5. Codespaces does not use Nightshift's warm pools, checkout volumes, Herdr,
+   a Codespace would destroy unpushed work. The integration refuses that
+   combination rather than silently choosing a destructive meaning.
+6. Codespaces does not use Nightshift's warm pools, checkout volumes, Herdr,
    or the Nightshift API. Pool-, volume-, and attach-specific local flags are
-   therefore invalid for the GitHub provider.
+   therefore invalid for the GitHub provider. Universal lifecycle commands
+   merge providers but route mutations only to the owning provider.

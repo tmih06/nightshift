@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmih06/nightshift/api/client"
 	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/sandbox/provider"
 )
 
 func TestShellKeyFromTea(t *testing.T) {
@@ -435,6 +436,15 @@ func captureFinishText(t *testing.T, fn func()) string {
 	return string(raw)
 }
 
+func finishTestSession(cleanup func(context.Context) error, outcome provider.AttachOutcome) error {
+	return finishProviderSession(context.Background(), &provider.Session{
+		Name:         "sbx-1",
+		Cleanup:      cleanup,
+		ReattachHint: "nsh sbx ssh sbx-1",
+		StopHint:     "nsh sbx stop sbx-1",
+	}, outcome, nil)
+}
+
 // Detaching (or the shell ending) preserves the sandbox and everything
 // running in it; only an explicit cleanup ends it.
 func TestFinishShellPreservesOnDetach(t *testing.T) {
@@ -444,7 +454,7 @@ func TestFinishShellPreservesOnDetach(t *testing.T) {
 
 	var ferr error
 	out := captureFinishText(t, func() {
-		ferr = finishShell(context.Background(), "sbx-1", cleanup, shellOutcome{detached: true})
+		ferr = finishTestSession(cleanup, provider.AttachOutcome{Detached: true})
 	})
 	if ferr != nil {
 		t.Fatal(ferr)
@@ -457,7 +467,7 @@ func TestFinishShellPreservesOnDetach(t *testing.T) {
 	}
 
 	out = captureFinishText(t, func() {
-		ferr = finishShell(context.Background(), "sbx-1", cleanup, shellOutcome{})
+		ferr = finishTestSession(cleanup, provider.AttachOutcome{})
 	})
 	if ferr != nil {
 		t.Fatal(ferr)
@@ -468,7 +478,7 @@ func TestFinishShellPreservesOnDetach(t *testing.T) {
 
 	cleanupErr = errors.New("boom")
 	out = captureFinishText(t, func() {
-		ferr = finishShell(context.Background(), "sbx-1", cleanup, shellOutcome{})
+		ferr = finishTestSession(cleanup, provider.AttachOutcome{})
 	})
 	if ferr == nil || !strings.Contains(ferr.Error(), "boom") {
 		t.Errorf("ferr = %v out=%q, want the cleanup error joined", ferr, out)
@@ -562,6 +572,9 @@ func newShellAPIServer(t *testing.T) (*httptest.Server, *shellAPIServer) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := w.Write(fleetJSON); err != nil {
 			return
@@ -705,8 +718,8 @@ func TestHelpScreens(t *testing.T) {
 // The picker moves with arrows and j/k (clamped at the ends), picks on
 // enter, and cancels on esc.
 func TestPickerModelKeys(t *testing.T) {
-	m := &pickerModel{title: "Stop which sandbox?", items: []v1.Pod{
-		{Name: "a-box"}, {Name: "b-box"}, {Name: "c-box"},
+	m := &pickerModel{title: "Stop which sandbox?", items: []pickerRow{
+		{name: "a-box"}, {name: "b-box"}, {name: "c-box"},
 	}}
 	press := func(m *pickerModel, msg tea.KeyPressMsg) *pickerModel {
 		next, _ := m.Update(msg)
@@ -728,15 +741,15 @@ func TestPickerModelKeys(t *testing.T) {
 	}
 	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = asPicker(t, next)
-	if cmd == nil || m.chosen == nil || m.chosen.Name != "b-box" {
-		t.Errorf("enter: chosen=%+v cmd=%v, want b-box", m.chosen, cmd != nil)
+	if cmd == nil || !m.picked || m.chosen != 1 {
+		t.Errorf("enter: chosen=%d picked=%t cmd=%v, want b-box", m.chosen, m.picked, cmd != nil)
 	}
 
-	next, _ = (&pickerModel{items: []v1.Pod{{Name: "a-box"}}}).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	next, _ = (&pickerModel{items: []pickerRow{{name: "a-box"}}}).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if got := asPicker(t, next); !got.cancelled {
 		t.Error("esc did not cancel the picker")
 	}
-	if view := (&pickerModel{title: "T", items: []v1.Pod{{Name: "a-box", Template: "base-template", Phase: "Running"}}}).View().Content; !strings.Contains(view, "a-box") || !strings.Contains(view, "enter select") {
+	if view := (&pickerModel{title: "T", items: []pickerRow{{name: "a-box", detail: "base-template · Running"}}}).View().Content; !strings.Contains(view, "a-box") || !strings.Contains(view, "enter select") {
 		t.Errorf("picker view = %q, want the item and the hint", view)
 	}
 }
@@ -798,17 +811,11 @@ func TestStopWithoutName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "no claimed sandboxes") {
+	if !strings.Contains(out, "no sandboxes") {
 		t.Errorf("out = %q, want the nothing-to-stop message", out)
 	}
 
-	srv, _ := newShellAPIServer(t)
-	api, cleanup, err := connect(context.Background(), options{api: srv.URL, token: "t"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	if _, _, err := pickSandboxFrom(context.Background(), api, "Stop which sandbox?", false); err == nil ||
+	if _, _, err := pickRows("Stop which sandbox?", []pickerRow{{name: "sbx-1"}}, false); err == nil ||
 		!strings.Contains(err.Error(), "terminal is needed") {
 		t.Errorf("err = %v, want the interactive-terminal hint", err)
 	}
@@ -836,9 +843,9 @@ func TestPickerModelWindowsAndBareNames(t *testing.T) {
 	if (&pickerModel{}).Init() != nil {
 		t.Error("picker Init issued a command, want nil")
 	}
-	items := make([]v1.Pod, 15)
+	items := make([]pickerRow, 15)
 	for i := range items {
-		items[i] = v1.Pod{Name: "box"}
+		items[i] = pickerRow{name: "box"}
 	}
 	m := &pickerModel{items: items}
 	next, cmd := m.Update(struct{}{})
@@ -865,13 +872,8 @@ func TestPickerModelWindowsAndBareNames(t *testing.T) {
 	if m.cursor != 0 || m.offset != 0 {
 		t.Fatalf("back up: cursor=%d offset=%d, want both 0", m.cursor, m.offset)
 	}
-	if got := pickerLine(&v1.Pod{Name: "a-box"}, false); got != "  a-box" {
+	if got := pickerLine(pickerRow{name: "a-box"}, false); got != "  a-box" {
 		t.Errorf("bare picker line = %q, want %q", got, "  a-box")
-	}
-	withTarget := &v1.Pod{Name: "pr-box", Template: "base-template", Phase: "Running",
-		Target: &v1.Target{Kind: v1.TargetBranch, Repo: "acme/rocket", Branch: "main"}}
-	if got := sandboxDetail(withTarget); !strings.Contains(got, "acme/rocket@main") {
-		t.Errorf("detail = %q, want the branch target in it", got)
 	}
 }
 
@@ -990,22 +992,12 @@ func TestShellAttachAndStopRejections(t *testing.T) {
 		t.Fatal("ssh with no terminal available succeeded, want a refusal")
 	}
 
+	t.Setenv("PATH", t.TempDir())
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	deadURL := dead.URL
 	dead.Close()
-	deadOpts := &workerOptions{api: deadURL, token: "t"}
-	if err := attachPicked(context.Background(), deadOpts); err == nil ||
-		!strings.Contains(err.Error(), "list the sandboxes") {
-		t.Errorf("ssh from a dead fleet: err = %v, want the list error", err)
-	}
-	api, cleanup, err := connect(context.Background(), options{api: deadURL, token: "t"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	if err := stopPicked(context.Background(), api, false); err == nil ||
-		!strings.Contains(err.Error(), "list the sandboxes") {
-		t.Errorf("stop from a dead fleet: err = %v, want the list error", err)
+	if err := runShellStop(options{api: deadURL, token: "t"}, nil); err == nil {
+		t.Error("stop from a dead fleet succeeded, want the provider list error")
 	}
 
 	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1015,14 +1007,15 @@ func TestShellAttachAndStopRejections(t *testing.T) {
 	}))
 	defer empty.Close()
 	out, err := captureStdout(t, func() error {
-		return attachPicked(context.Background(), &workerOptions{api: empty.URL, token: "t"})
+		return runShellStop(options{api: empty.URL, token: "t"}, nil)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "no claimed sandboxes") {
-		t.Errorf("ssh with nothing claimed = %q, want the nothing-to-attach message", out)
+	if !strings.Contains(out, "no sandboxes") {
+		t.Errorf("stop with nothing claimed = %q, want the nothing-to-stop message", out)
 	}
+
 }
 
 // A shell that simply ends (its last window exited) leaves the sandbox
@@ -1030,7 +1023,7 @@ func TestShellAttachAndStopRejections(t *testing.T) {
 func TestFinishShellEndedKeepsRunning(t *testing.T) {
 	var ferr error
 	out := captureFinishText(t, func() {
-		ferr = finishShell(context.Background(), "sbx-1", nil, shellOutcome{ended: true})
+		ferr = finishTestSession(nil, provider.AttachOutcome{Ended: true})
 	})
 	if ferr != nil {
 		t.Fatal(ferr)
@@ -1065,5 +1058,73 @@ func TestClaimShellSandboxUnwritableProgress(t *testing.T) {
 	if _, _, err := claimShellSandbox(context.Background(), api, "base-pool"); err == nil ||
 		!strings.Contains(err.Error(), "write") {
 		t.Errorf("claim with unwritable progress: err = %v, want the write failure", err)
+	}
+}
+
+func TestShellListMergesLocalAndGitHubSandboxes(t *testing.T) {
+	installFakeGH(t)
+	srv, _ := newShellAPIServer(t)
+	out, err := captureStdout(t, func() error {
+		return runShellList(options{api: srv.URL, token: "t"}, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PROVIDER", "Local", "GitHub Codespaces", "base-pool-x1", "fake-space-7", "Available", "octocat/demo"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("merged ls lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestShellStopRoutesACodespaceToGH(t *testing.T) {
+	installFakeGH(t)
+	srv, rec := newShellAPIServer(t)
+	out, err := captureStdout(t, func() error {
+		return runShellStop(options{api: srv.URL, token: "t"}, []string{"fake-space-7"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "stopped fake-space-7") {
+		t.Errorf("out = %q, want the codespace stop confirmation", out)
+	}
+	if rec.claimDeleted != "" || rec.sandboxDeleted != "" {
+		t.Errorf("Local deletions = %q/%q, want the Codespaces stop not to touch Local", rec.claimDeleted, rec.sandboxDeleted)
+	}
+}
+
+func TestShellStopProviderFilterUsesAliases(t *testing.T) {
+	installFakeGH(t)
+	out, err := captureStdout(t, func() error {
+		return runShellStop(options{}, []string{"fake-space-7", "--provider", "github"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "stopped fake-space-7") {
+		t.Errorf("out = %q, want the filtered codespace stop", out)
+	}
+}
+
+func TestShellStopRejectsALocalOnlyFlagForCodespaces(t *testing.T) {
+	installFakeGH(t)
+	srv, _ := newShellAPIServer(t)
+	err := runShellStop(options{api: srv.URL, token: "t"}, []string{"fake-space-7", "--destroy-volume"})
+	if err == nil || !strings.Contains(err.Error(), "--destroy-volume only applies to the Local provider") {
+		t.Errorf("err = %v, want the Local-only stop flag rejection", err)
+	}
+}
+
+func TestShellListProviderFilterNeedsNoLocalAPI(t *testing.T) {
+	installFakeGH(t)
+	out, err := captureStdout(t, func() error {
+		return runShellList(options{}, []string{"--provider", "github"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "fake-space-7") || strings.Contains(out, "Local") {
+		t.Errorf("filtered ls = %q, want only the GitHub row and no Local dependency", out)
 	}
 }
