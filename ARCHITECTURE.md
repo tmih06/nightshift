@@ -35,7 +35,7 @@ api/            the contract: openapi.yaml, v1 (types), client (Go SDK)
 cmd/nightshiftd the services as a daemon
 cmd/nightshift  the terminal UI: a client, it runs nothing else
 cmd/nightshift-auth  the login service: signs accounts in, renews, publishes
-internal/services/{cluster,session,accounts,checkout,runs,openhands,server,live,daemon,egress,auth}
+internal/services/{cluster,session,accounts,checkout,runs,server,live,daemon,egress,auth}
 internal/tui/{app,dashboard,accountsview,threadview,repoview,dialog,fleet}
 internal/sandbox/provider  the terminal's provider contract, registry, and external providers
 ```
@@ -137,21 +137,13 @@ re-encoding the lengths around them, and cleans protobuf replies the same way,
 answering every email address in them with `nightshift@proxy.local`
 (`proto_email`).
 
-## OpenHands Canvas
+## Web frontend
 
-OpenHands Agent Canvas is another frontend, but it does not use Nightshift's
-`/v1` contract. It speaks the upstream OpenHands Agent Server API instead.
-`internal/services/openhands` is a facade mounted beside `/v1` in nightshiftd:
-server-global settings and profiles go to one control sandbox, each new
-conversation gets a deterministic claim in `openhands-pool`, and
-conversation-scoped HTTP and WebSocket traffic is routed to the owning pod.
-Canvas source enters as the pinned `web/openhands-canvas` git submodule, so
-Nightshift can build it without copying the upstream tree into this diff;
-deep customization belongs in an OpenHands fork whose commit the submodule
-records. `images/openhands-canvas` builds Nightshift's static frontend image,
-and `k8s/openhands.yaml` runs it reverse-proxied to nightshiftd.
-`docs/openhands-canvas.md` covers the lifecycle, image build, customization,
-and security boundary.
+Nightshift's web frontend is in progress on the pinned T3 Code source in
+`web/t3code`. The planned session workflow runs the T3 server in each
+sandbox and keeps provisioning and session access in nightshiftd.
+The submodule tracks upstream directly. Nightshift-specific changes go in
+`web/t3code-patches/` and are applied to a clean copy at build time.
 
 ### One agent, three places
 

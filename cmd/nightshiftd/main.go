@@ -67,7 +67,7 @@ func run() error {
 	if *debug {
 		log.SetLevel(log.DebugLevel)
 	}
-	cfg.Hosts, cfg.Version, cfg.OpenHandsKey = hosts, version, openHandsKey()
+	cfg.Hosts, cfg.Version = hosts, version
 
 	var err error
 	if cfg.Token, err = loadToken(*tokenFile); err != nil {
@@ -91,10 +91,6 @@ func run() error {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
-}
-
-func openHandsKey() string {
-	return strings.TrimSpace(os.Getenv("OPENHANDS_SESSION_KEY"))
 }
 
 // start serves the API and takes up the runs the cluster remembers.

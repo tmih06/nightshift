@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo 'usage: t3code-source check|archive|refresh <checkout>' >&2
+  exit 2
+}
+
+case "${1:-}:$#" in
+  check:1|archive:1|refresh:2) ;;
+  *) usage ;;
+esac
+
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+pin=$(git -C "$root" ls-files -s -- web/t3code | awk '$1 == 160000 && $3 == 0 { print $2 }')
+if [ -z "$pin" ] || ! git -C "$root/web/t3code" cat-file -e "$pin^{commit}" 2>/dev/null; then
+  echo "Initialize the pinned T3 Code submodule: git submodule update --init web/t3code" >&2
+  exit 1
+fi
+
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+patch_dir="$root/web/t3code-patches"
+export LC_ALL=C
+shopt -s nullglob
+
+if [ "$1" = refresh ]; then
+  checkout=$(git -C "$2" rev-parse --show-toplevel)
+  if [ "$checkout" = "$root" ] || [ "$checkout" = "$root/web/t3code" ]; then
+    echo 'Refresh from a separate local T3 Code checkout.' >&2
+    exit 1
+  fi
+  if ! git -C "$checkout" merge-base --is-ancestor "$pin" HEAD; then
+    echo "Base the customization commits on $pin before refreshing." >&2
+    exit 1
+  fi
+  if [ -n "$(git -C "$checkout" rev-list --merges "$pin"..HEAD)" ]; then
+    echo 'Rebase the customization commits into a linear series.' >&2
+    exit 1
+  fi
+  mkdir "$scratch/patches"
+  git -C "$checkout" format-patch -o "$scratch/patches" "$pin"..HEAD >/dev/null
+  patches=("$scratch"/patches/*.patch)
+  if [ "${#patches[@]}" -eq 0 ]; then
+    echo 'No customization commits to export.' >&2
+    exit 1
+  fi
+else
+  patches=("$patch_dir"/*.patch)
+fi
+
+source_dir="$scratch/source"
+mkdir "$source_dir"
+git -C "$root/web/t3code" archive "$pin" | tar -x -C "$source_dir"
+for patch in "${patches[@]}"; do
+  git -C "$source_dir" apply "$patch"
+done
+
+case "$1" in
+  check) printf 'T3 Code patches apply cleanly to %s\n' "$pin" ;;
+  refresh)
+    rm -f -- "$patch_dir"/*.patch
+    cp "${patches[@]}" "$patch_dir/"
+    printf 'Refreshed %s T3 Code patches against %s\n' "${#patches[@]}" "$pin"
+    ;;
+  archive)
+    cp "$root/images/t3code/Dockerfile" "$source_dir/Dockerfile"
+    tar -C "$source_dir" -cf - .
+    ;;
+esac

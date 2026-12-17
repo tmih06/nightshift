@@ -633,38 +633,3 @@ func TestNotFoundPreservesCauseAndClassifies404(t *testing.T) {
 		t.Errorf("problem = %d %s, want 404 not_found", p.Status, p.Code)
 	}
 }
-
-func TestOpenHandsUsesItsOwnAuthenticationOutsideV1(t *testing.T) {
-	called := false
-	openhands := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusUnauthorized)
-	})
-	s, err := New(Config{Token: token, AnyHost: true, OpenHands: openhands})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.test/server_info", http.NoBody)
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-	if !called || w.Code != http.StatusUnauthorized {
-		t.Fatalf("called=%v status=%d, want the OpenHands handler to answer 401", called, w.Code)
-	}
-}
-
-func TestOpenHandsKeepsTheDeploymentsHostProtection(t *testing.T) {
-	called := false
-	openhands := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		called = true
-	})
-	s, err := New(Config{Token: token, Hosts: []string{"allowed.example"}, OpenHands: openhands})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://denied.example/server_info", http.NoBody)
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-	if called || w.Code != http.StatusForbidden {
-		t.Fatalf("called=%v status=%d, want host protection to answer 403", called, w.Code)
-	}
-}

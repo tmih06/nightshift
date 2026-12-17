@@ -14,7 +14,6 @@ Third-party components:
   MIT License, Copyright (c) 2025 Dolev Hadar (internal/ghdash/LICENSE.txt).
 - internal/zenocto: zen-octo (https://github.com/praxis-labs-io/zen-octo),
   MIT License, Copyright (c) 2026 Drew White (internal/zenocto/LICENSE).
-- web/openhands-canvas: OpenHands Agent Canvas
-  (https://github.com/OpenHands/OpenHands), MIT License,
-  Copyright (c) 2025 OpenHands contributors, linked as a git submodule;
+- web/t3code: T3 Code (https://github.com/pingdotgg/t3code), MIT License,
+  Copyright (c) 2026 T3 Tools Inc., linked as a git submodule;
   see the LICENSE inside that submodule.
