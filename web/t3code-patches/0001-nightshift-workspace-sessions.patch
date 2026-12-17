@@ -59,12 +59,14 @@ index 51af0894..40db3b3d 100644
    {
 diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
 new file mode 100644
-index 00000000..330c0432
+index 00000000..1e258737
 --- /dev/null
 +++ b/apps/web/src/nightshift/Workspaces.tsx
-@@ -0,0 +1,567 @@
-+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
-+import { useNavigate } from "@tanstack/react-router";
+@@ -0,0 +1,787 @@
++import { scopeProjectRef } from "@t3tools/client-runtime/environment";
++import { type EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
++import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
++import { T, useGT } from "gt-react";
 +import { ChevronDownIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 +import {
 +  createContext,
@@ -72,6 +74,8 @@ index 00000000..330c0432
 +  type ReactNode,
 +  useContext,
 +  useEffect,
++  useEffectEvent,
++  useRef,
 +  useState,
 +} from "react";
 +
@@ -79,15 +83,30 @@ index 00000000..330c0432
 +import { ComposerSelectControl } from "../components/chat/ComposerControl";
 +import { ComposerSurface } from "../components/chat/ComposerSurface";
 +import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
++import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 +import { Input } from "../components/ui/input";
 +import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 +import { Select, SelectItem, SelectPopup } from "../components/ui/select";
 +import { SidebarInset, SidebarMenuButton } from "../components/ui/sidebar";
++import { Spinner } from "../components/ui/spinner";
 +import { Textarea } from "../components/ui/textarea";
 +import { connectPairing } from "../connection/onboarding";
-+import { useVisibleThreadShells } from "../state/entities";
++import { environmentCatalog } from "../connection/catalog";
++import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
++import { useNewThreadHandler } from "../hooks/useHandleNewThread";
++import { newProjectId } from "../lib/utils";
++import { useProjects, useVisibleThreadShells, waitForProject } from "../state/entities";
++import {
++  readEnvironment,
++  useConnectedEnvironmentIds,
++  useEnvironments,
++} from "../state/environments";
++import { serverEnvironment } from "../state/server";
++import { projectEnvironment } from "../state/projects";
++import { useEnvironmentShellStatus } from "../state/shell";
 +import { useAtomCommand } from "../state/use-atom-command";
 +import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
++import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
 +
 +interface Size {
 +  readonly name: string;
@@ -108,6 +127,11 @@ index 00000000..330c0432
 +
 +const empty: Registry = { sessions: [], sizes: [] };
 +const bearerKey = "nightshift.browser.bearer";
++const environmentKey = (id: string) => `nightshift.environment.${id}`;
++
++function hasStatus(failure: unknown): failure is { status: number } {
++  return typeof failure === "object" && failure !== null && "status" in failure;
++}
 +
 +async function api<A>(bearer: string, path = "", method = "GET", body?: object): Promise<A> {
 +  const headers = new Headers({ Authorization: `Bearer ${bearer}` });
@@ -143,27 +167,63 @@ index 00000000..330c0432
 +    credentials: "include",
 +    headers: { "X-Nightshift-Attach": params.get("ticket") ?? "" },
 +  });
-+  if (!response.ok) throw new Error("Could not attach to the workspace.");
++  if (!response.ok) {
++    throw Object.assign(new Error("Could not attach to the workspace."), {
++      status: response.status,
++    });
++  }
 +  return { host: target.origin, pairingCode: params.get("pair") ?? "" };
 +}
 +
 +function useController() {
 +  const navigate = useNavigate();
++  const gt = useGT();
++  const location = useRouterState({ select: (state) => state.location });
 +  const connect = useAtomCommand(connectPairing, { reportFailure: false });
++  const setEnabled = useAtomCommand(environmentCatalog.setEnabled, { reportFailure: false });
++  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
++    reportFailure: false,
++  });
++  const connected = useConnectedEnvironmentIds();
++  const { isReady: catalogReady } = useEnvironments();
 +  const [bearer, setBearer] = useState(() => sessionStorage.getItem(bearerKey) ?? "");
 +  const [registry, setRegistry] = useState(empty);
-+  const [selected, setSelected] = useState(() => {
-+    const id = new URL(location.href).searchParams.get("session");
-+    return id && nightshiftWorkspaceOrigin(id) ? id : null;
-+  });
-+  const [environment, setEnvironment] = useState<EnvironmentId | null>(null);
++  const [, segment, draftId] = location.pathname.split("/");
++  const draftEnvironment = useComposerDraftStore((store) =>
++    segment === "draft" && draftId
++      ? store.getDraftSession(draftId as DraftId)?.environmentId
++      : undefined,
++  );
++  const routeEnvironment =
++    segment === "draft" ? draftEnvironment && encodeURIComponent(draftEnvironment) : segment;
++  const atIndex = location.pathname === "/";
++  const requested = location.search.session;
++  const selected = atIndex
++    ? typeof requested === "string" && nightshiftWorkspaceOrigin(requested)
++      ? requested
++      : null
++    : (registry.sessions.find((item) => {
++        const known = localStorage.getItem(environmentKey(item.id));
++        return known !== null && encodeURIComponent(known) === routeEnvironment;
++      })?.id ?? null);
++  const [attempt, setAttempt] = useState(0);
++  const [attachment, setAttachment] = useState<{
++    id: string;
++    environment: EnvironmentId;
++    attempt: number;
++  } | null>(null);
++  const environment =
++    attachment?.id === selected && attachment.attempt === attempt ? attachment.environment : null;
 +  const [pending, setPending] = useState<{ id: string; prompt: string } | null>(null);
 +  const [error, setError] = useState("");
 +  const [busy, setBusy] = useState(false);
++  const launchRef = useRef<{ id: string; result: Promise<{ id: string }> } | null>(null);
++  const [draftPrompt, setDraftPrompt] = useState<{ id: string; prompt: string } | null>(null);
 +  const [editor, setEditor] = useState<{ kind: "rename" | "agent"; session: Workspace } | null>(
 +    null,
 +  );
 +
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the external Nightshift registry while signed in
 +  useEffect(() => {
 +    if (!bearer) return;
 +    let active = true;
@@ -192,11 +252,19 @@ index 00000000..330c0432
 +
 +  const session = registry.sessions.find((item) => item.id === selected);
 +  const ready = session?.status === "ready";
++  const toggleEnvironment = async (environmentId: EnvironmentId, enabled: boolean) => {
++    const result = await setEnabled({ environmentId, enabled });
++    if (result._tag !== "Success") throw new Error("Could not update the T3 connection.");
++  };
 +  const pair = async (id: string) => {
 +    const grant = await attach(bearer, id);
-+    const key = `nightshift.environment.${id}`;
++    const key = environmentKey(id);
 +    const known = localStorage.getItem(key) as EnvironmentId | null;
-+    if (known) return known;
++    const registered = known && readEnvironment(known);
++    if (registered) {
++      if (!registered.entry.enabled) await toggleEnvironment(known, true);
++      return known;
++    }
 +    const result = await connect(grant);
 +    if (result._tag !== "Success") throw new Error("T3 could not pair with this workspace.");
 +    localStorage.setItem(key, result.value);
@@ -207,52 +275,94 @@ index 00000000..330c0432
 +    navigate({
 +      to: "/$environmentId/$threadId",
 +      params: { environmentId, threadId: ThreadId.make(id) },
++      replace: true,
 +    });
 +
 +  const start = (id: string, prompt: string) =>
 +    api<{ id: string }>(bearer, `/${id}/threads`, "POST", { prompt });
 +
++  const pairSelected = useEffectEvent(pair);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- maintains the selected environment's gateway attachment and pairing
 +  useEffect(() => {
-+    if (!bearer || !ready || !selected) return;
++    if (!bearer || !catalogReady || !ready || !selected) return;
 +    let active = true;
-+    const id = selected;
-+    const open = async () => {
-+      setBusy(true);
-+      try {
-+        const env = await pair(id);
-+        if (!active) return;
-+        setEnvironment(env);
-+        if (pending?.id === id) {
-+          const thread = await start(id, pending.prompt);
-+          if (active) await openThread(env, thread.id);
-+        }
-+      } catch (failure) {
-+        if (active) setError(String(failure));
-+      } finally {
-+        if (active) {
-+          setPending((value) => (value?.id === id ? null : value));
-+          setBusy(false);
-+        }
-+      }
++    let retry: ReturnType<typeof setTimeout>;
++    let failures = 0;
++    const open = () => {
++      void pairSelected(selected).then(
++        (env) => {
++          if (active) {
++            setAttachment({ id: selected, environment: env, attempt });
++            setError("");
++          }
++        },
++        (failure: unknown) => {
++          if (!active) return;
++          if (++failures < 4 && (!hasStatus(failure) || failure.status === 503)) {
++            retry = setTimeout(open, 1_000 * failures);
++          } else {
++            setError(String(failure));
++          }
++        },
++      );
 +    };
-+    void open();
++    open();
 +    const refresh = setInterval(
 +      () => {
-+        void attach(bearer, id).catch(() => {});
++        void attach(bearer, selected).catch(() => {});
 +      },
 +      10 * 60 * 1000,
 +    );
 +    return () => {
 +      active = false;
++      clearTimeout(retry);
 +      clearInterval(refresh);
 +    };
-+  }, [bearer, ready, selected]);
++  }, [attempt, bearer, catalogReady, ready, selected]);
++
++  const live = environment !== null && ready && connected.includes(environment);
++  const probe = useEffectEvent((environmentId: EnvironmentId) =>
++    refreshProviders({
++      environmentId,
++      input: { instanceId: ProviderInstanceId.make("opencode"), refreshModels: true },
++    }),
++  );
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests T3's on-demand provider probe when its remote connection becomes live
++  useEffect(() => {
++    if (live && environment) void probe(environment);
++  }, [environment, live]);
++
++  const launchInitial = useEffectEvent((id: string, prompt: string) => {
++    if (launchRef.current?.id !== id) {
++      launchRef.current = { id, result: start(id, prompt) };
++    }
++    return launchRef.current.result;
++  });
++  const showInitial = useEffectEvent(openThread);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submits a retained prompt after provisioning and opens the resulting T3 route
++  useEffect(() => {
++    if (!live || !environment || !pending || pending.id !== selected) return;
++    let active = true;
++    const { id, prompt } = pending;
++    void launchInitial(id, prompt)
++      .then(
++        (thread) => {
++          if (active) void showInitial(environment, thread.id);
++        },
++        () => setDraftPrompt({ id, prompt }),
++      )
++      .finally(() => {
++        setPending((value) => (value?.id === id ? null : value));
++      });
++    return () => {
++      active = false;
++    };
++  }, [environment, live, pending, selected]);
 +
 +  const select = (id: string | null) => {
 +    setError("");
 +    setBusy(false);
-+    setSelected(id);
-+    setEnvironment(null);
++    setAttempt((value) => value + 1);
 +    void navigate({ to: "/", search: id ? { session: id } : {} });
 +  };
 +
@@ -291,7 +401,12 @@ index 00000000..330c0432
 +
 +  const lifecycle = async (item: Workspace, action: "stop" | "reopen") => {
 +    try {
-+      const updated = await api<Workspace>(bearer, `/${item.id}/${action}`, "POST");
++      const request = () => api<Workspace>(bearer, `/${item.id}/${action}`, "POST");
++      const known = localStorage.getItem(environmentKey(item.id)) as EnvironmentId | null;
++      const updated =
++        action === "stop" && known && readEnvironment(known)?.entry.enabled
++          ? await stopWorkspace((enabled) => toggleEnvironment(known, enabled), request)
++          : await request();
 +      setRegistry((value) => ({
 +        ...value,
 +        sessions: value.sessions.map((row) => (row.id === updated.id ? updated : row)),
@@ -330,10 +445,16 @@ index 00000000..330c0432
 +    registry,
 +    selected,
 +    session,
++    loadingInitial: pending?.id === selected,
++    draftPrompt: draftPrompt?.id === selected ? draftPrompt.prompt : undefined,
 +    error,
 +    busy,
 +    editor,
 +    environment,
++    retry: () => {
++      setError("");
++      setAttempt((value) => value + 1);
++    },
 +    select,
 +    login,
 +    create,
@@ -342,11 +463,11 @@ index 00000000..330c0432
 +    submitEditor,
 +    openThread,
 +    copyLink: (id: string) => {
-+      const url = new URL("/", location.origin);
++      const url = new URL("/", window.location.origin);
 +      url.searchParams.set("session", id);
 +      void navigator.clipboard
 +        .writeText(url.href)
-+        .catch(() => setError("Could not copy the session link."));
++        .catch(() => setError(gt`Could not copy the session link.`));
 +    },
 +  };
 +}
@@ -369,13 +490,16 @@ index 00000000..330c0432
 +
 +export function NightshiftSessions() {
 +  const state = useContext(WorkspaceContext);
++  const gt = useGT();
 +  if (!state?.bearer) return null;
 +  return (
-+    <section aria-label="Workspace sessions" className="mb-3 space-y-1">
++    <section aria-label={gt`Workspace sessions`} className="mb-3 space-y-1">
 +      <SidebarMenuButton onClick={() => state.select(null)}>
-+        <PlusIcon /> New session
++        <PlusIcon /> <T>New session</T>
 +      </SidebarMenuButton>
-+      <div className="px-2 text-xs font-medium text-muted-foreground">Sessions</div>
++      <div className="px-2 text-xs font-medium text-muted-foreground">
++        <T>Sessions</T>
++      </div>
 +      {state.registry.sessions.map((item) => (
 +        <div className="flex min-w-0 items-center" key={item.id}>
 +          <SidebarMenuButton
@@ -394,7 +518,7 @@ index 00000000..330c0432
 +                <Button
 +                  variant="ghost"
 +                  size="icon-sm"
-+                  aria-label={`Actions for ${item.spec.name}`}
++                  aria-label={gt`Actions for ${{ session: item.spec.name }}`}
 +                />
 +              }
 +            >
@@ -402,22 +526,26 @@ index 00000000..330c0432
 +            </MenuTrigger>
 +            <MenuPopup>
 +              <MenuItem onClick={() => state.setEditor({ kind: "rename", session: item })}>
-+                Rename
++                <T>Rename</T>
 +              </MenuItem>
-+              <MenuItem onClick={() => state.copyLink(item.id)}>Copy link</MenuItem>
++              <MenuItem onClick={() => state.copyLink(item.id)}>
++                <T>Copy link</T>
++              </MenuItem>
 +              {item.status === "ready" ? (
 +                <MenuItem onClick={() => state.setEditor({ kind: "agent", session: item })}>
-+                  Add agent
++                  <T>Add agent</T>
 +                </MenuItem>
 +              ) : null}
 +              {item.status === "stopped" ? (
-+                <MenuItem onClick={() => void state.lifecycle(item, "reopen")}>Reopen</MenuItem>
++                <MenuItem onClick={() => void state.lifecycle(item, "reopen")}>
++                  <T>Reopen</T>
++                </MenuItem>
 +              ) : (
 +                <MenuItem
 +                  disabled={item.status === "stopping"}
 +                  onClick={() => void state.lifecycle(item, "stop")}
 +                >
-+                  Stop
++                  <T>Stop</T>
 +                </MenuItem>
 +              )}
 +            </MenuPopup>
@@ -433,7 +561,7 @@ index 00000000..330c0432
 +        {state.editor ? (
 +          <DialogPopup>
 +            <DialogTitle>
-+              {state.editor.kind === "rename" ? "Rename session" : "Add agent"}
++              {state.editor.kind === "rename" ? <T>Rename session</T> : <T>Add agent</T>}
 +            </DialogTitle>
 +            <form
 +              className="space-y-3"
@@ -442,15 +570,15 @@ index 00000000..330c0432
 +              {state.editor.kind === "rename" ? (
 +                <Input
 +                  name="value"
-+                  aria-label="Session name"
++                  aria-label={gt`Session name`}
 +                  defaultValue={state.editor.session.spec.name}
 +                  required
 +                />
 +              ) : (
 +                <Textarea
 +                  name="value"
-+                  aria-label="Agent prompt"
-+                  placeholder="Ask OpenCode…"
++                  aria-label={gt`Agent prompt`}
++                  placeholder={gt`Ask OpenCode…`}
 +                  required
 +                />
 +              )}
@@ -460,7 +588,7 @@ index 00000000..330c0432
 +                </p>
 +              ) : null}
 +              <Button type="submit">
-+                {state.editor.kind === "rename" ? "Save" : "Start agent"}
++                {state.editor.kind === "rename" ? <T>Save</T> : <T>Start agent</T>}
 +              </Button>
 +            </form>
 +          </DialogPopup>
@@ -505,15 +633,15 @@ index 00000000..330c0432
 +
 +export function NightshiftHome() {
 +  const state = useContext(WorkspaceContext);
-+  const threads = useVisibleThreadShells();
++  const gt = useGT();
 +  const [size, setSize] = useState("");
 +  const [agent, setAgent] = useState("opencode");
 +  const [model, setModel] = useState("opencode/muse-ember-1.1-free");
 +  if (!state) return null;
 +  const selectedSize = size || state.registry.sizes[0]?.name || "";
 +  return (
-+    <SidebarInset className="grid h-dvh place-items-center p-6">
-+      <div className="w-full max-w-2xl space-y-4">
++    <SidebarInset className="grid h-dvh place-items-center">
++      <div className="w-full max-w-2xl space-y-4 p-6">
 +        {!state.bearer ? (
 +          <form
 +            className="space-y-3"
@@ -521,48 +649,23 @@ index 00000000..330c0432
 +              form(event, (data) => state.login(String(data.get("token") ?? "").trim()))
 +            }
 +          >
-+            <h1 className="text-xl font-semibold">Connect to Nightshift</h1>
++            <h1 className="text-xl font-semibold">
++              <T>Connect to Nightshift</T>
++            </h1>
 +            <Input
 +              name="token"
 +              type="password"
 +              autoComplete="off"
-+              aria-label="Nightshift API bearer"
-+              placeholder="Nightshift API bearer"
++              aria-label={gt`Nightshift API bearer`}
++              placeholder={gt`Nightshift API bearer`}
 +              required
 +            />
-+            <Button type="submit">Connect</Button>
++            <Button type="submit">
++              <T>Connect</T>
++            </Button>
 +          </form>
 +        ) : state.selected ? (
-+          <>
-+            <h1 className="text-xl font-semibold">
-+              {state.session?.spec.name ?? "Workspace session"}
-+            </h1>
-+            <p className="capitalize text-muted-foreground">{state.session?.status ?? "Loading"}</p>
-+            {state.session?.status === "stopped" ? (
-+              <Button
-+                onClick={() => {
-+                  if (state.session) void state.lifecycle(state.session, "reopen");
-+                }}
-+              >
-+                Reopen session
-+              </Button>
-+            ) : null}
-+            {state.environment
-+              ? threads
-+                  .filter((thread) => thread.environmentId === state.environment)
-+                  .map((thread) => (
-+                    <Button
-+                      key={thread.id}
-+                      variant="outline"
-+                      onClick={() => {
-+                        if (state.environment) void state.openThread(state.environment, thread.id);
-+                      }}
-+                    >
-+                      {thread.title}
-+                    </Button>
-+                  ))
-+              : null}
-+          </>
++          <SessionLanding key={state.selected} state={state} />
 +        ) : (
 +          <form
 +            className="space-y-3"
@@ -570,37 +673,39 @@ index 00000000..330c0432
 +              form(event, (data) => void state.create(data, selectedSize, agent, model))
 +            }
 +          >
-+            <h1 className="text-xl font-semibold">What should we build?</h1>
++            <h1 className="text-xl font-semibold">
++              <T>What should we build?</T>
++            </h1>
 +            <ComposerSurface.Shell>
 +              <ComposerSurface.Host className="p-2">
 +                <Textarea
 +                  name="prompt"
-+                  aria-label="Prompt"
-+                  placeholder="Ask anything…"
++                  aria-label={gt`Prompt`}
++                  placeholder={gt`Ask anything…`}
 +                  rows={4}
 +                  unstyled
 +                  required
 +                />
 +                <div className="flex flex-wrap gap-2">
 +                  <Picker
-+                    label="Agent"
++                    label={gt`Agent`}
 +                    value={agent}
 +                    onChange={setAgent}
 +                    choices={[{ value: "opencode", label: "OpenCode" }]}
 +                  />
 +                  <Picker
-+                    label="Model"
++                    label={gt`Model`}
 +                    value={model}
 +                    onChange={setModel}
-+                    choices={[{ value: "opencode/muse-ember-1.1-free", label: "Ember 1.1 Free" }]}
++                    choices={[{ value: "opencode/muse-ember-1.1-free", label: gt`Ember 1.1 Free` }]}
 +                  />
 +                  <Picker
-+                    label="Sandbox size"
++                    label={gt`Sandbox size`}
 +                    value={selectedSize}
 +                    onChange={setSize}
 +                    choices={state.registry.sizes.map((item) => ({
 +                      value: item.name,
-+                      label: `${item.name} · ${item.cpu} CPU / ${item.memory}`,
++                      label: gt`${{ size: item.name }} · ${{ cpu: item.cpu }} CPU / ${{ memory: item.memory }}`,
 +                    }))}
 +                  />
 +                </div>
@@ -609,25 +714,140 @@ index 00000000..330c0432
 +            <div className="flex flex-wrap gap-2">
 +              <Input
 +                name="repo"
-+                aria-label="Repository"
++                aria-label={gt`Repository`}
 +                placeholder="owner/repository"
 +                className="flex-1"
 +                required
 +              />
-+              <Input name="ref" aria-label="Git ref" placeholder="Default ref" className="flex-1" />
++              <Input
++                name="ref"
++                aria-label={gt`Git ref`}
++                placeholder={gt`Default ref`}
++                className="flex-1"
++              />
 +              <Button type="submit" disabled={state.busy || !selectedSize}>
-+                Start session
++                <T>Start session</T>
 +              </Button>
 +            </div>
 +          </form>
 +        )}
-+        {state.error ? (
++        {state.error && !state.selected ? (
 +          <p role="alert" className="text-destructive">
 +            {state.error}
 +          </p>
 +        ) : null}
 +      </div>
 +    </SidebarInset>
++  );
++}
++
++function SessionLanding({ state }: { readonly state: ReturnType<typeof useController> }) {
++  const router = useRouter();
++  const { environment, loadingInitial, session } = state;
++  const shell = useEnvironmentShellStatus(environment);
++  const threads = useVisibleThreadShells();
++  const projects = useProjects();
++  const project = projects.find((item) => item.environmentId === environment && !item.archivedAt);
++  const recent = recentWorkspaceThread(threads, environment);
++  const openDraft = useNewThreadHandler();
++  const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
++  const [failure, setFailure] = useState(false);
++  const [attempt, setAttempt] = useState(0);
++  const started = useRef<number | null>(null);
++  const open = useEffectEvent(async () => {
++    if (environment === null || !session) return;
++    if (recent) {
++      await state.openThread(environment, recent.id);
++      return;
++    }
++    const projectId = project?.id ?? newProjectId();
++    const projectRef = scopeProjectRef(environment, projectId);
++    if (!project) {
++      const result = await createProject({
++        environmentId: environment,
++        input: {
++          projectId,
++          title: session.spec.repo,
++          workspaceRoot: "/home/node/workspace/project",
++          createWorkspaceRootIfMissing: false,
++          defaultModelSelection: null,
++        },
++      });
++      if (result._tag !== "Success") {
++        throw new Error("Could not open the workspace project.");
++      }
++      await waitForProject(projectRef);
++    }
++    if (
++      router.state.location.pathname !== "/" ||
++      router.state.location.search.session !== session.id
++    )
++      return;
++    await openDraft(projectRef, {
++      replace: true,
++      ...(state.draftPrompt ? { prompt: state.draftPrompt } : {}),
++    });
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces the landing URL when this environment's T3 shell is live
++  useEffect(() => {
++    if (
++      session?.status !== "ready" ||
++      shell !== "live" ||
++      loadingInitial ||
++      started.current === attempt
++    )
++      return;
++    started.current = attempt;
++    void open().catch(() => setFailure(true));
++  }, [attempt, loadingInitial, session?.status, shell]);
++
++  if (session?.status === "stopped") {
++    return (
++      <Empty>
++        <EmptyHeader>
++          <EmptyTitle>
++            <T>Session stopped</T>
++          </EmptyTitle>
++        </EmptyHeader>
++        <EmptyContent>
++          <Button onClick={() => void state.lifecycle(session, "reopen")}>
++            <T>Reopen session</T>
++          </Button>
++        </EmptyContent>
++      </Empty>
++    );
++  }
++  if (failure || state.error || session?.status === "failed") {
++    return (
++      <Empty>
++        <EmptyHeader>
++          <EmptyTitle>{state.error || <T>Could not open session</T>}</EmptyTitle>
++        </EmptyHeader>
++        <EmptyContent>
++          <Button onClick={() => state.select(null)}>
++            <T>New session</T>
++          </Button>
++          {session?.status === "ready" ? (
++            <Button
++              variant="outline"
++              onClick={() => {
++                if (failure) {
++                  setFailure(false);
++                  setAttempt((value) => value + 1);
++                } else state.retry();
++              }}
++            >
++              <T>Try again</T>
++            </Button>
++          ) : null}
++        </EmptyContent>
++      </Empty>
++    );
++  }
++  return (
++    <Empty>
++      <Spinner size="lg" tone="muted" />
++    </Empty>
 +  );
 +}
 diff --git a/apps/web/src/nightshift/mode.ts b/apps/web/src/nightshift/mode.ts
@@ -657,6 +877,110 @@ index 00000000..fc5c1e5c
 +    }
 +  }
 +  return globalThis.fetch(input, init);
++}
+diff --git a/apps/web/src/nightshift/sessionLanding.test.ts b/apps/web/src/nightshift/sessionLanding.test.ts
+new file mode 100644
+index 00000000..efe7efc6
+--- /dev/null
++++ b/apps/web/src/nightshift/sessionLanding.test.ts
+@@ -0,0 +1,60 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
++
++describe("Nightshift session landing", () => {
++  it("selects the newest active T3 thread only from the selected environment", () => {
++    const first = EnvironmentId.make("first");
++    const second = EnvironmentId.make("second");
++    const threads = [
++      {
++        id: ThreadId.make("other"),
++        environmentId: first,
++        updatedAt: "2026-12-05",
++        archivedAt: null,
++      },
++      {
++        id: ThreadId.make("old"),
++        environmentId: second,
++        updatedAt: "2026-12-01",
++        archivedAt: null,
++      },
++      {
++        id: ThreadId.make("archived"),
++        environmentId: second,
++        updatedAt: "2026-12-04",
++        archivedAt: "2026-12-05",
++      },
++      {
++        id: ThreadId.make("current"),
++        environmentId: second,
++        updatedAt: "2026-12-03",
++        archivedAt: null,
++      },
++    ];
++
++    expect(recentWorkspaceThread(threads, second)?.id).toBe("current");
++    expect(recentWorkspaceThread(threads, first)?.id).toBe("other");
++    expect(recentWorkspaceThread(threads, null)).toBeUndefined();
++  });
++
++  it("disables the T3 connection before stopping its sandbox and restores it if stop fails", async () => {
++    let enabled = true;
++    const setEnabled = async (next: boolean) => {
++      enabled = next;
++    };
++    const fail = new Error("stop failed");
++    await expect(
++      stopWorkspace(setEnabled, async () => {
++        expect(enabled).toBe(false);
++        throw fail;
++      }),
++    ).rejects.toBe(fail);
++    expect(enabled).toBe(true);
++    await stopWorkspace(setEnabled, async () => {
++      expect(enabled).toBe(false);
++    });
++    expect(enabled).toBe(false);
++  });
++});
+diff --git a/apps/web/src/nightshift/sessionLanding.ts b/apps/web/src/nightshift/sessionLanding.ts
+new file mode 100644
+index 00000000..c098f8cb
+--- /dev/null
++++ b/apps/web/src/nightshift/sessionLanding.ts
+@@ -0,0 +1,32 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import type { EnvironmentId } from "@t3tools/contracts";
++
++type LandingThread = Pick<
++  EnvironmentThreadShell,
++  "id" | "environmentId" | "updatedAt" | "archivedAt"
++>;
++
++export function recentWorkspaceThread(
++  threads: readonly LandingThread[],
++  environment: EnvironmentId | null,
++): LandingThread | undefined {
++  let recent: LandingThread | undefined;
++  for (const thread of threads) {
++    if (thread.environmentId !== environment || thread.archivedAt !== null) continue;
++    if (!recent || thread.updatedAt > recent.updatedAt) recent = thread;
++  }
++  return recent;
++}
++
++export async function stopWorkspace<A>(
++  setConnectionEnabled: (enabled: boolean) => Promise<void>,
++  stop: () => Promise<A>,
++): Promise<A> {
++  await setConnectionEnabled(false);
++  try {
++    return await stop();
++  } catch (failure) {
++    await setConnectionEnabled(true);
++    throw failure;
++  }
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
 index 8d43d67d..6602df73 100644

@@ -82,6 +82,9 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
 
 ## Learned rules
 
+- **Rule**: Disable the T3 connection before stopping its Nightshift sandbox.
+  - **Why**: A saved connection can retry discovery after the gateway loses its ready target (PR #33).
+  - **Enforced by**: `sessionLanding.test.ts`.
 - **Rule**: Give every external command a deadline.
   - **Why**: A `git clone` stalled forever on a hung stream (`82ea704`).
   - **Enforced by**: `noctx`.
