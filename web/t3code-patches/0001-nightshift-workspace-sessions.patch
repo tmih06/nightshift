@@ -57,17 +57,311 @@ index 51af0894..40db3b3d 100644
  const layerRelayTracing = RelayTracing.layer(
    resolveRelayTracingConfig(),
    {
+diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+new file mode 100644
+index 00000000..40a58649
+--- /dev/null
++++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+@@ -0,0 +1,40 @@
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import { render } from "../../test/render";
++import { SessionComposer } from "./SessionComposer";
++
++it("sends the T3 message with the workspace options selected in the composer", async () => {
++  const onSend = vi.fn();
++  await using screen = await render(
++    <SessionComposer
++      sizes={[
++        { name: "Small", cpu: "1", memory: "8Gi" },
++        { name: "Medium", cpu: "2", memory: "12Gi" },
++      ]}
++      busy={false}
++      onSend={onSend}
++    />,
++  );
++  const editor = screen.getByRole("textbox", { name: "Message" });
++  await editor.fill("Inspect the repository");
++  await expect.element(screen.getByRole("button", { name: "Choose a repository" })).toBeDisabled();
++
++  await screen.getByRole("combobox", { name: "Sandbox size" }).click();
++  await page.getByRole("option", { name: "Medium · 2 CPU / 12Gi" }).click();
++  await screen.getByRole("button", { name: "Repository and ref" }).click();
++  await page.getByRole("textbox", { name: "Repository", exact: true }).fill("octocat/Hello-World");
++  await page.getByRole("textbox", { name: "Git ref" }).fill("master");
++  await userEvent.keyboard("{Enter}");
++  expect(onSend).not.toHaveBeenCalled();
++
++  await screen.getByRole("button", { name: "Submit message" }).click();
++  expect(onSend).toHaveBeenCalledExactlyOnceWith({
++    prompt: "Inspect the repository",
++    repo: "octocat/Hello-World",
++    ref: "master",
++    size: "Medium",
++    agent: "opencode",
++    model: "opencode/muse-ember-1.1-free",
++  });
++});
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+new file mode 100644
+index 00000000..1ab74388
+--- /dev/null
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -0,0 +1,242 @@
++import { T, useGT, useMessages } from "gt-react";
++import { BotIcon, ChevronDownIcon, CpuIcon, GitBranchIcon, LayersIcon } from "lucide-react";
++import { type ComponentProps, useRef, useState } from "react";
++
++import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
++import {
++  type ComposerPromptEditorHandle,
++  ComposerPromptEditorTiptap,
++} from "../components/ComposerPromptEditorTiptap";
++import {
++  ComposerControl,
++  ComposerControlIcon,
++  ComposerSelectControl,
++} from "../components/chat/ComposerControl";
++import { ComposerPrimaryActions } from "../components/chat/ComposerPrimaryActions";
++import { ComposerSurface, composerMainSurfaceClassName } from "../components/chat/ComposerSurface";
++import { Input } from "../components/ui/input";
++import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
++import { Select, SelectItem, SelectPopup } from "../components/ui/select";
++import { composerRequiresModifier } from "../composer-logic";
++import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
++import { useClientSettings } from "../hooks/useSettings";
++
++export interface SandboxSize {
++  readonly name: string;
++  readonly cpu: string;
++  readonly memory: string;
++}
++
++export interface SessionPrompt {
++  readonly prompt: string;
++  readonly repo: string;
++  readonly ref: string;
++  readonly size: string;
++  readonly agent: string;
++  readonly model: string;
++}
++
++function Picker({
++  label,
++  icon,
++  value,
++  onChange,
++  choices,
++}: {
++  readonly label: string;
++  readonly icon: ComponentProps<typeof ComposerControlIcon>["icon"];
++  readonly value: string;
++  readonly onChange: (value: string) => void;
++  readonly choices: readonly { readonly value: string; readonly label: string }[];
++}) {
++  return (
++    <Select value={value} onValueChange={(next) => next && onChange(next)}>
++      <ComposerSelectControl aria-label={label}>
++        <ComposerControlIcon icon={icon} />
++        <span data-composer-control-label>
++          {choices.find((choice) => choice.value === value)?.label ?? label}
++        </span>
++      </ComposerSelectControl>
++      <SelectPopup side="top">
++        {choices.map((choice) => (
++          <SelectItem key={choice.value} value={choice.value}>
++            {choice.label}
++          </SelectItem>
++        ))}
++      </SelectPopup>
++    </Select>
++  );
++}
++
++const noop = () => {};
++
++export function SessionComposer({
++  sizes,
++  busy,
++  onSend,
++}: {
++  readonly sizes: readonly SandboxSize[];
++  readonly busy: boolean;
++  readonly onSend: (session: SessionPrompt) => void;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
++  const richTextEnabled = useClientSettings((settings) => settings.composerRichTextEnabled);
++  const formRef = useRef<HTMLFormElement>(null);
++  const editorRef = useRef<ComposerPromptEditorHandle>(null);
++  const [message, setMessage] = useState({ prompt: "", cursor: 0 });
++  const [size, setSize] = useState("");
++  const [agent, setAgent] = useState("opencode");
++  const [model, setModel] = useState("opencode/muse-ember-1.1-free");
++  const [repo, setRepo] = useState("");
++  const [ref, setRef] = useState("");
++  const [repositoryOpen, setRepositoryOpen] = useState(false);
++  const selectedSize = size || sizes[0]?.name || "";
++  const prompt = message.prompt.trim();
++  const repository = repo.trim();
++  const disabledReason = !repository
++    ? gt`Choose a repository`
++    : !selectedSize
++      ? gt`Choose a sandbox size`
++      : null;
++
++  return (
++    <form
++      ref={formRef}
++      className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
++      data-chat-composer-form="true"
++      onSubmit={(event) => {
++        event.preventDefault();
++        if (!busy && !disabledReason && prompt) {
++          onSend({ prompt, repo: repository, ref: ref.trim(), size: selectedSize, agent, model });
++        }
++      }}
++    >
++      <ComposerSurface.Shell>
++        <ComposerSurface.Host>
++          <div className={composerMainSurfaceClassName()}>
++            <div className="relative px-4 pt-3.5 pb-2 sm:pt-4">
++              <ComposerPromptEditorTiptap
++                editorRef={editorRef}
++                ariaLabel={gt({ context: "noun, label of the message input" })`Message`}
++                value={message.prompt}
++                cursor={message.cursor}
++                contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
++                skills={[]}
++                richTextEnabled={richTextEnabled}
++                disabled={busy}
++                placeholder={m(DEFAULT_COMPOSER_PLACEHOLDER)}
++                onChange={(prompt, cursor) => setMessage({ prompt, cursor })}
++                onPaste={noop}
++                onCommandKeyDown={(key, event, isListItem) => {
++                  if (
++                    key !== "Enter" ||
++                    event.shiftKey ||
++                    event.isComposing ||
++                    event.keyCode === 229 ||
++                    event.altKey ||
++                    isListItem ||
++                    (composerRequiresModifier(sendShortcut, message.prompt) &&
++                      !event.ctrlKey &&
++                      !event.metaKey)
++                  )
++                    return false;
++                  if (!event.repeat) formRef.current?.requestSubmit();
++                  return true;
++                }}
++              />
++            </div>
++            <div className="flex min-w-0 items-end gap-2 px-2 pb-2">
++              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-0.5">
++                <Picker
++                  label={gt`Agent`}
++                  icon={BotIcon}
++                  value={agent}
++                  onChange={setAgent}
++                  choices={[{ value: "opencode", label: "OpenCode" }]}
++                />
++                <Picker
++                  label={gt`Model`}
++                  icon={LayersIcon}
++                  value={model}
++                  onChange={setModel}
++                  choices={[{ value: "opencode/muse-ember-1.1-free", label: gt`Ember 1.1 Free` }]}
++                />
++                <Picker
++                  label={gt`Sandbox size`}
++                  icon={CpuIcon}
++                  value={selectedSize}
++                  onChange={setSize}
++                  choices={sizes.map((item) => ({
++                    value: item.name,
++                    label: gt`${{ size: item.name }} · ${{ cpu: item.cpu }} CPU / ${{ memory: item.memory }}`,
++                  }))}
++                />
++                <Popover open={repositoryOpen} onOpenChange={setRepositoryOpen}>
++                  <PopoverTrigger render={<ComposerControl />} aria-label={gt`Repository and ref`}>
++                    <ComposerControlIcon icon={GitBranchIcon} />
++                    <span className="max-w-36 truncate" data-composer-control-label>
++                      {repository ? (
++                        ref.trim() ? (
++                          `${repository}@${ref.trim()}`
++                        ) : (
++                          repository
++                        )
++                      ) : (
++                        <T>Repository</T>
++                      )}
++                    </span>
++                    <ChevronDownIcon aria-hidden="true" />
++                  </PopoverTrigger>
++                  <PopoverPopup
++                    side="top"
++                    align="end"
++                    width="sm"
++                    aria-label={gt`Repository and ref`}
++                  >
++                    <div
++                      className="grid gap-2"
++                      onKeyDown={(event) => {
++                        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
++                        event.preventDefault();
++                        setRepositoryOpen(false);
++                      }}
++                    >
++                      <Input
++                        aria-label={gt`Repository`}
++                        placeholder="owner/repository"
++                        value={repo}
++                        onChange={(event) => setRepo(event.currentTarget.value)}
++                      />
++                      <Input
++                        aria-label={gt`Git ref`}
++                        placeholder={gt`Default ref`}
++                        value={ref}
++                        onChange={(event) => setRef(event.currentTarget.value)}
++                      />
++                    </div>
++                  </PopoverPopup>
++                </Popover>
++              </div>
++              <ComposerPrimaryActions
++                compact={false}
++                canOperateThread
++                pendingAction={null}
++                isRunning={false}
++                canInterrupt={false}
++                isSendBusy={busy}
++                sendDisabledReason={disabledReason}
++                isEnvironmentUnavailable={false}
++                isPreparingWorktree={false}
++                hasSendableContent={Boolean(prompt)}
++                onPreviousPendingQuestion={noop}
++                onInterrupt={noop}
++              />
++            </div>
++          </div>
++        </ComposerSurface.Host>
++      </ComposerSurface.Shell>
++    </form>
++  );
++}
 diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
 new file mode 100644
-index 00000000..1e258737
+index 00000000..e37b4d2a
 --- /dev/null
 +++ b/apps/web/src/nightshift/Workspaces.tsx
-@@ -0,0 +1,787 @@
+@@ -0,0 +1,689 @@
 +import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import { type EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 +import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 +import { T, useGT } from "gt-react";
-+import { ChevronDownIcon, EllipsisIcon, PlusIcon } from "lucide-react";
++import { EllipsisIcon, PlusIcon } from "lucide-react";
 +import {
 +  createContext,
 +  type FormEvent,
@@ -80,13 +374,10 @@ index 00000000..1e258737
 +} from "react";
 +
 +import { Button } from "../components/ui/button";
-+import { ComposerSelectControl } from "../components/chat/ComposerControl";
-+import { ComposerSurface } from "../components/chat/ComposerSurface";
 +import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
 +import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 +import { Input } from "../components/ui/input";
 +import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
-+import { Select, SelectItem, SelectPopup } from "../components/ui/select";
 +import { SidebarInset, SidebarMenuButton } from "../components/ui/sidebar";
 +import { Spinner } from "../components/ui/spinner";
 +import { Textarea } from "../components/ui/textarea";
@@ -94,7 +385,7 @@ index 00000000..1e258737
 +import { environmentCatalog } from "../connection/catalog";
 +import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 +import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-+import { newProjectId } from "../lib/utils";
++import { cn, newProjectId } from "../lib/utils";
 +import { useProjects, useVisibleThreadShells, waitForProject } from "../state/entities";
 +import {
 +  readEnvironment,
@@ -107,12 +398,7 @@ index 00000000..1e258737
 +import { useAtomCommand } from "../state/use-atom-command";
 +import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
 +import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
-+
-+interface Size {
-+  readonly name: string;
-+  readonly cpu: string;
-+  readonly memory: string;
-+}
++import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
 +
 +interface Workspace {
 +  readonly id: string;
@@ -122,7 +408,7 @@ index 00000000..1e258737
 +
 +interface Registry {
 +  readonly sessions: readonly Workspace[];
-+  readonly sizes: readonly Size[];
++  readonly sizes: readonly SandboxSize[];
 +}
 +
 +const empty: Registry = { sessions: [], sizes: [] };
@@ -372,11 +658,7 @@ index 00000000..1e258737
 +    setBearer(value);
 +  };
 +
-+  const create = async (data: FormData, size: string, agent: string, model: string) => {
-+    const prompt = String(data.get("prompt") ?? "").trim();
-+    const repo = String(data.get("repo") ?? "").trim();
-+    const ref = String(data.get("ref") ?? "").trim();
-+    if (!prompt || !repo || !size) return;
++  const create = async ({ prompt, repo, ref, size, agent, model }: SessionPrompt) => {
 +    setBusy(true);
 +    try {
 +      const created = await api<Workspace>(bearer, "", "POST", {
@@ -598,50 +880,21 @@ index 00000000..1e258737
 +  );
 +}
 +
-+function Picker({
-+  label,
-+  value,
-+  onChange,
-+  choices,
-+}: {
-+  readonly label: string;
-+  readonly value: string;
-+  readonly onChange: (value: string) => void;
-+  readonly choices: readonly { readonly value: string; readonly label: string }[];
-+}) {
-+  return (
-+    <Select
-+      value={value}
-+      onValueChange={(next) => {
-+        if (next) onChange(next);
-+      }}
-+    >
-+      <ComposerSelectControl aria-label={label}>
-+        {choices.find((choice) => choice.value === value)?.label ?? label}
-+        <ChevronDownIcon aria-hidden="true" />
-+      </ComposerSelectControl>
-+      <SelectPopup>
-+        {choices.map((choice) => (
-+          <SelectItem key={choice.value} value={choice.value}>
-+            {choice.label}
-+          </SelectItem>
-+        ))}
-+      </SelectPopup>
-+    </Select>
-+  );
-+}
-+
 +export function NightshiftHome() {
 +  const state = useContext(WorkspaceContext);
 +  const gt = useGT();
-+  const [size, setSize] = useState("");
-+  const [agent, setAgent] = useState("opencode");
-+  const [model, setModel] = useState("opencode/muse-ember-1.1-free");
 +  if (!state) return null;
-+  const selectedSize = size || state.registry.sizes[0]?.name || "";
 +  return (
 +    <SidebarInset className="grid h-dvh place-items-center">
-+      <div className="w-full max-w-2xl space-y-4 p-6">
++      <div
++        className={cn(
++          "w-full space-y-4",
++          state.bearer && !state.selected
++            ? "max-w-[calc(var(--chat-content-max-width)+--spacing(12))]"
++            : "max-w-2xl",
++          "p-6",
++        )}
++      >
 +        {!state.bearer ? (
 +          <form
 +            className="space-y-3"
@@ -667,69 +920,12 @@ index 00000000..1e258737
 +        ) : state.selected ? (
 +          <SessionLanding key={state.selected} state={state} />
 +        ) : (
-+          <form
-+            className="space-y-3"
-+            onSubmit={(event) =>
-+              form(event, (data) => void state.create(data, selectedSize, agent, model))
-+            }
-+          >
++          <>
 +            <h1 className="text-xl font-semibold">
 +              <T>What should we build?</T>
 +            </h1>
-+            <ComposerSurface.Shell>
-+              <ComposerSurface.Host className="p-2">
-+                <Textarea
-+                  name="prompt"
-+                  aria-label={gt`Prompt`}
-+                  placeholder={gt`Ask anything…`}
-+                  rows={4}
-+                  unstyled
-+                  required
-+                />
-+                <div className="flex flex-wrap gap-2">
-+                  <Picker
-+                    label={gt`Agent`}
-+                    value={agent}
-+                    onChange={setAgent}
-+                    choices={[{ value: "opencode", label: "OpenCode" }]}
-+                  />
-+                  <Picker
-+                    label={gt`Model`}
-+                    value={model}
-+                    onChange={setModel}
-+                    choices={[{ value: "opencode/muse-ember-1.1-free", label: gt`Ember 1.1 Free` }]}
-+                  />
-+                  <Picker
-+                    label={gt`Sandbox size`}
-+                    value={selectedSize}
-+                    onChange={setSize}
-+                    choices={state.registry.sizes.map((item) => ({
-+                      value: item.name,
-+                      label: gt`${{ size: item.name }} · ${{ cpu: item.cpu }} CPU / ${{ memory: item.memory }}`,
-+                    }))}
-+                  />
-+                </div>
-+              </ComposerSurface.Host>
-+            </ComposerSurface.Shell>
-+            <div className="flex flex-wrap gap-2">
-+              <Input
-+                name="repo"
-+                aria-label={gt`Repository`}
-+                placeholder="owner/repository"
-+                className="flex-1"
-+                required
-+              />
-+              <Input
-+                name="ref"
-+                aria-label={gt`Git ref`}
-+                placeholder={gt`Default ref`}
-+                className="flex-1"
-+              />
-+              <Button type="submit" disabled={state.busy || !selectedSize}>
-+                <T>Start session</T>
-+              </Button>
-+            </div>
-+          </form>
++            <SessionComposer sizes={state.registry.sizes} busy={state.busy} onSend={state.create} />
++          </>
 +        )}
 +        {state.error && !state.selected ? (
 +          <p role="alert" className="text-destructive">

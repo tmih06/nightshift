@@ -6,6 +6,8 @@ session removes its sandbox but keeps its workspace and registry entry.
 Selecting a running session opens its latest active T3 thread, or the native
 T3 composer if no thread exists. Stopping a session disconnects its T3
 environment; reopening reconnects it without deleting the thread history.
+To create a session, choose the repository and optional ref from the
+composer's repository chip, choose a sandbox size, and send the first message.
 The API supports public GitHub repositories and a ref (or the default
 branch), OpenCode Ember 1.1 Free, and Small (1 CPU, 8 GiB) and Medium
 (2 CPU, 12 GiB) limits. Load the local T3 image into kind before creating
