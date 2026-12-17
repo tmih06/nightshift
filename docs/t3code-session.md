@@ -1,5 +1,15 @@
 # T3 Code session on kind
 
+Nightshiftd's `/v1/workspace-sessions` API creates, lists, renames, stops,
+and reopens workspace sandboxes. Each session has its own PVC; stopping a
+session removes its sandbox but keeps its workspace and registry entry.
+The API supports public GitHub repositories and a ref (or the default
+branch), OpenCode Ember 1.1 Free, and Small (1 CPU, 4 GiB) and Medium
+(2 CPU, 8 GiB) limits. Load the local T3 image into kind before creating
+sessions. The browser gateway is not part of this API yet.
+
+## Standalone smoke test
+
 This is a single-session development fixture, not the Nightshift session API.
 It builds the T3 Code server and web client from the same pinned upstream
 commit. There is no fork; see [the patch workflow](../web/t3code-patches/README.md)

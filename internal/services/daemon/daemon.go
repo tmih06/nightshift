@@ -112,6 +112,7 @@ func newServer(cfg Config, token string, backend *live.Backend) (*server.Server,
 		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
 		Fleet:   backend.Fleet, Claims: backend.Claims, Checkouts: backend.Checkouts, Volumes: backend.Volumes,
 		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
+		Workspaces: &cluster.WorkspaceRegistry{},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)

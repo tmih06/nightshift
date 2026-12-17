@@ -1,0 +1,44 @@
+package v1
+
+import (
+	"errors"
+	"time"
+)
+
+var (
+	ErrInvalidWorkspace  = errors.New("invalid workspace session")
+	ErrWorkspaceNotFound = errors.New("workspace session not found")
+	ErrWorkspaceStopping = errors.New("workspace session is still stopping")
+)
+
+type WorkspaceRequest struct {
+	Name  string `json:"name"`
+	Repo  string `json:"repo"`
+	Ref   string `json:"ref"`
+	Size  string `json:"size"`
+	Agent string `json:"agent"`
+	Model string `json:"model"`
+}
+
+type WorkspaceSize struct {
+	Name   string `json:"name"`
+	CPU    string `json:"cpu"`
+	Memory string `json:"memory"`
+}
+
+type Workspace struct {
+	ID        string           `json:"id"`
+	Spec      WorkspaceRequest `json:"spec"`
+	Resources WorkspaceSize    `json:"resources"`
+	Status    string           `json:"status"`
+	CreatedAt time.Time        `json:"createdAt"`
+}
+
+type Workspaces struct {
+	Sessions []Workspace     `json:"sessions"`
+	Sizes    []WorkspaceSize `json:"sizes"`
+}
+
+type WorkspaceRename struct {
+	Name string `json:"name"`
+}
