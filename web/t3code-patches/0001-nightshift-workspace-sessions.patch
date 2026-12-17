@@ -1,23 +1,53 @@
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 97ecbb49..d345f519 100644
+index 97ecbb49..522710c8 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -251,6 +251,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
+@@ -251,6 +251,8 @@ import { copyThreadReference } from "../lib/copyThreadReference";
  import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
  import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
  import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 +import { NightshiftSessions } from "../nightshift/Workspaces";
++import { isNightshiftWeb } from "../nightshift/mode";
  import {
    joinableGroups,
    openThreadGroupDialog,
-@@ -3686,6 +3687,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-         )}
-         fixedHeader={
-           <SidebarGroup className="z-[1]">
+@@ -3669,6 +3671,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
+       : undefined);
+   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
++  const nightshift = isNightshiftWeb();
+   return (
+     <SidebarFolderDrop>
+       <SidebarChromeHeader isElectron={isElectron} />
+@@ -3732,7 +3735,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+         }
+       >
+         <SidebarGroup className="flex-1" role="presentation">
+-          {isSearchingThreads ? (
++          {nightshift && !isSearchingThreads ? (
 +            <NightshiftSessions />
-             <SidebarThreadHeader
-               hasProjects={projectGroups.length > 0}
-               projectScope={
++          ) : isSearchingThreads ? (
+             threadSearchResults.length > 0 ? (
+               <DndContext
+                 sensors={dndSensors}
+@@ -3820,7 +3825,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+             )
+           ) : null}
+           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
+-          {showEmptyState ? (
++          {!nightshift && showEmptyState ? (
+             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+               {projects.length === 0 ? (
+                 <>
+@@ -3860,7 +3865,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+               )}
+             </div>
+           ) : null}
+-          {!isSearchingThreads ? (
++          {!nightshift && !isSearchingThreads ? (
+             <DndContext
+               sensors={dndSensors}
+               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
 diff --git a/apps/web/src/hostedPairing.ts b/apps/web/src/hostedPairing.ts
 index 6a0998e6..1795a13e 100644
 --- a/apps/web/src/hostedPairing.ts
@@ -59,10 +89,10 @@ index 51af0894..40db3b3d 100644
    {
 diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 new file mode 100644
-index 00000000..61162841
+index 00000000..b3270af6
 --- /dev/null
 +++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,60 @@
 +import { expect, it, vi } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
 +
@@ -71,7 +101,10 @@ index 00000000..61162841
 +
 +it("sends the T3 message with the workspace options selected in the composer", async () => {
 +  const onSend = vi.fn();
-+  await using screen = await render(
++  const storageKey = "nightshift.composer.preferences";
++  localStorage.removeItem(storageKey);
++  using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
++  const composer = (
 +    <SessionComposer
 +      sizes={[
 +        { name: "Small", cpu: "1", memory: "8Gi" },
@@ -79,8 +112,9 @@ index 00000000..61162841
 +      ]}
 +      busy={false}
 +      onSend={onSend}
-+    />,
++    />
 +  );
++  await using screen = await render(composer);
 +  const editor = screen.getByRole("textbox", { name: "Message" });
 +  await editor.fill("Inspect the repository");
 +  await expect.element(screen.getByRole("button", { name: "Choose a repository" })).toBeDisabled();
@@ -107,14 +141,26 @@ index 00000000..61162841
 +    agent: "opencode",
 +    model: "opencode/muse-ember-1.1-free",
 +  });
++  await screen.unmount();
++  await using reloaded = await render(composer);
++  await expect
++    .element(reloaded.getByRole("combobox", { name: "Sandbox size" }))
++    .toHaveTextContent("Medium");
++  await expect
++    .element(reloaded.getByRole("combobox", { name: "Agent and model" }))
++    .toHaveTextContent("OpenCode · Ember 1.1 Free");
++  await expect
++    .element(reloaded.getByRole("button", { name: "Repository and ref" }))
++    .toHaveTextContent("octocat/Hello-World@master");
 +});
 diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
 new file mode 100644
-index 00000000..083c3776
+index 00000000..ba7349ba
 --- /dev/null
 +++ b/apps/web/src/nightshift/SessionComposer.tsx
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,325 @@
 +import { ProviderDriverKind } from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
 +import { T, useGT, useMessages } from "gt-react";
 +import { ChevronDownIcon, CpuIcon, FolderGit2Icon, GitBranchIcon } from "lucide-react";
 +import { type ReactNode, useRef, useState } from "react";
@@ -138,6 +184,7 @@ index 00000000..083c3776
 +import { composerRequiresModifier } from "../composer-logic";
 +import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
 +import { useClientSettings } from "../hooks/useSettings";
++import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 +
 +export interface SandboxSize {
 +  readonly name: string;
@@ -195,6 +242,21 @@ index 00000000..083c3776
 +const noop = () => {};
 +const agent = ProviderDriverKind.make("opencode");
 +const defaultModel = "opencode/muse-ember-1.1-free";
++const preferencesKey = "nightshift.composer.preferences";
++const preferencesSchema = Schema.Struct({
++  agent: Schema.Literal(agent),
++  model: Schema.Literal(defaultModel),
++  size: Schema.String,
++  repo: Schema.String,
++  ref: Schema.String,
++});
++const defaultPreferences: typeof preferencesSchema.Type = {
++  agent,
++  model: defaultModel,
++  size: "",
++  repo: "",
++  ref: "",
++};
 +
 +function isRepository(value: string) {
 +  return (
@@ -219,12 +281,12 @@ index 00000000..083c3776
 +  const formRef = useRef<HTMLFormElement>(null);
 +  const editorRef = useRef<ComposerPromptEditorHandle>(null);
 +  const [message, setMessage] = useState({ prompt: "", cursor: 0 });
-+  const [size, setSize] = useState("");
-+  const [model, setModel] = useState(defaultModel);
-+  const [repo, setRepo] = useState("");
-+  const [ref, setRef] = useState("");
++  const [preferences, setPreferences] = useState(() =>
++    readLocalStorageValue(preferencesKey, defaultPreferences, preferencesSchema),
++  );
++  const { agent: selectedAgent, model, size, repo, ref } = preferences;
 +  const [repositoryOpen, setRepositoryOpen] = useState(false);
-+  const selectedSize = size || sizes[0]?.name || "";
++  const selectedSize = sizes.some((item) => item.name === size) ? size : (sizes[0]?.name ?? "");
 +  const prompt = message.prompt.trim();
 +  const repository = repo.trim();
 +  const gitRef = ref.trim();
@@ -248,7 +310,15 @@ index 00000000..083c3776
 +      onSubmit={(event) => {
 +        event.preventDefault();
 +        if (!busy && !disabledReason && prompt) {
-+          onSend({ prompt, repo: repository, ref: gitRef, size: selectedSize, agent, model });
++          const selected = {
++            agent: selectedAgent,
++            model,
++            size: selectedSize,
++            repo: repository,
++            ref: gitRef,
++          };
++          writeLocalStorageValue(preferencesKey, selected, defaultPreferences, preferencesSchema);
++          onSend({ ...selected, prompt });
 +        }
 +      }}
 +    >
@@ -292,20 +362,29 @@ index 00000000..083c3776
 +                  label={gt`Agent and model`}
 +                  icon={
 +                    <ProviderInstanceIcon
-+                      driverKind={agent}
++                      driverKind={selectedAgent}
 +                      displayName="OpenCode"
 +                      size="compact"
 +                    />
 +                  }
 +                  value={model}
-+                  onChange={setModel}
-+                  choices={[{ value: defaultModel, label: gt`Ember 1.1 Free`, detail: "OpenCode" }]}
++                  onChange={(value) => {
++                    if (value === defaultModel)
++                      setPreferences((old) => ({ ...old, agent, model: value }));
++                  }}
++                  choices={[
++                    {
++                      value: defaultModel,
++                      label: gt`OpenCode · Ember 1.1 Free`,
++                      detail: gt`Agent and model`,
++                    },
++                  ]}
 +                />
 +                <Picker
 +                  label={gt`Sandbox size`}
 +                  icon={<ComposerControlIcon icon={CpuIcon} />}
 +                  value={selectedSize}
-+                  onChange={setSize}
++                  onChange={(size) => setPreferences((old) => ({ ...old, size }))}
 +                  choices={sizes.map((item) => ({
 +                    value: item.name,
 +                    label: item.name,
@@ -351,7 +430,10 @@ index 00000000..083c3776
 +                          aria-invalid={Boolean(repository && repositoryError)}
 +                          placeholder="owner/repository"
 +                          value={repo}
-+                          onChange={(event) => setRepo(event.currentTarget.value)}
++                          onChange={(event) => {
++                            const repo = event.currentTarget.value;
++                            setPreferences((old) => ({ ...old, repo }));
++                          }}
 +                        />
 +                      </InputGroup>
 +                      <InputGroup>
@@ -363,7 +445,10 @@ index 00000000..083c3776
 +                          aria-invalid={Boolean(refError)}
 +                          placeholder={gt`Default branch`}
 +                          value={ref}
-+                          onChange={(event) => setRef(event.currentTarget.value)}
++                          onChange={(event) => {
++                            const ref = event.currentTarget.value;
++                            setPreferences((old) => ({ ...old, ref }));
++                          }}
 +                        />
 +                      </InputGroup>
 +                      <p className="text-xs text-muted-foreground" aria-live="polite">
@@ -399,19 +484,36 @@ index 00000000..083c3776
 +    </form>
 +  );
 +}
+diff --git a/apps/web/src/nightshift/WorkspaceLabels.ts b/apps/web/src/nightshift/WorkspaceLabels.ts
+new file mode 100644
+index 00000000..aea34423
+--- /dev/null
++++ b/apps/web/src/nightshift/WorkspaceLabels.ts
+@@ -0,0 +1,10 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++import { createContext, useContext } from "react";
++
++export const WorkspaceLabels = createContext<
++  ReadonlyMap<EnvironmentId, { readonly session: string; readonly project: string }>
++>(new Map());
++
++export function useWorkspaceLabels() {
++  return useContext(WorkspaceLabels);
++}
 diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
 new file mode 100644
-index 00000000..ef8b0ca5
+index 00000000..61fa2fa4
 --- /dev/null
 +++ b/apps/web/src/nightshift/Workspaces.tsx
-@@ -0,0 +1,857 @@
+@@ -0,0 +1,930 @@
 +import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import { type EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-+import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
++import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 +import { T, useGT } from "gt-react";
 +import {
 +  CircleAlertIcon,
-+  CircleCheckIcon,
++  ChevronRightIcon,
++  CircleIcon,
 +  CirclePauseIcon,
 +  EllipsisIcon,
 +  Link2Icon,
@@ -435,7 +537,6 @@ index 00000000..ef8b0ca5
 +} from "react";
 +
 +import { Button } from "../components/ui/button";
-+import { Badge } from "../components/ui/badge";
 +import {
 +  Dialog,
 +  DialogClose,
@@ -460,6 +561,9 @@ index 00000000..ef8b0ca5
 +  SidebarMenu,
 +  SidebarMenuButton,
 +  SidebarMenuItem,
++  SidebarMenuSub,
++  SidebarMenuSubButton,
++  SidebarMenuSubItem,
 +} from "../components/ui/sidebar";
 +import { Spinner } from "../components/ui/spinner";
 +import { Textarea } from "../components/ui/textarea";
@@ -484,6 +588,7 @@ index 00000000..ef8b0ca5
 +import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
 +import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
 +import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
++import { WorkspaceLabels } from "./WorkspaceLabels";
 +
 +interface Workspace {
 +  readonly id: string;
@@ -500,6 +605,9 @@ index 00000000..ef8b0ca5
 +const empty: Registry = { sessions: [], sizes: [] };
 +const bearerKey = "nightshift.browser.bearer";
 +const environmentKey = (id: string) => `nightshift.environment.${id}`;
++const workspaceEnvironment = (id: string) =>
++  localStorage.getItem(environmentKey(id)) as EnvironmentId | null;
++const repositoryName = (repo: string) => repo.split("/").at(-1) || repo;
 +
 +function hasStatus(failure: unknown): failure is { status: number } {
 +  return typeof failure === "object" && failure !== null && "status" in failure;
@@ -818,6 +926,7 @@ index 00000000..ef8b0ca5
 +    bearer,
 +    registry,
 +    selected,
++    openThreadId: !atIndex && segment !== "draft" ? draftId : null,
 +    session,
 +    loadingInitial: pending?.id === selected,
 +    draftPrompt: draftPrompt?.id === selected ? draftPrompt.prompt : undefined,
@@ -866,7 +975,27 @@ index 00000000..ef8b0ca5
 +
 +function ConnectedWorkspaces({ children }: { readonly children: ReactNode }) {
 +  const state = useController();
-+  return <WorkspaceContext.Provider value={state}>{children}</WorkspaceContext.Provider>;
++  const labels = new Map(
++    state.registry.sessions.flatMap((session) => {
++      const environment = workspaceEnvironment(session.id);
++      return environment
++        ? [
++            [
++              environment,
++              {
++                session: session.spec.name,
++                project: repositoryName(session.spec.repo),
++              },
++            ] as const,
++          ]
++        : [];
++    }),
++  );
++  return (
++    <WorkspaceContext.Provider value={state}>
++      <WorkspaceLabels.Provider value={labels}>{children}</WorkspaceLabels.Provider>
++    </WorkspaceContext.Provider>
++  );
 +}
 +
 +function form(event: FormEvent<HTMLFormElement>, fn: (data: FormData) => void) {
@@ -875,42 +1004,34 @@ index 00000000..ef8b0ca5
 +}
 +
 +function SessionStatus({ status }: { status: Workspace["status"] }) {
-+  switch (status) {
-+    case "ready":
-+      return (
-+        <Badge size="sm" variant="success">
-+          <CircleCheckIcon aria-hidden />
-+          <T>Ready</T>
-+        </Badge>
-+      );
-+    case "starting":
-+    case "stopping":
-+      return (
-+        <Badge size="sm" variant="info">
-+          <Spinner size="xs" aria-hidden />
-+          {status === "starting" ? <T>Starting</T> : <T>Stopping</T>}
-+        </Badge>
-+      );
-+    case "stopped":
-+      return (
-+        <Badge size="sm" variant="secondary">
-+          <CirclePauseIcon aria-hidden />
-+          <T>Stopped</T>
-+        </Badge>
-+      );
-+    case "failed":
-+      return (
-+        <Badge size="sm" variant="error">
-+          <CircleAlertIcon aria-hidden />
-+          <T>Failed</T>
-+        </Badge>
-+      );
-+  }
++  const gt = useGT();
++  const label = {
++    ready: gt`Ready`,
++    starting: gt`Starting`,
++    stopping: gt`Stopping`,
++    stopped: gt`Stopped`,
++    failed: gt`Failed`,
++  }[status];
++  return (
++    <span className="shrink-0 text-info-foreground" role="img" aria-label={label}>
++      {status === "starting" || status === "stopping" ? (
++        <Spinner size="xs" aria-hidden />
++      ) : status === "failed" ? (
++        <CircleAlertIcon className="size-3 text-error-foreground" aria-hidden />
++      ) : status === "stopped" ? (
++        <CirclePauseIcon className="size-3 text-muted-foreground" aria-hidden />
++      ) : (
++        <CircleIcon className="size-2 fill-current text-success-foreground" aria-hidden />
++      )}
++    </span>
++  );
 +}
 +
 +export function NightshiftSessions() {
 +  const state = useContext(WorkspaceContext);
 +  const gt = useGT();
++  const threads = useVisibleThreadShells(Boolean(state?.bearer));
++  const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>({});
 +  if (!state?.bearer) return null;
 +  return (
 +    <section aria-label={gt`Workspace sessions`} className="mb-3 space-y-1">
@@ -918,74 +1039,127 @@ index 00000000..ef8b0ca5
 +        <SquarePenIcon aria-hidden /> <T>New session</T>
 +      </SidebarMenuButton>
 +      <SidebarMenu>
-+        {state.registry.sessions.map((item) => (
-+          <SidebarMenuItem className="flex min-w-0 items-center" key={item.id}>
-+            <SidebarMenuButton
-+              size="lg"
-+              className="min-w-0 flex-1"
-+              isActive={state.selected === item.id}
-+              aria-current={state.selected === item.id ? "page" : undefined}
-+              title={item.spec.name}
-+              onClick={() => state.select(item.id)}
-+            >
-+              <span className="grid min-w-0 flex-1 gap-0.5">
-+                <span className="truncate text-sidebar-foreground">{item.spec.name}</span>
-+                <span className="flex min-w-0 items-center gap-1.5 text-xs text-sidebar-muted-foreground">
-+                  <span className="truncate">{item.spec.repo}</span>
-+                  <span className="shrink-0" aria-hidden>
-+                    <RelativeTime timestamp={item.createdAt} />
++        {state.registry.sessions.map((item) => {
++          const environment = workspaceEnvironment(item.id);
++          const sessionThreads =
++            item.status === "ready" && environment
++              ? threads.filter(
++                  (thread) => thread.environmentId === environment && thread.archivedAt === null,
++                )
++              : [];
++          const hasThreads = sessionThreads.length > 0;
++          const open = expanded[item.id] ?? state.selected === item.id;
++          return (
++            <SidebarMenuItem key={item.id}>
++              <div className="group/session-row flex min-w-0 items-center">
++                <Button
++                  variant="ghost"
++                  size="icon-sm"
++                  className={cn("shrink-0", !hasThreads && "invisible")}
++                  aria-label={gt`Threads in ${{ session: item.spec.name }}`}
++                  aria-expanded={hasThreads && open}
++                  disabled={!hasThreads}
++                  onClick={() => setExpanded((old) => ({ ...old, [item.id]: !open }))}
++                >
++                  <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} aria-hidden />
++                </Button>
++                <SidebarMenuButton
++                  size="lg"
++                  className="min-w-0 flex-1"
++                  isActive={state.selected === item.id}
++                  aria-current={state.selected === item.id ? "page" : undefined}
++                  title={item.spec.name}
++                  onClick={() => state.select(item.id)}
++                >
++                  <span className="grid min-w-0 flex-1 gap-0.5">
++                    <span className="flex min-w-0 items-center gap-1.5">
++                      <span className="min-w-0 flex-1 truncate text-sidebar-foreground">
++                        {item.spec.name}
++                      </span>
++                      <SessionStatus status={item.status} />
++                    </span>
++                    <span className="flex min-w-0 items-center gap-1.5 text-xs text-sidebar-muted-foreground">
++                      <span className="truncate">{repositoryName(item.spec.repo)}</span>
++                      <span className="shrink-0" aria-hidden>
++                        · <RelativeTime timestamp={item.createdAt} />
++                      </span>
++                    </span>
 +                  </span>
-+                </span>
-+              </span>
-+              <SessionStatus status={item.status} />
-+            </SidebarMenuButton>
-+            <Menu>
-+              <MenuTrigger
-+                render={
-+                  <Button
-+                    variant="ghost"
-+                    size="icon-sm"
-+                    aria-label={gt`Actions for ${{ session: item.spec.name }}`}
-+                  />
-+                }
-+              >
-+                <EllipsisIcon />
-+              </MenuTrigger>
-+              <MenuPopup>
-+                <MenuItem onClick={() => state.setEditor({ kind: "rename", session: item })}>
-+                  <PencilIcon aria-hidden />
-+                  <T>Rename</T>
-+                </MenuItem>
-+                <MenuItem onClick={() => state.copyLink(item.id)}>
-+                  <Link2Icon aria-hidden />
-+                  <T>Copy link</T>
-+                </MenuItem>
-+                {item.status === "ready" ? (
-+                  <MenuItem onClick={() => state.setEditor({ kind: "agent", session: item })}>
-+                    <UserRoundPlusIcon aria-hidden />
-+                    <T>Add agent</T>
-+                  </MenuItem>
-+                ) : null}
-+                <MenuSeparator />
-+                {item.status === "stopped" ? (
-+                  <MenuItem onClick={() => void state.lifecycle(item, "reopen")}>
-+                    <PlayIcon aria-hidden />
-+                    <T>Reopen</T>
-+                  </MenuItem>
-+                ) : (
-+                  <MenuItem
-+                    disabled={item.status === "stopping"}
-+                    variant="destructive"
-+                    onClick={() => void state.lifecycle(item, "stop")}
-+                  >
-+                    <SquareIcon aria-hidden />
-+                    <T>Stop</T>
-+                  </MenuItem>
-+                )}
-+              </MenuPopup>
-+            </Menu>
-+          </SidebarMenuItem>
-+        ))}
++                </SidebarMenuButton>
++                <div className="shrink-0 pointer-fine:opacity-0 group-hover/session-row:opacity-100 focus-within:opacity-100 has-data-popup-open:opacity-100">
++                  <Menu>
++                    <MenuTrigger
++                      render={
++                        <Button
++                          variant="ghost"
++                          size="icon-sm"
++                          aria-label={gt`Actions for ${{ session: item.spec.name }}`}
++                        />
++                      }
++                    >
++                      <EllipsisIcon />
++                    </MenuTrigger>
++                    <MenuPopup>
++                      <MenuItem onClick={() => state.setEditor({ kind: "rename", session: item })}>
++                        <PencilIcon aria-hidden />
++                        <T>Rename</T>
++                      </MenuItem>
++                      <MenuItem onClick={() => state.copyLink(item.id)}>
++                        <Link2Icon aria-hidden />
++                        <T>Copy link</T>
++                      </MenuItem>
++                      {item.status === "ready" ? (
++                        <MenuItem onClick={() => state.setEditor({ kind: "agent", session: item })}>
++                          <UserRoundPlusIcon aria-hidden />
++                          <T>Add agent</T>
++                        </MenuItem>
++                      ) : null}
++                      <MenuSeparator />
++                      {item.status === "stopped" ? (
++                        <MenuItem onClick={() => void state.lifecycle(item, "reopen")}>
++                          <PlayIcon aria-hidden />
++                          <T>Reopen</T>
++                        </MenuItem>
++                      ) : (
++                        <MenuItem
++                          disabled={item.status === "stopping"}
++                          variant="destructive"
++                          onClick={() => void state.lifecycle(item, "stop")}
++                        >
++                          <SquareIcon aria-hidden />
++                          <T>Stop</T>
++                        </MenuItem>
++                      )}
++                    </MenuPopup>
++                  </Menu>
++                </div>
++              </div>
++              {hasThreads && open ? (
++                <SidebarMenuSub>
++                  {sessionThreads.map((thread) => (
++                    <SidebarMenuSubItem key={thread.id}>
++                      <SidebarMenuSubButton
++                        render={
++                          <Link
++                            to="/$environmentId/$threadId"
++                            params={{ environmentId: thread.environmentId, threadId: thread.id }}
++                          />
++                        }
++                        isActive={
++                          state.openThreadId === encodeURIComponent(thread.id) &&
++                          state.selected === item.id
++                        }
++                        title={thread.title}
++                      >
++                        <span className="truncate">{thread.title}</span>
++                      </SidebarMenuSubButton>
++                    </SidebarMenuSubItem>
++                  ))}
++                </SidebarMenuSub>
++              ) : null}
++            </SidebarMenuItem>
++          );
++        })}
 +      </SidebarMenu>
 +      <Dialog
 +        open={state.editor !== null}
@@ -1140,7 +1314,7 @@ index 00000000..ef8b0ca5
 +        environmentId: environment,
 +        input: {
 +          projectId,
-+          title: session.spec.repo,
++          title: repositoryName(session.spec.repo),
 +          workspaceRoot: "/home/node/workspace/project",
 +          createWorkspaceRootIfMissing: false,
 +          defaultModelSelection: null,
@@ -1451,3 +1625,116 @@ index 0750bbfe..5f95a8e2 100644
 +    typeof search.session === "string" ? { session: search.session } : {},
    component: ChatIndexRouteView,
  });
+diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
+index e2589e23..d20919b5 100644
+--- a/apps/web/src/state/entities.ts
++++ b/apps/web/src/state/entities.ts
+@@ -34,6 +34,7 @@ import type {
+ } from "@t3tools/contracts";
+ import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+ import { Atom } from "effect/reactivity";
++import { useWorkspaceLabels } from "../nightshift/WorkspaceLabels";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
+ import { environmentProjects } from "./projects";
+ import { environmentPresentations } from "./presentation";
+@@ -109,7 +110,13 @@ export function useEnvironmentThreadRefs(
+ }
+
+ export function useProjects(): ReadonlyArray<EnvironmentProject> {
+-  return useAtomValue(environmentProjects.projectsAtom);
++  const projects = useAtomValue(environmentProjects.projectsAtom);
++  const labels = useWorkspaceLabels();
++  return labels.size === 0
++    ? projects
++    : projects.map((project) =>
++        withWorkspaceProjectTitle(project, labels.get(project.environmentId)?.project),
++      );
+ }
+
+ /**
+@@ -175,7 +182,21 @@ export function useDelegatedUnderParent(): ReadonlySet<string> {
+ }
+
+ export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
+-  return useAtomValue(ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref));
++  const project = useAtomValue(
++    ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref),
++  );
++  const labels = useWorkspaceLabels();
++  return project
++    ? withWorkspaceProjectTitle(project, labels.get(project.environmentId)?.project)
++    : null;
++}
++
++function withWorkspaceProjectTitle(project: EnvironmentProject, title: string | undefined) {
++  return title &&
++    project.workspaceRoot === "/home/node/workspace/project" &&
++    project.title !== title
++    ? { ...project, title }
++    : project;
+ }
+
+ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
+diff --git a/apps/web/src/state/environments.ts b/apps/web/src/state/environments.ts
+index fe75ab28..c449cbc0 100644
+--- a/apps/web/src/state/environments.ts
++++ b/apps/web/src/state/environments.ts
+@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
+ import { useState } from "react";
+
+ import { environmentCatalog } from "../connection/catalog";
++import { useWorkspaceLabels } from "../nightshift/WorkspaceLabels";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
+ import {
+   environmentPresentations,
+@@ -43,13 +44,16 @@ function projectEnvironmentPresentation(
+ }
+
+ export function useEnvironments() {
++  const labels = useWorkspaceLabels();
+   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+
+-  const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
+-    projectEnvironmentPresentation(environmentId, presentation),
+-  );
++  const environments = [...presentationById.entries()].map(([environmentId, presentation]) => {
++    const environment = projectEnvironmentPresentation(environmentId, presentation);
++    const label = labels.get(environmentId)?.session;
++    return label ? { ...environment, label } : environment;
++  });
+
+   return {
+     isReady: catalog.isReady,
+@@ -90,9 +94,11 @@ export function useEnvironment(
+   environmentId: EnvironmentId | null,
+ ): EnvironmentPresentation | null {
+   const { presentation } = useEnvironmentPresentation(environmentId);
+-  return environmentId === null || presentation === null
+-    ? null
+-    : projectEnvironmentPresentation(environmentId, presentation);
++  const labels = useWorkspaceLabels();
++  if (environmentId === null || presentation === null) return null;
++  const environment = projectEnvironmentPresentation(environmentId, presentation);
++  const label = labels.get(environmentId)?.session;
++  return label ? { ...environment, label } : environment;
+ }
+
+ export function usePrimaryEnvironment(): EnvironmentPresentation | null {
+@@ -121,7 +127,14 @@ export function useRetainedRelayEnvironments() {
+ }
+
+ export function useEnvironmentIdentities() {
+-  return useAtomValue(environmentSummaries.identitiesAtom);
++  const identities = useAtomValue(environmentSummaries.identitiesAtom);
++  const labels = useWorkspaceLabels();
++  return labels.size === 0
++    ? identities
++    : identities.map((identity) => {
++        const label = labels.get(identity.environmentId)?.session;
++        return label ? { ...identity, label } : identity;
++      });
+ }
+
+ export function usePullRequestsSupported() {
