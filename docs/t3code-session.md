@@ -6,7 +6,31 @@ session removes its sandbox but keeps its workspace and registry entry.
 The API supports public GitHub repositories and a ref (or the default
 branch), OpenCode Ember 1.1 Free, and Small (1 CPU, 4 GiB) and Medium
 (2 CPU, 8 GiB) limits. Load the local T3 image into kind before creating
-sessions. The browser gateway is not part of this API yet.
+sessions.
+
+## Browser sessions
+
+After loading the T3 image and deploying nightshiftd, configure the public
+browser origin and forward the service on kind:
+
+~~~sh
+kubectl --context kind-agent-sandbox -n nightshift set env deployment/nightshiftd NIGHTSHIFT_WORKSPACE_ORIGIN=http://nightshift.localhost:7777
+kubectl --context kind-agent-sandbox -n nightshift rollout status deployment/nightshiftd
+kubectl --context kind-agent-sandbox -n nightshift port-forward svc/nightshiftd 7777:7777
+~~~
+
+Open <http://nightshift.localhost:7777> in Chromium and enter the Nightshift
+API bearer. Create a session with a prompt, then use **Add agent** for
+another thread in the same sandbox. The sidebar's **Copy link** copies the
+session's control-plane URL, not a browser attachment. Reloading that URL
+opens the session again; if it was stopped, select **Reopen session**.
+
+Each sandbox uses its own subdomain. For a TLS deployment, set
+`NIGHTSHIFT_WORKSPACE_ORIGIN` to the HTTPS browser origin and route that host
+and its wildcard subdomains to nightshiftd. The gateway authenticates HTTP
+and WebSocket requests with a workspace-scoped cookie and does not forward the
+Nightshift bearer. Attachments expire after a minute; the workspace cookie
+lasts 15 minutes. Use **Reconnect** for a fresh cookie.
 
 ## Standalone smoke test
 
