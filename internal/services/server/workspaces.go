@@ -28,6 +28,8 @@ func (s *Server) workspaceRoutes() []route {
 		{method: http.MethodPatch, pattern: workspacePath + "/{id}", handle: s.renameWorkspace},
 		{method: http.MethodPost, pattern: workspacePath + "/{id}/stop", handle: s.workspaceAction(Workspaces.StopWorkspace)},
 		{method: http.MethodPost, pattern: workspacePath + "/{id}/reopen", handle: s.workspaceAction(Workspaces.ReopenWorkspace)},
+		{method: http.MethodPost, pattern: workspacePath + "/{id}/attach", handle: s.attachWorkspace},
+		{method: http.MethodPost, pattern: workspacePath + "/{id}/threads", handle: s.runWorkspaceThread},
 	}
 }
 
@@ -89,6 +91,8 @@ func writeWorkspace(w http.ResponseWriter, status int, out v1.Workspace, err err
 		return notFound(err.Error())
 	case errors.Is(err, v1.ErrWorkspaceStopping):
 		return &apiError{status: http.StatusConflict, code: v1.CodeConflict, detail: err.Error()}
+	case errors.Is(err, v1.ErrWorkspaceNotReady):
+		return workspaceUnavailable()
 	case err != nil:
 		return err
 	}

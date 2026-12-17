@@ -87,6 +87,9 @@ func schemaTypes() map[string]reflect.Type {
 		"CustomMapping":      reflect.TypeFor[v1.CustomMapping](),
 		"CustomMappingInput": reflect.TypeFor[v1.CustomMappingInput](),
 		"PublishReport":      reflect.TypeFor[v1.PublishReport](),
+
+		"WorkspaceAttachment":    reflect.TypeFor[v1.WorkspaceAttachment](),
+		"WorkspaceThreadRequest": reflect.TypeFor[v1.WorkspaceThreadRequest](),
 	}
 }
 

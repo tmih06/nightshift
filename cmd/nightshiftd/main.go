@@ -57,6 +57,7 @@ func run() error {
 	flag.StringVar(&cfg.AuthURL, "auth-url", "", "where nightshift-auth is reached; empty uses kubectl port-forward")
 	flag.StringVar(&cfg.ProxyURL, "proxy-url", "", "where the egress proxy's admin port is reached; empty uses kubectl port-forward")
 	flag.BoolVar(&cfg.NoAccounts, "no-accounts", false, "leave the accounts endpoints out")
+	flag.StringVar(&cfg.WorkspaceOrigin, "workspace-origin", os.Getenv("NIGHTSHIFT_WORKSPACE_ORIGIN"), "public browser origin with dedicated workspace subdomains; empty disables the browser gateway")
 	flag.Parse()
 	if *showVer {
 		if _, err := fmt.Fprintln(os.Stdout, version); err != nil {

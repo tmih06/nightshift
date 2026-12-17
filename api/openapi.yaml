@@ -560,6 +560,36 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Workspace"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/attach:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: attachWorkspace
+      summary: Mint a short-lived browser workspace attachment.
+      responses:
+        "200":
+          description: Browser navigation URL; do not log or persist it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceAttachment"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/threads:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: startWorkspaceThread
+      summary: Start an agent thread inside the ready workspace.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceThreadRequest"}
+      responses:
+        "204":
+          description: Thread accepted by T3 Code.
+        default: {$ref: "#/components/responses/Problem"}
   /v1/sessions:
     get:
       tags: [sessions]
@@ -1405,6 +1435,16 @@ components:
         sizes:
           type: array
           items: {$ref: "#/components/schemas/WorkspaceSize"}
+    WorkspaceAttachment:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+    WorkspaceThreadRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt: {type: string}
     WorkspaceRename:
       type: object
       required: [name]

@@ -9,6 +9,7 @@ var (
 	ErrInvalidWorkspace  = errors.New("invalid workspace session")
 	ErrWorkspaceNotFound = errors.New("workspace session not found")
 	ErrWorkspaceStopping = errors.New("workspace session is still stopping")
+	ErrWorkspaceNotReady = errors.New("workspace sandbox is not ready")
 )
 
 type WorkspaceRequest struct {
@@ -41,4 +42,12 @@ type Workspaces struct {
 
 type WorkspaceRename struct {
 	Name string `json:"name"`
+}
+
+type WorkspaceAttachment struct {
+	URL string `json:"url"`
+}
+
+type WorkspaceThreadRequest struct {
+	Prompt string `json:"prompt"`
 }

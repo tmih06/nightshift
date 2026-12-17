@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -44,24 +45,28 @@ type Config struct {
 	// default 15s.
 	StreamKeepAlive time.Duration
 
-	Fleet       Fleet
-	Claims      Claims
-	Checkouts   Checkouts
-	Volumes     Volumes
-	Terminals   Terminals
-	Accounts    Accounts
-	Runs        Runs
-	Roles       Roles
-	Sessions    Sessions
-	Workspaces  Workspaces
-	WorkerLinks WorkerLinks
+	Fleet            Fleet
+	Claims           Claims
+	Checkouts        Checkouts
+	Volumes          Volumes
+	Terminals        Terminals
+	Accounts         Accounts
+	Runs             Runs
+	Roles            Roles
+	Sessions         Sessions
+	Workspaces       Workspaces
+	WorkspaceOrigin  string
+	WorkspaceGateway WorkspaceGateway
+	WorkerLinks      WorkerLinks
 }
 
 // Server serves the API.
 type Server struct {
-	cfg       Config
-	tokenHash [32]byte
-	hosts     map[string]bool
+	cfg                Config
+	tokenHash          [32]byte
+	hosts              map[string]bool
+	workspaceBase      *url.URL
+	workspaceTransport *http.Transport
 }
 
 type handler func(http.ResponseWriter, *http.Request) error
@@ -101,6 +106,10 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Token == "" {
 		return nil, errors.New("a token is required: the API can open a shell in a sandbox")
 	}
+	base, err := parseWorkspaceOrigin(cfg.WorkspaceOrigin)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 2 * time.Second
 	}
@@ -112,6 +121,13 @@ func New(cfg Config) (*Server, error) {
 	}}
 	for _, h := range cfg.Hosts {
 		s.hosts[strings.ToLower(h)] = true
+	}
+	s.workspaceBase = base
+	if base != nil {
+		s.workspaceTransport = newWorkspaceTransport()
+	}
+	if base != nil {
+		s.hosts[base.Hostname()] = true
 	}
 	return s, nil
 }
@@ -141,10 +157,19 @@ func (s *Server) Handler() http.Handler {
 	for _, r := range s.routes() {
 		mux.Handle(r.method+" "+r.pattern, s.wrap(r))
 	}
+	for _, path := range []string{"/{$}", "/workspace/{id}", "/workspace-ui/sessions.js", "/workspace-ui/sessions.css"} {
+		mux.HandleFunc("GET "+path, s.serveWorkspaceUI)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, notFound("no such endpoint"))
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := s.workspaceHost(r.Host); ok {
+			s.serveWorkspace(id, w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // wrap puts a route behind the checks every request gets, and turns what the

@@ -24,7 +24,12 @@ var workspaceRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 var workspaceRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./-]{0,254}$`)
 
 type WorkspaceRegistry struct {
-	mu sync.Mutex
+	mu   sync.Mutex
+	kube *KubeClient
+}
+
+func NewWorkspaceRegistry() *WorkspaceRegistry {
+	return &WorkspaceRegistry{kube: NewKubeClient()}
 }
 
 type workspaceRecord struct {
@@ -156,10 +161,19 @@ func (r *WorkspaceRegistry) CreateWorkspace(ctx context.Context, spec v1.Workspa
 
 type workspacePod struct {
 	Metadata struct {
-		Name              string `json:"name"`
-		DeletionTimestamp string `json:"deletionTimestamp"`
+		Name              string            `json:"name"`
+		UID               string            `json:"uid"`
+		DeletionTimestamp string            `json:"deletionTimestamp"`
+		Labels            map[string]string `json:"labels"`
+		OwnerReferences   []struct {
+			Kind       string `json:"kind"`
+			Name       string `json:"name"`
+			UID        string `json:"uid"`
+			Controller bool   `json:"controller"`
+		} `json:"ownerReferences"`
 	} `json:"metadata"`
 	Status struct {
+		PodIP             string `json:"podIP"`
 		Phase             string `json:"phase"`
 		ContainerStatuses []struct {
 			State struct {
