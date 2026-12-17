@@ -51,3 +51,7 @@ type WorkspaceAttachment struct {
 type WorkspaceThreadRequest struct {
 	Prompt string `json:"prompt"`
 }
+
+type WorkspaceThread struct {
+	ID string `json:"id"`
+}

@@ -37,7 +37,6 @@ func (c *Client) AttachWorkspace(ctx context.Context, id string) (v1.WorkspaceAt
 	return fetch[v1.WorkspaceAttachment](ctx, c, request{method: http.MethodPost, path: workspacesPath + "/" + esc(id) + "/attach"})
 }
 
-func (c *Client) StartWorkspaceThread(ctx context.Context, id, prompt string) error {
-	_, err := fetch[struct{}](ctx, c, request{method: http.MethodPost, path: workspacesPath + "/" + esc(id) + "/threads", body: v1.WorkspaceThreadRequest{Prompt: prompt}})
-	return err
+func (c *Client) StartWorkspaceThread(ctx context.Context, id, prompt string) (v1.WorkspaceThread, error) {
+	return fetch[v1.WorkspaceThread](ctx, c, request{method: http.MethodPost, path: workspacesPath + "/" + esc(id) + "/threads", body: v1.WorkspaceThreadRequest{Prompt: prompt}})
 }

@@ -139,9 +139,10 @@ answering every email address in them with `nightshift@proxy.local`
 
 ## Web frontend
 
-Nightshift's web frontend is in progress on the pinned T3 Code source in
-`web/t3code`. The planned session workflow runs the T3 server in each
-sandbox and keeps provisioning and session access in nightshiftd.
+Nightshift's web frontend is built from the pinned T3 Code source in
+`web/t3code`. A separate static service serves the browser app; each
+sandbox runs a T3 server. Nightshiftd owns provisioning, session access,
+and the gateway.
 The submodule tracks upstream directly. Nightshift-specific changes go in
 `web/t3code-patches/` and are applied to a clean copy at build time.
 

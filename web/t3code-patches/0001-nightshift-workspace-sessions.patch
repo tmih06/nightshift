@@ -1,0 +1,717 @@
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 97ecbb49..d345f519 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -251,6 +251,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
+ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
++import { NightshiftSessions } from "../nightshift/Workspaces";
+ import {
+   joinableGroups,
+   openThreadGroupDialog,
+@@ -3686,6 +3687,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+         )}
+         fixedHeader={
+           <SidebarGroup className="z-[1]">
++            <NightshiftSessions />
+             <SidebarThreadHeader
+               hasProjects={projectGroups.length > 0}
+               projectScope={
+diff --git a/apps/web/src/hostedPairing.ts b/apps/web/src/hostedPairing.ts
+index 6a0998e6..1795a13e 100644
+--- a/apps/web/src/hostedPairing.ts
++++ b/apps/web/src/hostedPairing.ts
+@@ -1,6 +1,7 @@
+ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+ import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
++import { isNightshiftWeb } from "./nightshift/mode";
+
+ export interface HostedPairingRequest {
+   readonly host: string;
+@@ -32,6 +33,7 @@ function originFromUrl(value: string): string | null {
+ }
+
+ export function isHostedStaticApp(url?: URL): boolean {
++  if (isNightshiftWeb()) return true;
+   if (configuredBackendUrl()) {
+     return false;
+   }
+diff --git a/apps/web/src/lib/runtime.ts b/apps/web/src/lib/runtime.ts
+index 51af0894..40db3b3d 100644
+--- a/apps/web/src/lib/runtime.ts
++++ b/apps/web/src/lib/runtime.ts
+@@ -16,12 +16,13 @@ import {
+   resolveRelayTracingConfig,
+ } from "../cloud/publicConfig";
+ import * as ClientTracer from "../observability/clientTracer";
++import { fetchNightshiftWorkspace } from "../nightshift/mode";
+
+ function configuredRelayUrl(): string {
+   return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
+ }
+
+-const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
++const layerHttpClient = layerRemoteHttpClient(fetchNightshiftWorkspace);
+ const layerRelayTracing = RelayTracing.layer(
+   resolveRelayTracingConfig(),
+   {
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+new file mode 100644
+index 00000000..330c0432
+--- /dev/null
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -0,0 +1,567 @@
++import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { useNavigate } from "@tanstack/react-router";
++import { ChevronDownIcon, EllipsisIcon, PlusIcon } from "lucide-react";
++import {
++  createContext,
++  type FormEvent,
++  type ReactNode,
++  useContext,
++  useEffect,
++  useState,
++} from "react";
++
++import { Button } from "../components/ui/button";
++import { ComposerSelectControl } from "../components/chat/ComposerControl";
++import { ComposerSurface } from "../components/chat/ComposerSurface";
++import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
++import { Input } from "../components/ui/input";
++import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
++import { Select, SelectItem, SelectPopup } from "../components/ui/select";
++import { SidebarInset, SidebarMenuButton } from "../components/ui/sidebar";
++import { Textarea } from "../components/ui/textarea";
++import { connectPairing } from "../connection/onboarding";
++import { useVisibleThreadShells } from "../state/entities";
++import { useAtomCommand } from "../state/use-atom-command";
++import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
++
++interface Size {
++  readonly name: string;
++  readonly cpu: string;
++  readonly memory: string;
++}
++
++interface Workspace {
++  readonly id: string;
++  readonly spec: { readonly name: string; readonly repo: string };
++  readonly status: "starting" | "ready" | "stopping" | "stopped" | "failed";
++}
++
++interface Registry {
++  readonly sessions: readonly Workspace[];
++  readonly sizes: readonly Size[];
++}
++
++const empty: Registry = { sessions: [], sizes: [] };
++const bearerKey = "nightshift.browser.bearer";
++
++async function api<A>(bearer: string, path = "", method = "GET", body?: object): Promise<A> {
++  const headers = new Headers({ Authorization: `Bearer ${bearer}` });
++  if (body) headers.set("Content-Type", "application/json");
++  const response = await fetch(`/v1/workspace-sessions${path}`, {
++    method,
++    headers,
++    cache: "no-store",
++    ...(body ? { body: JSON.stringify(body) } : {}),
++  });
++  if (!response.ok) {
++    const detail = await response.json().catch(() => ({}));
++    throw Object.assign(new Error(detail.detail || response.statusText), {
++      status: response.status,
++    });
++  }
++  return response.json() as Promise<A>;
++}
++
++async function attach(bearer: string, id: string) {
++  const { url } = await api<{ url: string }>(bearer, `/${id}/attach`, "POST");
++  const target = new URL(url);
++  if (
++    target.origin !== nightshiftWorkspaceOrigin(id) ||
++    target.pathname !== "/_nightshift/attach"
++  ) {
++    throw new Error("Unexpected workspace origin.");
++  }
++  const params = new URLSearchParams(target.hash.slice(1));
++  target.hash = "";
++  const response = await fetch(target, {
++    method: "POST",
++    credentials: "include",
++    headers: { "X-Nightshift-Attach": params.get("ticket") ?? "" },
++  });
++  if (!response.ok) throw new Error("Could not attach to the workspace.");
++  return { host: target.origin, pairingCode: params.get("pair") ?? "" };
++}
++
++function useController() {
++  const navigate = useNavigate();
++  const connect = useAtomCommand(connectPairing, { reportFailure: false });
++  const [bearer, setBearer] = useState(() => sessionStorage.getItem(bearerKey) ?? "");
++  const [registry, setRegistry] = useState(empty);
++  const [selected, setSelected] = useState(() => {
++    const id = new URL(location.href).searchParams.get("session");
++    return id && nightshiftWorkspaceOrigin(id) ? id : null;
++  });
++  const [environment, setEnvironment] = useState<EnvironmentId | null>(null);
++  const [pending, setPending] = useState<{ id: string; prompt: string } | null>(null);
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [editor, setEditor] = useState<{ kind: "rename" | "agent"; session: Workspace } | null>(
++    null,
++  );
++
++  useEffect(() => {
++    if (!bearer) return;
++    let active = true;
++    const refresh = () => {
++      void api<Registry>(bearer).then(
++        (value) => {
++          if (active) setRegistry(value);
++        },
++        (failure: Error & { status?: number }) => {
++          if (!active) return;
++          setError(failure.message);
++          if (failure.status === 401) {
++            sessionStorage.removeItem(bearerKey);
++            setBearer("");
++          }
++        },
++      );
++    };
++    refresh();
++    const timer = setInterval(refresh, 2500);
++    return () => {
++      active = false;
++      clearInterval(timer);
++    };
++  }, [bearer]);
++
++  const session = registry.sessions.find((item) => item.id === selected);
++  const ready = session?.status === "ready";
++  const pair = async (id: string) => {
++    const grant = await attach(bearer, id);
++    const key = `nightshift.environment.${id}`;
++    const known = localStorage.getItem(key) as EnvironmentId | null;
++    if (known) return known;
++    const result = await connect(grant);
++    if (result._tag !== "Success") throw new Error("T3 could not pair with this workspace.");
++    localStorage.setItem(key, result.value);
++    return result.value;
++  };
++
++  const openThread = (environmentId: EnvironmentId, id: string) =>
++    navigate({
++      to: "/$environmentId/$threadId",
++      params: { environmentId, threadId: ThreadId.make(id) },
++    });
++
++  const start = (id: string, prompt: string) =>
++    api<{ id: string }>(bearer, `/${id}/threads`, "POST", { prompt });
++
++  useEffect(() => {
++    if (!bearer || !ready || !selected) return;
++    let active = true;
++    const id = selected;
++    const open = async () => {
++      setBusy(true);
++      try {
++        const env = await pair(id);
++        if (!active) return;
++        setEnvironment(env);
++        if (pending?.id === id) {
++          const thread = await start(id, pending.prompt);
++          if (active) await openThread(env, thread.id);
++        }
++      } catch (failure) {
++        if (active) setError(String(failure));
++      } finally {
++        if (active) {
++          setPending((value) => (value?.id === id ? null : value));
++          setBusy(false);
++        }
++      }
++    };
++    void open();
++    const refresh = setInterval(
++      () => {
++        void attach(bearer, id).catch(() => {});
++      },
++      10 * 60 * 1000,
++    );
++    return () => {
++      active = false;
++      clearInterval(refresh);
++    };
++  }, [bearer, ready, selected]);
++
++  const select = (id: string | null) => {
++    setError("");
++    setBusy(false);
++    setSelected(id);
++    setEnvironment(null);
++    void navigate({ to: "/", search: id ? { session: id } : {} });
++  };
++
++  const login = (value: string) => {
++    sessionStorage.setItem(bearerKey, value);
++    setError("");
++    setBearer(value);
++  };
++
++  const create = async (data: FormData, size: string, agent: string, model: string) => {
++    const prompt = String(data.get("prompt") ?? "").trim();
++    const repo = String(data.get("repo") ?? "").trim();
++    const ref = String(data.get("ref") ?? "").trim();
++    if (!prompt || !repo || !size) return;
++    setBusy(true);
++    try {
++      const created = await api<Workspace>(bearer, "", "POST", {
++        name: Array.from(prompt.split("\n")[0] ?? repo)
++          .slice(0, 60)
++          .join(""),
++        repo,
++        ref,
++        size,
++        agent,
++        model,
++      });
++      setRegistry((value) => ({ ...value, sessions: [created, ...value.sessions] }));
++      setPending({ id: created.id, prompt });
++      select(created.id);
++    } catch (failure) {
++      setError(String(failure));
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const lifecycle = async (item: Workspace, action: "stop" | "reopen") => {
++    try {
++      const updated = await api<Workspace>(bearer, `/${item.id}/${action}`, "POST");
++      setRegistry((value) => ({
++        ...value,
++        sessions: value.sessions.map((row) => (row.id === updated.id ? updated : row)),
++      }));
++      select(item.id);
++    } catch (failure) {
++      setError(String(failure));
++    }
++  };
++
++  const submitEditor = async (data: FormData) => {
++    if (!editor) return;
++    const value = String(data.get("value") ?? "").trim();
++    if (!value) return;
++    try {
++      const id = editor.session.id;
++      if (editor.kind === "rename") {
++        const updated = await api<Workspace>(bearer, `/${id}`, "PATCH", { name: value });
++        setRegistry((old) => ({
++          ...old,
++          sessions: old.sessions.map((item) => (item.id === id ? updated : item)),
++        }));
++      } else {
++        const env = selected === id && environment ? environment : await pair(id);
++        const thread = await start(id, value);
++        await openThread(env, thread.id);
++      }
++      setEditor(null);
++    } catch (failure) {
++      setError(String(failure));
++    }
++  };
++
++  return {
++    bearer,
++    registry,
++    selected,
++    session,
++    error,
++    busy,
++    editor,
++    environment,
++    select,
++    login,
++    create,
++    lifecycle,
++    setEditor,
++    submitEditor,
++    openThread,
++    copyLink: (id: string) => {
++      const url = new URL("/", location.origin);
++      url.searchParams.set("session", id);
++      void navigator.clipboard
++        .writeText(url.href)
++        .catch(() => setError("Could not copy the session link."));
++    },
++  };
++}
++
++const WorkspaceContext = createContext<ReturnType<typeof useController> | null>(null);
++
++export function NightshiftProvider({ children }: { readonly children: ReactNode }) {
++  return isNightshiftWeb() ? <ConnectedWorkspaces>{children}</ConnectedWorkspaces> : children;
++}
++
++function ConnectedWorkspaces({ children }: { readonly children: ReactNode }) {
++  const state = useController();
++  return <WorkspaceContext.Provider value={state}>{children}</WorkspaceContext.Provider>;
++}
++
++function form(event: FormEvent<HTMLFormElement>, fn: (data: FormData) => void) {
++  event.preventDefault();
++  fn(new FormData(event.currentTarget));
++}
++
++export function NightshiftSessions() {
++  const state = useContext(WorkspaceContext);
++  if (!state?.bearer) return null;
++  return (
++    <section aria-label="Workspace sessions" className="mb-3 space-y-1">
++      <SidebarMenuButton onClick={() => state.select(null)}>
++        <PlusIcon /> New session
++      </SidebarMenuButton>
++      <div className="px-2 text-xs font-medium text-muted-foreground">Sessions</div>
++      {state.registry.sessions.map((item) => (
++        <div className="flex min-w-0 items-center" key={item.id}>
++          <SidebarMenuButton
++            className="flex-1"
++            isActive={state.selected === item.id}
++            onClick={() => state.select(item.id)}
++          >
++            <span className="truncate">{item.spec.name}</span>
++            <span className="ml-auto shrink-0 text-xs capitalize text-muted-foreground">
++              {item.status}
++            </span>
++          </SidebarMenuButton>
++          <Menu>
++            <MenuTrigger
++              render={
++                <Button
++                  variant="ghost"
++                  size="icon-sm"
++                  aria-label={`Actions for ${item.spec.name}`}
++                />
++              }
++            >
++              <EllipsisIcon />
++            </MenuTrigger>
++            <MenuPopup>
++              <MenuItem onClick={() => state.setEditor({ kind: "rename", session: item })}>
++                Rename
++              </MenuItem>
++              <MenuItem onClick={() => state.copyLink(item.id)}>Copy link</MenuItem>
++              {item.status === "ready" ? (
++                <MenuItem onClick={() => state.setEditor({ kind: "agent", session: item })}>
++                  Add agent
++                </MenuItem>
++              ) : null}
++              {item.status === "stopped" ? (
++                <MenuItem onClick={() => void state.lifecycle(item, "reopen")}>Reopen</MenuItem>
++              ) : (
++                <MenuItem
++                  disabled={item.status === "stopping"}
++                  onClick={() => void state.lifecycle(item, "stop")}
++                >
++                  Stop
++                </MenuItem>
++              )}
++            </MenuPopup>
++          </Menu>
++        </div>
++      ))}
++      <Dialog
++        open={state.editor !== null}
++        onOpenChange={(open) => {
++          if (!open) state.setEditor(null);
++        }}
++      >
++        {state.editor ? (
++          <DialogPopup>
++            <DialogTitle>
++              {state.editor.kind === "rename" ? "Rename session" : "Add agent"}
++            </DialogTitle>
++            <form
++              className="space-y-3"
++              onSubmit={(event) => form(event, (data) => void state.submitEditor(data))}
++            >
++              {state.editor.kind === "rename" ? (
++                <Input
++                  name="value"
++                  aria-label="Session name"
++                  defaultValue={state.editor.session.spec.name}
++                  required
++                />
++              ) : (
++                <Textarea
++                  name="value"
++                  aria-label="Agent prompt"
++                  placeholder="Ask OpenCode…"
++                  required
++                />
++              )}
++              {state.error ? (
++                <p role="alert" className="text-destructive">
++                  {state.error}
++                </p>
++              ) : null}
++              <Button type="submit">
++                {state.editor.kind === "rename" ? "Save" : "Start agent"}
++              </Button>
++            </form>
++          </DialogPopup>
++        ) : null}
++      </Dialog>
++    </section>
++  );
++}
++
++function Picker({
++  label,
++  value,
++  onChange,
++  choices,
++}: {
++  readonly label: string;
++  readonly value: string;
++  readonly onChange: (value: string) => void;
++  readonly choices: readonly { readonly value: string; readonly label: string }[];
++}) {
++  return (
++    <Select
++      value={value}
++      onValueChange={(next) => {
++        if (next) onChange(next);
++      }}
++    >
++      <ComposerSelectControl aria-label={label}>
++        {choices.find((choice) => choice.value === value)?.label ?? label}
++        <ChevronDownIcon aria-hidden="true" />
++      </ComposerSelectControl>
++      <SelectPopup>
++        {choices.map((choice) => (
++          <SelectItem key={choice.value} value={choice.value}>
++            {choice.label}
++          </SelectItem>
++        ))}
++      </SelectPopup>
++    </Select>
++  );
++}
++
++export function NightshiftHome() {
++  const state = useContext(WorkspaceContext);
++  const threads = useVisibleThreadShells();
++  const [size, setSize] = useState("");
++  const [agent, setAgent] = useState("opencode");
++  const [model, setModel] = useState("opencode/muse-ember-1.1-free");
++  if (!state) return null;
++  const selectedSize = size || state.registry.sizes[0]?.name || "";
++  return (
++    <SidebarInset className="grid h-dvh place-items-center p-6">
++      <div className="w-full max-w-2xl space-y-4">
++        {!state.bearer ? (
++          <form
++            className="space-y-3"
++            onSubmit={(event) =>
++              form(event, (data) => state.login(String(data.get("token") ?? "").trim()))
++            }
++          >
++            <h1 className="text-xl font-semibold">Connect to Nightshift</h1>
++            <Input
++              name="token"
++              type="password"
++              autoComplete="off"
++              aria-label="Nightshift API bearer"
++              placeholder="Nightshift API bearer"
++              required
++            />
++            <Button type="submit">Connect</Button>
++          </form>
++        ) : state.selected ? (
++          <>
++            <h1 className="text-xl font-semibold">
++              {state.session?.spec.name ?? "Workspace session"}
++            </h1>
++            <p className="capitalize text-muted-foreground">{state.session?.status ?? "Loading"}</p>
++            {state.session?.status === "stopped" ? (
++              <Button
++                onClick={() => {
++                  if (state.session) void state.lifecycle(state.session, "reopen");
++                }}
++              >
++                Reopen session
++              </Button>
++            ) : null}
++            {state.environment
++              ? threads
++                  .filter((thread) => thread.environmentId === state.environment)
++                  .map((thread) => (
++                    <Button
++                      key={thread.id}
++                      variant="outline"
++                      onClick={() => {
++                        if (state.environment) void state.openThread(state.environment, thread.id);
++                      }}
++                    >
++                      {thread.title}
++                    </Button>
++                  ))
++              : null}
++          </>
++        ) : (
++          <form
++            className="space-y-3"
++            onSubmit={(event) =>
++              form(event, (data) => void state.create(data, selectedSize, agent, model))
++            }
++          >
++            <h1 className="text-xl font-semibold">What should we build?</h1>
++            <ComposerSurface.Shell>
++              <ComposerSurface.Host className="p-2">
++                <Textarea
++                  name="prompt"
++                  aria-label="Prompt"
++                  placeholder="Ask anything…"
++                  rows={4}
++                  unstyled
++                  required
++                />
++                <div className="flex flex-wrap gap-2">
++                  <Picker
++                    label="Agent"
++                    value={agent}
++                    onChange={setAgent}
++                    choices={[{ value: "opencode", label: "OpenCode" }]}
++                  />
++                  <Picker
++                    label="Model"
++                    value={model}
++                    onChange={setModel}
++                    choices={[{ value: "opencode/muse-ember-1.1-free", label: "Ember 1.1 Free" }]}
++                  />
++                  <Picker
++                    label="Sandbox size"
++                    value={selectedSize}
++                    onChange={setSize}
++                    choices={state.registry.sizes.map((item) => ({
++                      value: item.name,
++                      label: `${item.name} · ${item.cpu} CPU / ${item.memory}`,
++                    }))}
++                  />
++                </div>
++              </ComposerSurface.Host>
++            </ComposerSurface.Shell>
++            <div className="flex flex-wrap gap-2">
++              <Input
++                name="repo"
++                aria-label="Repository"
++                placeholder="owner/repository"
++                className="flex-1"
++                required
++              />
++              <Input name="ref" aria-label="Git ref" placeholder="Default ref" className="flex-1" />
++              <Button type="submit" disabled={state.busy || !selectedSize}>
++                Start session
++              </Button>
++            </div>
++          </form>
++        )}
++        {state.error ? (
++          <p role="alert" className="text-destructive">
++            {state.error}
++          </p>
++        ) : null}
++      </div>
++    </SidebarInset>
++  );
++}
+diff --git a/apps/web/src/nightshift/mode.ts b/apps/web/src/nightshift/mode.ts
+new file mode 100644
+index 00000000..fc5c1e5c
+--- /dev/null
++++ b/apps/web/src/nightshift/mode.ts
+@@ -0,0 +1,22 @@
++export function isNightshiftWeb(): boolean {
++  return (
++    typeof document !== "undefined" &&
++    document.querySelector('meta[name="nightshift-workspaces"]') !== null
++  );
++}
++
++export function nightshiftWorkspaceOrigin(id: string): string | null {
++  if (!/^workspace-[a-f0-9]{24}$/.test(id)) return null;
++  return `${window.location.protocol}//${id}.${window.location.host}`;
++}
++
++export function fetchNightshiftWorkspace(input: RequestInfo | URL, init?: RequestInit) {
++  if (isNightshiftWeb()) {
++    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
++    const id = url.hostname.split(".")[0] ?? "";
++    if (url.origin === nightshiftWorkspaceOrigin(id)) {
++      return globalThis.fetch(input, { ...init, credentials: "include" });
++    }
++  }
++  return globalThis.fetch(input, init);
++}
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index 8d43d67d..6602df73 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -17,6 +17,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
+
+ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+ import { AppSidebarLayout } from "../components/AppSidebarLayout";
++import { NightshiftProvider } from "../nightshift/Workspaces";
+ import { CommandPalette } from "../components/CommandPalette";
+ import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
+ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+@@ -226,9 +227,11 @@ function RootRouteBranch() {
+   const appShell = (
+     <CommandPalette>
+       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
+-      <AppSidebarLayout showSidebar={!isWelcome}>
+-        <Outlet />
+-      </AppSidebarLayout>
++      <NightshiftProvider>
++        <AppSidebarLayout showSidebar={!isWelcome}>
++          <Outlet />
++        </AppSidebarLayout>
++      </NightshiftProvider>
+       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
+       <ThreadPopoutHost />
+     </CommandPalette>
+diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
+index 0750bbfe..5f95a8e2 100644
+--- a/apps/web/src/routes/_chat.index.tsx
++++ b/apps/web/src/routes/_chat.index.tsx
+@@ -28,10 +28,17 @@ import {
+   usePrimaryEnvironment,
+ } from "../state/environments";
+ import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
++import { NightshiftHome } from "../nightshift/Workspaces";
++import { isNightshiftWeb } from "../nightshift/mode";
+
+ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
+
+ function ChatIndexRouteView() {
++  if (isNightshiftWeb()) return <NightshiftHome />;
++  return <DefaultIndexRouteView />;
++}
++
++function DefaultIndexRouteView() {
+   const { authGateState } = Route.useRouteContext();
+   const { environments, isReady } = useEnvironments();
+
+@@ -154,5 +161,7 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
+ }
+
+ export const Route = createFileRoute("/_chat/")({
++  validateSearch: (search: Record<string, unknown>): { session?: string } =>
++    typeof search.session === "string" ? { session: search.session } : {},
+   component: ChatIndexRouteView,
+ });

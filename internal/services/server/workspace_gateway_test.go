@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmih06/nightshift/api/client"
+	v1 "github.com/tmih06/nightshift/api/v1"
 )
 
 const gatewayTestID = "workspace-aaaaaaaaaaaaaaaaaaaaaaaa"
@@ -23,7 +26,9 @@ func (testWorkspaceGateway) WorkspacePair(context.Context, string, string) (stri
 	return "native-pair", nil
 }
 
-func (testWorkspaceGateway) WorkspaceThread(context.Context, string, string) error { return nil }
+func (testWorkspaceGateway) WorkspaceThread(context.Context, string, string) (v1.WorkspaceThread, error) {
+	return v1.WorkspaceThread{ID: "t3-thread"}, nil
+}
 
 func gatewayServer(t *testing.T, target string) *Server {
 	t.Helper()
@@ -99,12 +104,15 @@ func TestWorkspaceAttachmentFiltersGatewayCredentials(t *testing.T) {
 	}
 
 	post := gatewayRequest(t, http.MethodPost, s.workspaceOrigin(gatewayTestID)+gatewayBootstrap)
-	post.Header.Set("Origin", s.workspaceOrigin(gatewayTestID))
+	post.Header.Set("Origin", testPublicOrigin)
 	post.Header.Set("X-Nightshift-Attach", s.signWorkspace("attach", gatewayTestID, time.Now().Add(time.Minute)))
 	attached := httptest.NewRecorder()
 	h.ServeHTTP(attached, post)
 	if attached.Code != http.StatusNoContent || len(attached.Result().Cookies()) != 1 {
 		t.Fatalf("could not exchange attachment: %d", attached.Code)
+	}
+	if attached.Header().Get("Access-Control-Allow-Origin") != testPublicOrigin {
+		t.Fatal("the trusted T3 client cannot exchange its attachment")
 	}
 	cookie := attached.Result().Cookies()[0]
 	if !cookie.HttpOnly || cookie.Domain != "" || cookie.SameSite != http.SameSiteStrictMode {
@@ -114,10 +122,11 @@ func TestWorkspaceAttachmentFiltersGatewayCredentials(t *testing.T) {
 	page := gatewayRequest(t, http.MethodGet, s.workspaceOrigin(gatewayTestID)+"/project")
 	page.AddCookie(cookie)
 	page.Header.Set("Authorization", "Bearer "+token)
+	page.Header.Set("Origin", testPublicOrigin)
 	page.AddCookie(testGatewayCookie("t3", "browser"))
 	proxied := httptest.NewRecorder()
 	h.ServeHTTP(proxied, page)
-	if proxied.Code != http.StatusNoContent || proxied.Header().Get("Content-Security-Policy") != "frame-ancestors "+testPublicOrigin {
+	if proxied.Code != http.StatusNoContent || proxied.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
 		t.Fatalf("request did not reach upstream safely: %d", proxied.Code)
 	}
 }
@@ -131,5 +140,19 @@ func TestWorkspaceOriginRequiresTLSExceptLocalhost(t *testing.T) {
 	base, err := parseWorkspaceOrigin(testPublicOrigin)
 	if err != nil || base == nil || base.String() != testPublicOrigin {
 		t.Fatalf("did not accept .localhost: %v", err)
+	}
+}
+
+func TestStartWorkspaceThreadReturnsNativeThreadID(t *testing.T) {
+	s := gatewayServer(t, "")
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	c, err := client.New(ts.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := c.StartWorkspaceThread(t.Context(), gatewayTestID, "Inspect the repository")
+	if err != nil || thread.ID != "t3-thread" {
+		t.Fatalf("start thread: %+v, %v", thread, err)
 	}
 }

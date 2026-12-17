@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -33,7 +32,7 @@ var gatewayDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9
 type WorkspaceGateway interface {
 	WorkspaceTarget(context.Context, string) (address, podUID string, err error)
 	WorkspacePair(context.Context, string, string) (string, error)
-	WorkspaceThread(context.Context, string, string) error
+	WorkspaceThread(context.Context, string, string) (v1.WorkspaceThread, error)
 }
 
 func parseWorkspaceOrigin(raw string) (*url.URL, error) {
@@ -124,10 +123,11 @@ func (s *Server) runWorkspaceThread(w http.ResponseWriter, r *http.Request) erro
 	if strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > 24000 {
 		return invalid("prompt must contain 1 to 24000 bytes")
 	}
-	if err := gateway.WorkspaceThread(r.Context(), r.PathValue("id"), in.Prompt); err != nil {
+	thread, err := gateway.WorkspaceThread(r.Context(), r.PathValue("id"), in.Prompt)
+	if err != nil {
 		return writeWorkspace(w, 0, v1.Workspace{}, fmt.Errorf("start workspace thread: %w", err))
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusCreated, thread)
 	return nil
 }
 
@@ -136,29 +136,31 @@ func (s *Server) serveWorkspace(id string, w http.ResponseWriter, r *http.Reques
 		writeProblem(w, notFound("no such workspace session"))
 		return
 	}
+	origin := r.Header.Get("Origin")
+	if origin == s.workspaceBase.String() {
+		headers := w.Header()
+		headers.Set("Access-Control-Allow-Origin", origin)
+		headers.Set("Access-Control-Allow-Credentials", "true")
+		headers.Set("Access-Control-Expose-Headers", "WWW-Authenticate, DPoP-Nonce, ETag")
+		headers.Add("Vary", "Origin")
+		if r.Method == http.MethodOptions {
+			headers.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			headers.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Content-Encoding, DPoP, X-Nightshift-Attach, Traceparent, Tracestate, B3, If-None-Match, If-Modified-Since, X-T3-Orchestration-Protocol")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	if r.URL.Path == gatewayBootstrap {
 		s.serveWorkspaceBootstrap(id, w, r)
-		return
-	}
-	if r.URL.Path == gatewayBootstrap+".js" && r.Method == http.MethodGet {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		writeWorkspaceAsset(w, workspaceBootstrapJS)
 		return
 	}
 	s.proxyWorkspace(id, w, r)
 }
 
-func writeWorkspaceAsset(w http.ResponseWriter, body []byte) {
-	if _, err := w.Write(body); err != nil {
-		slog.Debug("write workspace asset", "error", err)
-	}
-}
-
 func (s *Server) proxyWorkspace(id string, w http.ResponseWriter, r *http.Request) {
-	origin := s.workspaceOrigin(id)
-	if from := r.Header.Get("Origin"); (from != "" && from != origin) ||
-		(strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && from != origin) {
+	from := r.Header.Get("Origin")
+	if from != s.workspaceOrigin(id) && from != s.workspaceBase.String() &&
+		(from != "" || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")) {
 		writeProblem(w, workspaceUnauthorized())
 		return
 	}
@@ -198,7 +200,9 @@ func (s *Server) workspaceProxy(address string) *httputil.ReverseProxy {
 			p.Out.Host = p.In.Host
 			p.SetXForwarded()
 			p.Out.Header.Set("X-Forwarded-Proto", s.workspaceBase.Scheme)
-			p.Out.Header.Del("Authorization")
+			if _, isNightshiftCredential := s.authenticate(p.In); isNightshiftCredential || p.In.Header.Get("Origin") != s.workspaceBase.String() {
+				p.Out.Header.Del("Authorization")
+			}
 			p.Out.Header.Del("Cookie")
 			for _, cookie := range p.In.Cookies() {
 				if cookie.Name != gatewayCookie {
@@ -206,22 +210,24 @@ func (s *Server) workspaceProxy(address string) *httputil.ReverseProxy {
 				}
 			}
 		},
-		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Del("X-Frame-Options")
-			csp := resp.Header.Get("Content-Security-Policy")
-			if csp == "frame-ancestors 'none'" {
-				resp.Header.Set("Content-Security-Policy", "frame-ancestors "+s.workspaceBase.String())
-			}
-			for _, cookie := range resp.Cookies() {
-				if cookie.Name == gatewayCookie || cookie.Domain != "" {
-					return errors.New("workspace issued a disallowed cookie")
-				}
-			}
-			resp.Header.Set("Cache-Control", "no-store")
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { writeProblem(w, workspaceUnavailable()) },
+		ModifyResponse: filterWorkspaceResponse,
+		ErrorHandler:   func(w http.ResponseWriter, _ *http.Request, _ error) { writeProblem(w, workspaceUnavailable()) },
 	}
+}
+
+func filterWorkspaceResponse(resp *http.Response) error {
+	for name := range resp.Header {
+		if strings.HasPrefix(strings.ToLower(name), "access-control-") {
+			resp.Header.Del(name)
+		}
+	}
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == gatewayCookie || cookie.Domain != "" {
+			return errors.New("workspace issued a disallowed cookie")
+		}
+	}
+	resp.Header.Set("Cache-Control", "no-store")
+	return nil
 }
 
 func newWorkspaceTransport() *http.Transport {

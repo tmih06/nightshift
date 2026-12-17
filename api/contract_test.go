@@ -90,6 +90,7 @@ func schemaTypes() map[string]reflect.Type {
 
 		"WorkspaceAttachment":    reflect.TypeFor[v1.WorkspaceAttachment](),
 		"WorkspaceThreadRequest": reflect.TypeFor[v1.WorkspaceThreadRequest](),
+		"WorkspaceThread":        reflect.TypeFor[v1.WorkspaceThread](),
 	}
 }
 

@@ -587,8 +587,11 @@ paths:
           application/json:
             schema: {$ref: "#/components/schemas/WorkspaceThreadRequest"}
       responses:
-        "204":
+        "201":
           description: Thread accepted by T3 Code.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceThread"}
         default: {$ref: "#/components/responses/Problem"}
   /v1/sessions:
     get:
@@ -1445,6 +1448,11 @@ components:
       required: [prompt]
       properties:
         prompt: {type: string}
+    WorkspaceThread:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
     WorkspaceRename:
       type: object
       required: [name]

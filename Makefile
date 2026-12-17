@@ -1,5 +1,5 @@
 .PHONY: help up redeploy images warmpool tui once forward status logs build install test t3code-patches \
-	lint fmt fmt-check gate gate-full quality-tools quality-baseline t3code-image
+	lint fmt fmt-check gate gate-full quality-tools quality-baseline t3code-image t3code-web-image
 
 .DEFAULT_GOAL := help
 
@@ -25,6 +25,9 @@ t3code-patches: ## Check that Nightshift patches apply to pinned T3 Code
 t3code-image: ## Build the T3 Code sandbox image locally
 	docker build -t nightshift-base:local images/base
 	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --build-context agents=images/agent -t nightshift-t3:phase1 -'
+
+t3code-web-image: ## Build the T3 Code web image locally
+	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --target browser -t nightshift-t3-web:local -'
 
 # The setup scripts copy any API keys in your environment into the egress proxy,
 # start nightshift-auth, and the manifest resets warm pool sizes.

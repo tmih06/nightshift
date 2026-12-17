@@ -157,9 +157,6 @@ func (s *Server) Handler() http.Handler {
 	for _, r := range s.routes() {
 		mux.Handle(r.method+" "+r.pattern, s.wrap(r))
 	}
-	for _, path := range []string{"/{$}", "/workspace/{id}", "/workspace-ui/sessions.js", "/workspace-ui/sessions.css"} {
-		mux.HandleFunc("GET "+path, s.serveWorkspaceUI)
-	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, notFound("no such endpoint"))
 	})

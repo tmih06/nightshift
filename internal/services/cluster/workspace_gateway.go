@@ -120,20 +120,27 @@ func (r *WorkspaceRegistry) WorkspacePair(ctx context.Context, id, uid string) (
 	return result.Credential, nil
 }
 
-func (r *WorkspaceRegistry) WorkspaceThread(ctx context.Context, id, prompt string) error {
+func (r *WorkspaceRegistry) WorkspaceThread(ctx context.Context, id, prompt string) (v1.WorkspaceThread, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	record, _, err := r.readyWorkspace(ctx, id)
 	if err != nil {
-		return err
+		return v1.WorkspaceThread{}, err
 	}
 	if _, err := Kubectl(ctx, Namespace, "exec", id, "--", "node", t3CLI, "project", "add", t3Project); err != nil &&
 		!strings.Contains(err.Error(), "An active project already exists") {
-		return fmt.Errorf("register T3 project: %w", err)
+		return v1.WorkspaceThread{}, fmt.Errorf("register T3 project: %w", err)
 	}
-	if _, err := KubectlInput(ctx, Namespace, []byte(prompt), "exec", "-i", id, "--", "node", t3CLI,
-		"thread", "start", "--provider", record.Spec.Agent, "--model", record.Spec.Model, t3Project, "-"); err != nil {
-		return fmt.Errorf("start T3 thread: %w", err)
+	raw, err := KubectlInput(ctx, Namespace, []byte(prompt), "exec", "-i", id, "--", "node", t3CLI,
+		"thread", "start", "--json", "--provider", record.Spec.Agent, "--model", record.Spec.Model, t3Project, "-")
+	if err != nil {
+		return v1.WorkspaceThread{}, fmt.Errorf("start T3 thread: %w", err)
 	}
-	return nil
+	var result struct {
+		ThreadID string `json:"threadId"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return v1.WorkspaceThread{}, fmt.Errorf("decode T3 thread: %w", err)
+	}
+	return v1.WorkspaceThread{ID: result.ThreadID}, nil
 }

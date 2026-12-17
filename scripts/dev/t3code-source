@@ -65,6 +65,7 @@ case "$1" in
     ;;
   archive)
     cp "$root/images/t3code/Dockerfile" "$source_dir/Dockerfile"
+    cp "$root/images/t3code/nightshift-web.conf" "$source_dir/nightshift-web.conf"
     tar -C "$source_dir" -cf - .
     ;;
 esac

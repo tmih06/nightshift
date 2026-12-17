@@ -46,7 +46,7 @@ type workspacePVC struct {
 }
 
 func workspaceSizes() []v1.WorkspaceSize {
-	return []v1.WorkspaceSize{{Name: "Small", CPU: "1", Memory: "4Gi"}, {Name: "Medium", CPU: "2", Memory: "8Gi"}}
+	return []v1.WorkspaceSize{{Name: "Small", CPU: "1", Memory: "8Gi"}, {Name: "Medium", CPU: "2", Memory: "12Gi"}}
 }
 
 func workspaceSize(name string) v1.WorkspaceSize {
