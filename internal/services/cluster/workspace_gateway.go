@@ -42,29 +42,44 @@ func (r *WorkspaceRegistry) readyWorkspace(ctx context.Context, id string) (work
 	if err != nil {
 		return record, workspacePod{}, err
 	}
-	box, err := readWorkspaceResource[workspacePod](ctx, r, workspaceSandboxAPI, sandboxResource, id)
-	if err != nil || box.Metadata.UID == "" || box.Metadata.DeletionTimestamp != "" || box.Metadata.Labels[workspaceLabel] != id {
+	box, err := r.readWorkspaceSandbox(ctx, id, record)
+	if err != nil || box.Spec.OperatingMode == workspaceSuspended {
 		return record, workspacePod{}, v1.ErrWorkspaceNotReady
 	}
-	pod, err := readWorkspaceResource[workspacePod](ctx, r, workspaceCoreAPI+"pods/", "pod", id)
-	if err != nil || !ownsWorkspacePod(id, box.Metadata.UID, pod) || workspaceStatus(record, &pod) != "ready" {
+	pod, err := r.readWorkspacePod(ctx, box.Metadata.Name)
+	label := id
+	if record.ClaimUID != "" {
+		label = workspacePooledLabel
+	}
+	if err != nil || !ownsWorkspacePod(box.Metadata.Name, box.Metadata.UID, label, pod) || workspaceStatus(record, &pod) != workspaceReady {
 		return record, workspacePod{}, v1.ErrWorkspaceNotReady
 	}
 	return record, pod, nil
 }
 
-func (r *WorkspaceRegistry) lookupWorkspace(ctx context.Context, id string) (workspaceRecord, error) {
-	if !workspaceID.MatchString(id) {
-		return workspaceRecord{}, v1.ErrWorkspaceNotFound
-	}
-	pvc, err := readWorkspaceResource[workspacePVC](ctx, r, workspaceCoreAPI+"persistentvolumeclaims/", "pvc", id)
-	if IsNotFound(err) || (err == nil && pvc.Metadata.Annotations[workspaceAnnotation] == "") {
-		return workspaceRecord{}, v1.ErrWorkspaceNotFound
+func (r *WorkspaceRegistry) readWorkspaceSandbox(ctx context.Context, id string, record workspaceRecord) (workspacePod, error) {
+	name := record.sandboxName(id)
+	box, err := readWorkspaceResource[workspacePod](ctx, r, workspaceSandboxAPI, sandboxResource, name)
+	if IsNotFound(err) {
+		return box, v1.ErrWorkspaceNotReady
 	}
 	if err != nil {
-		return workspaceRecord{}, err
+		return box, err
 	}
-	record, err := workspaceRecordOf(pvc)
+	if box.Metadata.UID == "" || box.Metadata.DeletionTimestamp != "" ||
+		(record.ClaimUID == "" && box.Metadata.Labels[workspaceLabel] != id) ||
+		(record.ClaimUID != "" && !workspaceControlledBy(box.Metadata.OwnerReferences, ownerKindClaim, id, record.ClaimUID)) {
+		return box, v1.ErrWorkspaceNotReady
+	}
+	return box, nil
+}
+
+func (r *WorkspaceRegistry) readWorkspacePod(ctx context.Context, name string) (workspacePod, error) {
+	return readWorkspaceResource[workspacePod](ctx, r, workspaceCoreAPI+"pods/", "pod", name)
+}
+
+func (r *WorkspaceRegistry) lookupWorkspace(ctx context.Context, id string) (workspaceRecord, error) {
+	_, record, err := r.workspaceReadRecord(ctx, id)
 	if err != nil {
 		return record, err
 	}
@@ -74,16 +89,9 @@ func (r *WorkspaceRegistry) lookupWorkspace(ctx context.Context, id string) (wor
 	return record, nil
 }
 
-func ownsWorkspacePod(id, ownerUID string, pod workspacePod) bool {
-	if pod.Metadata.UID == "" || pod.Metadata.Labels[workspaceLabel] != id {
-		return false
-	}
-	for _, owner := range pod.Metadata.OwnerReferences {
-		if owner.Controller && owner.Kind == wsSandbox && owner.Name == id && owner.UID == ownerUID {
-			return true
-		}
-	}
-	return false
+func ownsWorkspacePod(name, ownerUID, label string, pod workspacePod) bool {
+	return pod.Metadata.UID != "" && pod.Metadata.Labels[workspaceLabel] == label &&
+		workspaceControlledBy(pod.Metadata.OwnerReferences, wsSandbox, name, ownerUID)
 }
 
 func (r *WorkspaceRegistry) WorkspaceTarget(ctx context.Context, id string) (address, podUID string, err error) {
@@ -109,7 +117,7 @@ func (r *WorkspaceRegistry) WorkspacePair(ctx context.Context, id, uid string) (
 	if pod.Metadata.UID != uid {
 		return "", v1.ErrWorkspaceNotReady
 	}
-	raw, err := Kubectl(ctx, Namespace, "exec", id, "--", "node", t3CLI, "auth", "pairing", "create", "--ttl", "2m", "--json")
+	raw, err := Kubectl(ctx, Namespace, "exec", pod.Metadata.Name, "--", "node", t3CLI, "auth", "pairing", "create", "--ttl", "2m", "--json")
 	if err != nil {
 		return "", fmt.Errorf("issue T3 pairing: %w", err)
 	}
@@ -123,15 +131,15 @@ func (r *WorkspaceRegistry) WorkspacePair(ctx context.Context, id, uid string) (
 func (r *WorkspaceRegistry) WorkspaceThread(ctx context.Context, id, prompt string) (v1.WorkspaceThread, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	record, _, err := r.readyWorkspace(ctx, id)
+	record, pod, err := r.readyWorkspace(ctx, id)
 	if err != nil {
 		return v1.WorkspaceThread{}, err
 	}
-	if _, err := Kubectl(ctx, Namespace, "exec", id, "--", "node", t3CLI, "project", "add", t3Project); err != nil &&
+	if _, err := Kubectl(ctx, Namespace, "exec", pod.Metadata.Name, "--", "node", t3CLI, "project", "add", t3Project); err != nil &&
 		!strings.Contains(err.Error(), "An active project already exists") {
 		return v1.WorkspaceThread{}, fmt.Errorf("register T3 project: %w", err)
 	}
-	raw, err := KubectlInput(ctx, Namespace, []byte(prompt), "exec", "-i", id, "--", "node", t3CLI,
+	raw, err := KubectlInput(ctx, Namespace, []byte(prompt), "exec", "-i", pod.Metadata.Name, "--", "node", t3CLI,
 		"thread", "start", "--json", "--provider", record.Spec.Agent, "--model", record.Spec.Model, t3Project, "-")
 	if err != nil {
 		return v1.WorkspaceThread{}, fmt.Errorf("start T3 thread: %w", err)

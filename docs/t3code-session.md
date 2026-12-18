@@ -2,7 +2,7 @@
 
 Nightshiftd's `/v1/workspace-sessions` API creates, lists, renames, stops,
 and reopens workspace sandboxes. Each session has its own PVC; stopping a
-session removes its sandbox but keeps its workspace and registry entry.
+session removes its pod but keeps its workspace and registry entry.
 Selecting a running session opens its latest active T3 thread, or the native
 T3 composer if no thread exists. Stopping a session disconnects its T3
 environment; reopening reconnects it without deleting the thread history.
@@ -13,12 +13,26 @@ branch), OpenCode Ember 1.1 Free, and Small (1 CPU, 8 GiB) and Medium
 (2 CPU, 12 GiB) limits. Load the local T3 image into kind before creating
 sessions.
 
+For faster startup, apply `k8s/t3code-warmpools.yaml` after loading the
+T3 image. The pools keep one idle T3 server per size, each with a fresh
+5 GiB PVC. Creating a session claims a standby of the selected size and
+checks out the requested repository before exposing the session. If its
+pool is absent or has no ready standby, creation starts a dedicated
+sandbox and PVC from scratch.
+
+Stopping a pooled session suspends its sandbox instead of deleting it.
+Reopening starts a new pod with the same PVC and does not take another
+standby. A claimed sandbox never returns to the pool. For deliberate
+permanent removal, delete the SandboxClaim (named after the session ID);
+Kubernetes also deletes that sandbox and its PVC.
+
 ## Browser sessions
 
 After loading the T3 image and deploying nightshiftd, configure the public
 browser origin and forward the service on kind:
 
 ~~~sh
+kubectl --context kind-agent-sandbox apply -f k8s/t3code-warmpools.yaml
 make t3code-web-image
 kind load docker-image nightshift-t3-web:local --name agent-sandbox
 kubectl --context kind-agent-sandbox apply -f k8s/t3code-web.yaml

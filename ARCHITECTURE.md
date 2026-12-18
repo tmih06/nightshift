@@ -68,6 +68,13 @@ resulting pod. Nightshift does not create or delete pods directly; for pull
 request volumes it creates a Sandbox and a clone Job, whose controllers make
 the pods.
 
+New T3 browser sessions claim a standby from a size-specific pool when one
+is ready. The controller provisions each standby's dedicated PVC before
+the claim. Nightshiftd checks out the repository and records the session on
+that PVC before the gateway can route to it. Stop suspends the adopted
+sandbox so reopening retains its PVC. Without a ready standby, new sessions
+use a dedicated sandbox and PVC created on demand.
+
 ```mermaid
 flowchart LR
   Dashboard -->|claim selected pool| Claim[SandboxClaim]

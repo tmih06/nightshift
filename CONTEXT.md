@@ -52,8 +52,8 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   Credentials tab, renews their tokens, and publishes them. The real tokens go
   into the egress proxy's secrets and placeholder logins into the
   `agent-creds` secret every sandbox untars into `$HOME` at boot. Warm pools
-  are sized to the accounts that exist; the base pool is exempt because it
-  needs no account.
+  are sized to the accounts that exist; the base and T3 workspace pools keep
+  their configured sizes because they do not require a signed-in account.
   `docs/login-surface.md` records why.
   The Credentials tab also maps credentials of your own onto the hosts they
   belong to: the key lives in the vault, the proxy swaps its

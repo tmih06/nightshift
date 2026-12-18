@@ -18,6 +18,8 @@ import (
 const workspaceLabel = "nightshift.dev/workspace-session"
 const workspaceAnnotation = "nightshift.dev/workspace-record"
 const workspacePrefix = "workspace-"
+const workspaceReady = "ready"
+const workspaceFailed = "failed"
 
 var workspaceID = regexp.MustCompile(`^workspace-[a-f0-9]{24}$`)
 var workspaceRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -33,15 +35,27 @@ func NewWorkspaceRegistry() *WorkspaceRegistry {
 }
 
 type workspaceRecord struct {
-	Spec    v1.WorkspaceRequest `json:"spec"`
-	Stopped bool                `json:"stopped"`
+	Spec      v1.WorkspaceRequest `json:"spec"`
+	Stopped   bool                `json:"stopped"`
+	ClaimUID  string              `json:"claimUid,omitempty"`
+	Sandbox   string              `json:"sandbox,omitempty"`
+	CreatedAt *time.Time          `json:"createdAt,omitempty"`
+}
+
+func (r workspaceRecord) sandboxName(id string) string {
+	if r.Sandbox != "" {
+		return r.Sandbox
+	}
+	return id
 }
 
 type workspacePVC struct {
 	Metadata struct {
 		Name              string            `json:"name"`
 		CreationTimestamp time.Time         `json:"creationTimestamp"`
+		Labels            map[string]string `json:"labels"`
 		Annotations       map[string]string `json:"annotations"`
+		OwnerReferences   []workspaceOwner  `json:"ownerReferences"`
 	} `json:"metadata"`
 }
 
@@ -146,6 +160,14 @@ func (r *WorkspaceRegistry) CreateWorkspace(ctx context.Context, spec v1.Workspa
 	var suffix [12]byte
 	rand.Read(suffix[:])
 	id := workspacePrefix + hex.EncodeToString(suffix[:])
+	now := time.Now().UTC()
+	pool, err := r.workspaceWarmPool(ctx, spec.Size)
+	if err != nil {
+		return v1.Workspace{}, err
+	}
+	if pool != "" {
+		return r.createPooledWorkspace(ctx, id, pool, spec, now)
+	}
 	record, err := encodeWorkspaceRecord(workspaceRecord{Spec: spec})
 	if err != nil {
 		return v1.Workspace{}, err
@@ -159,19 +181,31 @@ func (r *WorkspaceRegistry) CreateWorkspace(ctx context.Context, spec v1.Workspa
 	return r.Workspace(ctx, id)
 }
 
+type workspaceOwner struct {
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Controller bool   `json:"controller"`
+}
+
+func workspaceControlledBy(owners []workspaceOwner, kind, name, uid string) bool {
+	return uid != "" && slices.ContainsFunc(owners, func(owner workspaceOwner) bool {
+		return owner.Controller && owner.Kind == kind && owner.Name == name && owner.UID == uid
+	})
+}
+
 type workspacePod struct {
 	Metadata struct {
 		Name              string            `json:"name"`
 		UID               string            `json:"uid"`
 		DeletionTimestamp string            `json:"deletionTimestamp"`
+		ResourceVersion   string            `json:"resourceVersion"`
 		Labels            map[string]string `json:"labels"`
-		OwnerReferences   []struct {
-			Kind       string `json:"kind"`
-			Name       string `json:"name"`
-			UID        string `json:"uid"`
-			Controller bool   `json:"controller"`
-		} `json:"ownerReferences"`
+		OwnerReferences   []workspaceOwner  `json:"ownerReferences"`
 	} `json:"metadata"`
+	Spec struct {
+		OperatingMode string `json:"operatingMode"`
+	} `json:"spec"`
 	Status struct {
 		PodIP             string `json:"podIP"`
 		Phase             string `json:"phase"`
@@ -187,13 +221,13 @@ type workspacePod struct {
 	} `json:"status"`
 }
 
-func workspaceView(pvc workspacePVC, pod *workspacePod) (v1.Workspace, error) {
-	record, err := workspaceRecordOf(pvc)
-	if err != nil {
-		return v1.Workspace{}, err
+func workspaceView(pvc workspacePVC, record workspaceRecord, pod *workspacePod) v1.Workspace {
+	created := pvc.Metadata.CreationTimestamp
+	if record.CreatedAt != nil {
+		created = *record.CreatedAt
 	}
-	return v1.Workspace{ID: pvc.Metadata.Name, Spec: record.Spec,
-		Resources: workspaceSize(record.Spec.Size), Status: workspaceStatus(record, pod), CreatedAt: pvc.Metadata.CreationTimestamp}, nil
+	return v1.Workspace{ID: pvc.Metadata.Labels[workspaceLabel], Spec: record.Spec,
+		Resources: workspaceSize(record.Spec.Size), Status: workspaceStatus(record, pod), CreatedAt: created}
 }
 
 func workspaceStatus(record workspaceRecord, pod *workspacePod) string {
@@ -205,17 +239,17 @@ func workspaceStatus(record workspaceRecord, pod *workspacePod) string {
 	case pod == nil:
 		return "starting"
 	case pod.Status.Phase == workspaceFailedPhase:
-		return "failed"
+		return workspaceFailed
 	}
 	for _, container := range pod.Status.ContainerStatuses {
 		switch container.State.Waiting.Reason {
 		case "CrashLoopBackOff", "ErrImageNeverPull", "ImagePullBackOff":
-			return "failed"
+			return workspaceFailed
 		}
 	}
 	for _, condition := range pod.Status.Conditions {
 		if condition.Type == "Ready" && condition.Status == "True" && pod.Metadata.DeletionTimestamp == "" {
-			return "ready"
+			return workspaceReady
 		}
 	}
 	return "starting"
@@ -240,11 +274,12 @@ func (r *WorkspaceRegistry) Workspaces(ctx context.Context) (v1.Workspaces, erro
 	}
 	out := v1.Workspaces{Sessions: []v1.Workspace{}, Sizes: workspaceSizes()}
 	for _, pvc := range pvcs.Items {
-		v, err := workspaceView(pvc, byName[pvc.Metadata.Name])
+		record, err := workspaceRecordOf(pvc)
 		if err != nil {
 			return v1.Workspaces{}, err
 		}
-		out.Sessions = append(out.Sessions, v)
+		id := pvc.Metadata.Labels[workspaceLabel]
+		out.Sessions = append(out.Sessions, workspaceView(pvc, record, byName[record.sandboxName(id)]))
 	}
 	slices.SortFunc(out.Sessions, func(a, b v1.Workspace) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return out, nil
@@ -253,29 +288,36 @@ func (r *WorkspaceRegistry) Workspaces(ctx context.Context) (v1.Workspaces, erro
 func (r *WorkspaceRegistry) Workspace(ctx context.Context, id string) (v1.Workspace, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	pvc, err := workspaceReadPVC(ctx, id)
+	pvc, record, err := r.workspaceReadRecord(ctx, id)
 	if err != nil {
 		return v1.Workspace{}, err
 	}
-	pod, err := workspaceGet[workspacePod](ctx, "get", "pod", id)
+	pod, err := workspaceGet[workspacePod](ctx, "get", "pod", record.sandboxName(id))
 	if IsNotFound(err) {
-		return workspaceView(pvc, nil)
+		return workspaceView(pvc, record, nil), nil
 	}
 	if err != nil {
 		return v1.Workspace{}, err
 	}
-	return workspaceView(pvc, &pod)
+	return workspaceView(pvc, record, &pod), nil
 }
 
-func workspaceReadPVC(ctx context.Context, id string) (workspacePVC, error) {
+func (r *WorkspaceRegistry) workspaceReadRecord(ctx context.Context, id string) (workspacePVC, workspaceRecord, error) {
 	if !workspaceID.MatchString(id) {
-		return workspacePVC{}, v1.ErrWorkspaceNotFound
+		return workspacePVC{}, workspaceRecord{}, v1.ErrWorkspaceNotFound
 	}
-	pvc, err := workspaceGet[workspacePVC](ctx, "get", "pvc", id)
-	if IsNotFound(err) || (err == nil && pvc.Metadata.Annotations[workspaceAnnotation] == "") {
-		return workspacePVC{}, v1.ErrWorkspaceNotFound
+	pvc, err := readWorkspaceResource[workspacePVC](ctx, r, workspaceCoreAPI+"persistentvolumeclaims/", "pvc", id)
+	if IsNotFound(err) {
+		return r.readPooledWorkspace(ctx, id)
 	}
-	return pvc, err
+	if err != nil {
+		return workspacePVC{}, workspaceRecord{}, err
+	}
+	if pvc.Metadata.Labels[workspaceLabel] != id || pvc.Metadata.Annotations[workspaceAnnotation] == "" {
+		return workspacePVC{}, workspaceRecord{}, v1.ErrWorkspaceNotFound
+	}
+	record, err := workspaceRecordOf(pvc)
+	return pvc, record, err
 }
 
 func (r *WorkspaceRegistry) RenameWorkspace(ctx context.Context, id, name string) (v1.Workspace, error) {
@@ -291,14 +333,24 @@ func (r *WorkspaceRegistry) RenameWorkspace(ctx context.Context, id, name string
 
 func (r *WorkspaceRegistry) StopWorkspace(ctx context.Context, id string) (v1.Workspace, error) {
 	return r.update(ctx, id, func(ctx context.Context, record *workspaceRecord) error {
-		_, err := Kubectl(ctx, Namespace, "delete", "sandboxes.agents.x-k8s.io", id, "--ignore-not-found", "--wait=false")
 		record.Stopped = true
+		if record.ClaimUID != "" {
+			return r.setWorkspaceMode(ctx, id, *record, workspaceSuspended)
+		}
+		_, err := Kubectl(ctx, Namespace, "delete", "sandboxes.agents.x-k8s.io", id, "--ignore-not-found", "--wait=false")
 		return err
 	})
 }
 
 func (r *WorkspaceRegistry) ReopenWorkspace(ctx context.Context, id string) (v1.Workspace, error) {
 	return r.update(ctx, id, func(ctx context.Context, record *workspaceRecord) error {
+		if record.ClaimUID != "" {
+			if err := r.setWorkspaceMode(ctx, id, *record, PodPhaseRunning); err != nil {
+				return err
+			}
+			record.Stopped = false
+			return nil
+		}
 		box, err := workspaceGet[workspacePod](ctx, "get", "sandboxes.agents.x-k8s.io", id)
 		switch {
 		case IsNotFound(err):
@@ -316,11 +368,7 @@ func (r *WorkspaceRegistry) update(ctx context.Context, id string, fn func(conte
 	defer r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	pvc, err := workspaceReadPVC(ctx, id)
-	if err != nil {
-		return v1.Workspace{}, err
-	}
-	record, err := workspaceRecordOf(pvc)
+	pvc, record, err := r.workspaceReadRecord(ctx, id)
 	if err != nil {
 		return v1.Workspace{}, err
 	}
@@ -331,7 +379,7 @@ func (r *WorkspaceRegistry) update(ctx context.Context, id string, fn func(conte
 	if err != nil {
 		return v1.Workspace{}, err
 	}
-	if _, err := Kubectl(ctx, Namespace, "annotate", "pvc", id, "--overwrite", workspaceAnnotation+"="+raw); err != nil {
+	if _, err := Kubectl(ctx, Namespace, "annotate", "pvc", pvc.Metadata.Name, "--overwrite", workspaceAnnotation+"="+raw); err != nil {
 		return v1.Workspace{}, err
 	}
 	return r.Workspace(ctx, id)
