@@ -474,6 +474,125 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunTranscript"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions:
+    get:
+      tags: [sessions]
+      operationId: listWorkspaces
+      summary: List workspace sessions and available sizes.
+      responses:
+        "200":
+          description: Workspace session information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspaces"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [sessions]
+      operationId: createWorkspace
+      summary: Provision a new workspace session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceRequest"}
+      responses:
+        "201":
+          description: Workspace session information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [sessions]
+      operationId: getWorkspace
+      summary: Read one workspace session.
+      responses:
+        "200":
+          description: Workspace session information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [sessions]
+      operationId: renameWorkspace
+      summary: Rename one workspace session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceRename"}
+      responses:
+        "200":
+          description: Workspace session information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/stop:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: stopWorkspace
+      summary: Stop the sandbox and retain the workspace.
+      responses:
+        "200":
+          description: Workspace session information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/reopen:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: reopenWorkspace
+      summary: Reopen the sandbox on its persistent workspace.
+      responses:
+        "200":
+          description: Workspace session information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/attach:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: attachWorkspace
+      summary: Mint a short-lived browser workspace attachment.
+      responses:
+        "200":
+          description: Browser navigation URL; do not log or persist it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceAttachment"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/threads:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: startWorkspaceThread
+      summary: Start an agent thread inside the ready workspace.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceThreadRequest"}
+      responses:
+        "201":
+          description: Thread accepted by T3 Code.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceThread"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/sessions:
     get:
       tags: [sessions]
@@ -1283,6 +1402,62 @@ components:
         workers: {type: integer}
         active: {type: integer, description: Workers whose runs have not ended.}
         createdAt: {type: string, format: date-time}
+    WorkspaceRequest:
+      type: object
+      required: [name, repo, ref, size, agent, model]
+      properties:
+        name: {type: string}
+        repo: {type: string, description: A GitHub repository as owner/repository.}
+        ref: {type: string, description: Empty means the default branch.}
+        size: {type: string, enum: [Small, Medium]}
+        agent: {type: string, enum: [opencode]}
+        model: {type: string, enum: [opencode/muse-ember-1.1-free]}
+    WorkspaceSize:
+      type: object
+      required: [name, cpu, memory]
+      properties:
+        name: {type: string}
+        cpu: {type: string, description: CPU limit in Kubernetes units.}
+        memory: {type: string, description: Memory limit in Kubernetes units.}
+    Workspace:
+      type: object
+      required: [id, spec, resources, status, createdAt]
+      properties:
+        id: {type: string}
+        spec: {$ref: "#/components/schemas/WorkspaceRequest"}
+        resources: {$ref: "#/components/schemas/WorkspaceSize"}
+        status: {type: string, enum: [starting, ready, stopping, stopped, failed]}
+        createdAt: {type: string, format: date-time}
+    Workspaces:
+      type: object
+      required: [sessions, sizes]
+      properties:
+        sessions:
+          type: array
+          items: {$ref: "#/components/schemas/Workspace"}
+        sizes:
+          type: array
+          items: {$ref: "#/components/schemas/WorkspaceSize"}
+    WorkspaceAttachment:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+    WorkspaceThreadRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt: {type: string}
+    WorkspaceThread:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    WorkspaceRename:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
     Sessions:
       type: object
       required: [sessions]

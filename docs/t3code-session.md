@@ -1,0 +1,101 @@
+# T3 Code session on kind
+
+Nightshiftd's `/v1/workspace-sessions` API creates, lists, renames, stops,
+and reopens workspace sandboxes. Each session has its own PVC; stopping a
+session removes its pod but keeps its workspace and registry entry.
+Selecting a running session opens its latest active T3 thread, or the native
+T3 composer if no thread exists. Stopping a session disconnects its T3
+environment; reopening reconnects it without deleting the thread history.
+To create a session, choose the repository and optional ref from the
+composer's repository chip, choose a sandbox size, and send the first message.
+The API supports public GitHub repositories and a ref (or the default
+branch), OpenCode Ember 1.1 Free, and Small (1 CPU, 8 GiB) and Medium
+(2 CPU, 12 GiB) limits. Load the local T3 image into kind before creating
+sessions.
+
+For faster startup, apply `k8s/t3code-warmpools.yaml` after loading the
+T3 image. The pools keep one idle T3 server per size, each with a fresh
+5 GiB PVC. Creating a session claims a standby of the selected size and
+checks out the requested repository before exposing the session. If its
+pool is absent or has no ready standby, creation starts a dedicated
+sandbox and PVC from scratch.
+
+Stopping a pooled session suspends its sandbox instead of deleting it.
+Reopening starts a new pod with the same PVC and does not take another
+standby. A claimed sandbox never returns to the pool. For deliberate
+permanent removal, delete the SandboxClaim (named after the session ID);
+Kubernetes also deletes that sandbox and its PVC.
+
+## Browser sessions
+
+After loading the T3 image and deploying nightshiftd, configure the public
+browser origin and forward the service on kind:
+
+~~~sh
+kubectl --context kind-agent-sandbox apply -f k8s/t3code-warmpools.yaml
+make t3code-web-image
+kind load docker-image nightshift-t3-web:local --name agent-sandbox
+kubectl --context kind-agent-sandbox apply -f k8s/t3code-web.yaml
+kubectl --context kind-agent-sandbox -n nightshift set env deployment/nightshiftd NIGHTSHIFT_WORKSPACE_ORIGIN=http://nightshift.localhost:7777
+kubectl --context kind-agent-sandbox -n nightshift rollout status deployment/nightshiftd
+kubectl --context kind-agent-sandbox -n nightshift port-forward svc/t3code-web 7777:8080
+~~~
+
+Open <http://nightshift.localhost:7777> in Chromium and enter the Nightshift
+API bearer. Create a session with a prompt, then use **Add agent** in the
+session menu for another thread in the same sandbox. **Copy link** copies the
+session's control-plane URL, not a browser attachment. Reloading that URL
+opens the session again; if it was stopped, select **Reopen session**.
+
+Each sandbox uses its own subdomain. For a TLS deployment, set
+`NIGHTSHIFT_WORKSPACE_ORIGIN` to the HTTPS browser origin and route that host
+and its wildcard subdomains to the T3 web service. It serves the T3 bundle
+on the browser host and forwards registry and sandbox traffic to nightshiftd.
+The gateway authenticates HTTP and WebSocket requests with a workspace-scoped
+cookie and does not forward the Nightshift bearer. Attachments expire after
+a minute; the workspace cookie lasts 15 minutes.
+
+## Standalone smoke test
+
+This is a single-session development fixture, not the Nightshift session API.
+It builds the T3 Code server and web client from the same pinned upstream
+commit. There is no fork; see [the patch workflow](../web/t3code-patches/README.md)
+for Nightshift-specific changes.
+
+With kind v0.30.0 and kubectl v1.34.0 on PATH, create the cluster and install
+the sandbox controller if they don't already exist:
+
+~~~sh
+kind create cluster --name agent-sandbox --image kindest/node:v1.34.0
+kubectl --context kind-agent-sandbox apply -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.11/sandbox-with-extensions.yaml
+kubectl --context kind-agent-sandbox -n agent-sandbox-system rollout status deploy/agent-sandbox-controller
+~~~
+
+Run `make up` with `OPENCODE_API_KEY` supplied securely to the setup process
+if using a key. The egress setup stores it at the proxy; the sandbox receives
+only the placeholder and the proxy's public CA. Do not put credentials in the
+manifest, image, or T3 Code settings.
+
+~~~sh
+git submodule update --init web/t3code
+make t3code-image
+kind load docker-image nightshift-t3:phase1 --name agent-sandbox
+kubectl --context kind-agent-sandbox apply -f k8s/t3code-session.yaml
+kubectl --context kind-agent-sandbox -n nightshift wait --for=condition=Ready pod/t3-phase1 --timeout=120s
+kubectl --context kind-agent-sandbox -n nightshift port-forward pod/t3-phase1 3773:3773
+~~~
+
+Use T3 Code's one-time pairing flow to open the browser session. The fixture
+enables OpenCode; select `opencode/muse-ember-1.1-free` in T3 Code before
+sending a prompt. Use `/home/node/workspace/project` for the project; the PVC
+also stores T3 Code and OpenCode state outside that project directory.
+Deleting the pod, but not the Sandbox or PVC, lets the controller replace it
+with the same data. Stop the port-forward and start it again after replacement.
+
+To clean up, delete the Sandbox and then the PVC. Deleting the PVC removes the
+session's transcript and working files:
+
+~~~sh
+kubectl --context kind-agent-sandbox -n nightshift delete sandbox t3-phase1
+kubectl --context kind-agent-sandbox -n nightshift delete pvc t3-phase1
+~~~

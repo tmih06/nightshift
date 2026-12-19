@@ -1,0 +1,141 @@
+apiVersion: v1
+kind: List
+items:
+- apiVersion: extensions.agents.x-k8s.io/v1beta1
+  kind: SandboxTemplate
+  metadata:
+    name: t3-small-template
+    namespace: nightshift
+  spec:
+    networkPolicyManagement: Unmanaged
+    service: false
+    volumeClaimTemplates: &workspace-storage
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
+    podTemplate:
+      metadata: &workspace-metadata
+        labels:
+          nightshift.dev/volume: t3-pool
+          nightshift.dev/workspace-session: t3-pool
+      spec:
+        <<: &workspace-pod
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - name: egress-ca
+            configMap:
+              name: egress-ca
+        containers:
+        - <<: &workspace-container
+            name: t3
+            image: nightshift-t3:phase1
+            imagePullPolicy: Never
+            workingDir: /home/node/workspace
+            command:
+            - sh
+            - -ec
+            - |
+              mkdir -p "$T3CODE_HOME/userdata" \
+                "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
+              settings="$T3CODE_HOME/userdata/settings.json"
+              if [ ! -f "$settings" ]; then
+                printf '%s%s\n' \
+                  '{"providerInstances":{"opencode":{' \
+                  '"driver":"opencode","enabled":true,"config":{}}}}' \
+                  > "$settings"
+              fi
+              exec node /opt/t3code/apps/server/dist/bin.mjs serve \
+                --host 0.0.0.0 --port 3773
+            envFrom:
+            - configMapRef:
+                name: sandbox-egress-env
+            env:
+            - name: T3CODE_HOME
+              value: /home/node/workspace/.t3
+            - name: XDG_DATA_HOME
+              value: /home/node/workspace/.local/share
+            - name: XDG_CONFIG_HOME
+              value: /home/node/workspace/.config
+            - name: OPENCODE_DISABLE_AUTOUPDATE
+              value: "true"
+            - name: OPENCODE_CONFIG_CONTENT
+              value: >-
+                {"enabled_providers":["opencode"],
+                "model":"opencode/muse-ember-1.1-free",
+                "small_model":"opencode/muse-ember-1.1-free"}
+            ports:
+            - name: t3
+              containerPort: 3773
+            readinessProbe:
+              tcpSocket:
+                port: t3
+              periodSeconds: 1
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+            volumeMounts:
+            - name: workspace
+              mountPath: /home/node/workspace
+            - name: egress-ca
+              mountPath: /etc/nightshift/ca
+              readOnly: true
+          resources:
+            requests: &workspace-requests
+              cpu: 250m
+              memory: 2Gi
+            limits:
+              cpu: "1"
+              memory: 8Gi
+- apiVersion: extensions.agents.x-k8s.io/v1beta1
+  kind: SandboxTemplate
+  metadata:
+    name: t3-medium-template
+    namespace: nightshift
+  spec:
+    networkPolicyManagement: Unmanaged
+    service: false
+    volumeClaimTemplates: *workspace-storage
+    podTemplate:
+      metadata: *workspace-metadata
+      spec:
+        <<: *workspace-pod
+        containers:
+        - <<: *workspace-container
+          resources:
+            requests: *workspace-requests
+            limits:
+              cpu: "2"
+              memory: 12Gi
+- apiVersion: extensions.agents.x-k8s.io/v1beta1
+  kind: SandboxWarmPool
+  metadata:
+    name: t3-small-pool
+    namespace: nightshift
+  spec:
+    replicas: 1
+    sandboxTemplateRef:
+      name: t3-small-template
+    updateStrategy: &pool-updates
+      type: Recreate
+- apiVersion: extensions.agents.x-k8s.io/v1beta1
+  kind: SandboxWarmPool
+  metadata:
+    name: t3-medium-pool
+    namespace: nightshift
+  spec:
+    replicas: 1
+    sandboxTemplateRef:
+      name: t3-medium-template
+    updateStrategy: *pool-updates
