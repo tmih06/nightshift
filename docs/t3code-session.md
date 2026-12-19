@@ -99,3 +99,37 @@ session's transcript and working files:
 kubectl --context kind-agent-sandbox -n nightshift delete sandbox t3-phase1
 kubectl --context kind-agent-sandbox -n nightshift delete pvc t3-phase1
 ~~~
+
+## Outbound workspace agent
+
+Kubernetes workspace leases continue to attach directly unless opted into
+tunneling. Run `go build ./cmd/nightshift-sandbox-agent` to build the agent.
+Copy it into the workspace alongside T3 and launch it as the T3 process's user
+with the same `T3CODE_HOME`. T3 must listen on `127.0.0.1:3773`.
+
+1. Generate 32 cryptographically random bytes encoded as unpadded base64url.
+2. With the operator API credential, send
+   `PUT /v1/workspace-sessions/{id}/tunnel-token` with a JSON body containing
+   only `token`. This opts the workspace into tunnel-only attach.
+3. Deliver the token to the sandbox in a private file (mode 0600). Start
+   `nightshift-sandbox-agent --url wss://API/v1/workspace-sessions/ID/tunnel --token-file FILE`.
+   The API hostname must allow WebSocket upgrades. Plain WebSocket is accepted
+   on loopback; use `--plain-http` only over an already protected network.
+4. Point the sandbox's `HTTPS_PROXY` and `HTTP_PROXY` at
+   `http://127.0.0.1:18080` and install the Nightshift egress CA and the
+   usual placeholder credentials. Set daemon `--tunnel-egress` to the
+   proxy's public listener within the cluster, never its admin listener.
+
+The agent reconnects with capped exponential backoff and rereads the token
+file before each attempt. Tokens expire after 15 minutes. Before expiration,
+register a freshly generated token and atomically replace the agent's file.
+Rotation cancels old streams; stopping the workspace revokes the token.
+After daemon restart, register a new token. Never copy the operator API
+credential or real provider credentials into the sandbox.
+
+The tunnel transports only local T3 HTTP/WebSocket connections, T3 pairing,
+and requests to the configured Nightshift egress proxy. It doesn't enforce
+off-cluster network isolation: the provider must separately block direct
+egress if necessary. The T3 gateway does not fall back to direct routing for
+a tunnel lease. Provider-specific install and rotation automation are not
+part of the agent; thread creation still uses the workspace provider adapter.

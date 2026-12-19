@@ -172,6 +172,12 @@ On first use, Nightshift transactionally imports existing workspace PVC
 records, retaining the URL IDs and allocation references. Do not delete the
 registry volume when replacing the daemon.
 
+Before asking the provider to allocate, the registry saves the workspace ID,
+account, and idempotency key. On daemon startup an unfinished create is
+replayed with that key, adopting the existing allocation if the provider
+already created it. Pending creates are not attachable. Retryable errors
+retain the record for the next startup.
+
 `internal/services/sandbox` defines the provider contract and stores a lease
 separately from each workspace. The Kubernetes adapter still owns cold PVC
 creation, warm-pool adoption, pod checks, and the sandbox volume. The server

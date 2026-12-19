@@ -26,7 +26,7 @@ func (s *Server) workspaceRoutes() []route {
 		{method: http.MethodPost, pattern: workspacePath, handle: s.createWorkspace},
 		{method: http.MethodGet, pattern: workspacePath + "/{id}", handle: s.workspaceAction(Workspaces.Workspace)},
 		{method: http.MethodPatch, pattern: workspacePath + "/{id}", handle: s.renameWorkspace},
-		{method: http.MethodPost, pattern: workspacePath + "/{id}/stop", handle: s.workspaceAction(Workspaces.StopWorkspace)},
+		{method: http.MethodPost, pattern: workspacePath + "/{id}/stop", handle: s.stopWorkspace},
 		{method: http.MethodPost, pattern: workspacePath + "/{id}/reopen", handle: s.workspaceAction(Workspaces.ReopenWorkspace)},
 		{method: http.MethodPost, pattern: workspacePath + "/{id}/attach", handle: s.attachWorkspace},
 		{method: http.MethodPost, pattern: workspacePath + "/{id}/threads", handle: s.runWorkspaceThread},

@@ -24,6 +24,7 @@ import (
 	"github.com/tmih06/nightshift/internal/services/live"
 	"github.com/tmih06/nightshift/internal/services/sandbox"
 	"github.com/tmih06/nightshift/internal/services/server"
+	"github.com/tmih06/nightshift/internal/services/tunnel"
 )
 
 // Config is how a daemon is run.
@@ -51,6 +52,7 @@ type Config struct {
 	NoAccounts      bool
 	WorkspaceOrigin string
 	WorkspaceDB     string
+	TunnelEgress    string
 	// Version is the build, for bug reports.
 	Version string
 }
@@ -63,6 +65,7 @@ type Daemon struct {
 	srv      *http.Server
 	backend  *live.Backend
 	registry *sandbox.Registry
+	tunnels  *tunnel.Hub
 	done     chan error
 }
 
@@ -82,12 +85,21 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
+	reconcileWorkspaces(registry)
 	backend := live.New(live.Options{Accounts: cfg.accounts()})
 	d, err := serve(cfg, token, backend, registry)
 	if err != nil {
 		return nil, errors.Join(err, registry.Close())
 	}
 	return d, nil
+}
+
+func reconcileWorkspaces(registry *sandbox.Registry) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := registry.Reconcile(ctx); err != nil {
+		log.Warn("workspace provisioning reconciliation incomplete", "err", err)
+	}
 }
 
 func openWorkspaceRegistry(path string) (*sandbox.Registry, error) {
@@ -111,7 +123,8 @@ func openWorkspaceRegistry(path string) (*sandbox.Registry, error) {
 }
 
 func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry) (*Daemon, error) {
-	s, err := newServer(cfg, token, backend, registry)
+	tunnels := tunnel.NewHub(cfg.TunnelEgress)
+	s, err := newServer(cfg, token, backend, registry, tunnels)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +134,7 @@ func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Re
 		return nil, fmt.Errorf("listen on %s: %w", cfg.Listen, err)
 	}
 	scheme := "http"
-	d := &Daemon{token: token, backend: backend, registry: registry, done: make(chan error, 1)}
+	d := &Daemon{token: token, backend: backend, registry: registry, tunnels: tunnels, done: make(chan error, 1)}
 	d.srv = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	if cfg.TLSCert != "" {
 		scheme = "https"
@@ -144,7 +157,7 @@ func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Re
 	return d, nil
 }
 
-func newServer(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry) (*server.Server, error) {
+func newServer(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry, tunnels *tunnel.Hub) (*server.Server, error) {
 	s, err := server.New(server.Config{
 		Token: token, Hosts: cfg.Hosts, AnyHost: cfg.AnyHost, Version: cfg.Version,
 		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
@@ -152,6 +165,7 @@ func newServer(cfg Config, token string, backend *live.Backend, registry *sandbo
 		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
 		Workspaces: registry, WorkspaceOrigin: cfg.WorkspaceOrigin, WorkspaceGateway: registry,
 		SandboxAccounts: cluster.SandboxAccounts{},
+		TunnelRegistry:  registry, WorkspaceTunnels: tunnels,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)
@@ -222,6 +236,7 @@ func (d *Daemon) Wait() error { return <-d.done }
 
 // Close stops serving and what the backend runs, waiting until ctx ends.
 func (d *Daemon) Close(ctx context.Context) error {
+	d.tunnels.Close()
 	err := d.srv.Shutdown(ctx)
 	if err != nil {
 		err = errors.Join(fmt.Errorf("shut down: %w", err), d.srv.Close())

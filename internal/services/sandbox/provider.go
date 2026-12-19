@@ -21,6 +21,7 @@ type Lease struct {
 	ExpiresAt    *time.Time
 	Persistence  string
 	Capabilities Capabilities
+	Tunnel       bool
 }
 
 type Provision struct {

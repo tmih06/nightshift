@@ -294,6 +294,7 @@ spec:
         - --any-host
         - --auth-url=http://nightshift-auth.nightshift.svc:8318
         - --proxy-url=http://egress-admin.nightshift-egress.svc:9090
+        - --tunnel-egress=egress-proxy.nightshift-egress.svc:8080
         env:
         # "-" is the cluster this pod runs in: kubectl uses the service
         # account, with no kubeconfig.

@@ -17,6 +17,7 @@ type record struct {
 	Spec      v1.WorkspaceRequest
 	CreatedAt time.Time
 	Instance  Instance
+	Intent    *Provision `json:",omitempty"`
 }
 
 type store struct{ db *sql.DB }
@@ -46,11 +47,16 @@ func (s store) get(ctx context.Context, id string) (record, error) {
 	if err != nil {
 		return record{}, fmt.Errorf("read workspace: %w", err)
 	}
-	return decodeRecord(raw)
+	item, err := decodeRecord(raw)
+	if err == nil && item.Intent != nil {
+		return record{}, v1.ErrWorkspaceNotFound
+	}
+	return item, err
 }
 
-func (s store) list(ctx context.Context) (_ []record, resultErr error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT payload FROM workspace_registry")
+func (s store) list(ctx context.Context, pending bool) (_ []record, resultErr error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT payload FROM workspace_registry
+		WHERE (json_extract(payload, '$.Intent') IS NOT NULL) = ?`, pending)
 	if err != nil {
 		return nil, fmt.Errorf("list workspaces: %w", err)
 	}
@@ -121,7 +127,8 @@ func (s store) importLegacy(ctx context.Context, rows []LegacyWorkspace) (result
 		}
 	}()
 	for i := range rows {
-		if err := saveRecord(ctx, tx, record(rows[i])); err != nil {
+		ws := &rows[i]
+		if err := saveRecord(ctx, tx, record{ID: ws.ID, Spec: ws.Spec, CreatedAt: ws.CreatedAt, Instance: ws.Instance}); err != nil {
 			return err
 		}
 	}

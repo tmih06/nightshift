@@ -17,11 +17,13 @@ require (
 	github.com/charmbracelet/x/vt v0.1.0
 	github.com/cli/go-gh/v2 v2.13.0
 	github.com/cli/shurcooL-graphql v0.0.4
+	github.com/coder/websocket v1.8.17
 	github.com/dlvhdr/x/gh-checks v0.4.0
 	github.com/gen2brain/beeep v0.11.2
 	github.com/go-playground/validator/v10 v10.30.1
 	github.com/go-sprout/sprout v1.0.3
 	github.com/google/go-cmp v0.5.8
+	github.com/hashicorp/yamux v0.1.2
 	github.com/knadh/koanf/maps v0.1.2
 	github.com/knadh/koanf/parsers/yaml v1.1.0
 	github.com/knadh/koanf/providers/file v1.2.1

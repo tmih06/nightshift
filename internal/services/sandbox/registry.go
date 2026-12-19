@@ -77,13 +77,15 @@ func (r *Registry) CreateWorkspace(ctx context.Context, spec v1.WorkspaceRequest
 		return v1.Workspace{}, err
 	}
 	spec.Name = strings.TrimSpace(spec.Name)
-	item := record{ID: workspaceKey(), Spec: spec, CreatedAt: time.Now().UTC()}
-	instance, err := r.p.Create(ctx, Provision{AccountID: r.account, IdempotencyKey: workspaceKey(), Spec: spec})
-	if err != nil {
-		return v1.Workspace{}, fmt.Errorf("provision workspace sandbox: %w", err)
+	item := record{
+		ID: workspaceKey(), Spec: spec, CreatedAt: time.Now().UTC(),
+		Intent:   &Provision{AccountID: r.account, IdempotencyKey: workspaceKey(), Spec: spec},
+		Instance: Instance{Lease: Lease{Provider: r.p.Kind(), AccountID: r.account}},
 	}
-	item.Instance = instance
-	return r.save(ctx, item)
+	if err := saveRecord(ctx, r.db, item); err != nil {
+		return v1.Workspace{}, err
+	}
+	return r.provision(ctx, item)
 }
 
 func (r *Registry) save(ctx context.Context, item record) (v1.Workspace, error) {
@@ -104,7 +106,7 @@ func (r *Registry) Workspaces(ctx context.Context) (v1.Workspaces, error) {
 	if err := r.migrate(ctx); err != nil {
 		return v1.Workspaces{}, err
 	}
-	items, err := r.list(ctx)
+	items, err := r.list(ctx, false)
 	if err != nil {
 		return v1.Workspaces{}, err
 	}
@@ -177,6 +179,7 @@ func (r *Registry) changeState(ctx context.Context, id string, operation func(co
 	return r.update(ctx, id, func(ctx context.Context, item *record) error {
 		instance, err := operation(ctx, item.Instance.Lease)
 		if err == nil {
+			instance.Lease.Tunnel = item.Instance.Lease.Tunnel
 			item.Instance = instance
 		}
 		return err

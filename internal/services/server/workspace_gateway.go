@@ -96,19 +96,41 @@ func (s *Server) attachWorkspace(w http.ResponseWriter, r *http.Request) error {
 	if !gatewayID.MatchString(id) {
 		return notFound("no such workspace session")
 	}
-	_, uid, err := s.cfg.WorkspaceGateway.WorkspaceTarget(r.Context(), id)
+	pair, err := s.workspacePair(r.Context(), id)
 	if err != nil {
 		return writeWorkspace(w, 0, v1.Workspace{}, err)
-	}
-	pair, err := s.cfg.WorkspaceGateway.WorkspacePair(r.Context(), id, uid)
-	if err != nil {
-		return fmt.Errorf("pair with workspace: %w", err)
 	}
 	ticket := s.signWorkspace("attach", id, time.Now().Add(attachTTL))
 	query := url.Values{"ticket": {ticket}, "pair": {pair}}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, v1.WorkspaceAttachment{URL: s.workspaceOrigin(id) + gatewayBootstrap + "#" + query.Encode()})
 	return nil
+}
+
+func (s *Server) workspacePair(ctx context.Context, id string) (string, error) {
+	tunneled, err := s.tunnelMode(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if tunneled {
+		if s.cfg.WorkspaceTunnels == nil {
+			return "", v1.ErrWorkspaceNotReady
+		}
+		pair, err := s.cfg.WorkspaceTunnels.Pair(ctx, id)
+		if err != nil {
+			return "", v1.ErrWorkspaceNotReady
+		}
+		return pair, nil
+	}
+	_, uid, err := s.cfg.WorkspaceGateway.WorkspaceTarget(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace target: %w", err)
+	}
+	pair, err := s.cfg.WorkspaceGateway.WorkspacePair(ctx, id, uid)
+	if err != nil {
+		return "", fmt.Errorf("pair with workspace: %w", err)
+	}
+	return pair, nil
 }
 
 func (s *Server) runWorkspaceThread(w http.ResponseWriter, r *http.Request) error {
@@ -174,14 +196,43 @@ func (s *Server) proxyWorkspace(id string, w http.ResponseWriter, r *http.Reques
 		writeProblem(w, workspaceUnauthorized())
 		return
 	}
-	address, _, err := s.cfg.WorkspaceGateway.WorkspaceTarget(r.Context(), id)
+	proxy, err := s.proxyForWorkspace(r.Context(), id)
 	if err != nil {
 		writeProblem(w, workspaceUnavailable())
 		return
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), expiry)
 	defer cancel()
-	s.workspaceProxy(address).ServeHTTP(w, r.WithContext(ctx))
+	proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func (s *Server) proxyForWorkspace(ctx context.Context, id string) (*httputil.ReverseProxy, error) {
+	tunneled, err := s.tunnelMode(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if tunneled {
+		if s.cfg.WorkspaceTunnels == nil {
+			return nil, v1.ErrWorkspaceNotReady
+		}
+		proxy := s.workspaceProxy("127.0.0.1:3773")
+		transport := newWorkspaceTransport()
+		transport.DisableKeepAlives = true
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			conn, err := s.cfg.WorkspaceTunnels.DialT3(ctx, id)
+			if err != nil {
+				return nil, fmt.Errorf("dial workspace tunnel: %w", err)
+			}
+			return conn, nil
+		}
+		proxy.Transport = transport
+		return proxy, nil
+	}
+	address, _, err := s.cfg.WorkspaceGateway.WorkspaceTarget(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace target: %w", err)
+	}
+	return s.workspaceProxy(address), nil
 }
 
 func workspaceUnauthorized() error {

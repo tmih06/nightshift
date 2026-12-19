@@ -20,6 +20,9 @@ func (*fakeProvider) Kind() string { return "fake" }
 
 func (f *fakeProvider) Create(_ context.Context, req Provision) (Instance, error) {
 	f.last = req
+	if item, ok := f.instances["fake-"+req.IdempotencyKey]; ok {
+		return item, nil
+	}
 	item := Instance{Lease: Lease{Provider: f.Kind(), AccountID: req.AccountID,
 		ExternalID: "fake-" + req.IdempotencyKey, State: "ready", Persistence: "filesystem",
 		Capabilities: Capabilities{PrivateAttach: true}}}

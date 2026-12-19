@@ -12,6 +12,7 @@ info:
     Conventions:
 
     * Every endpoint except `/v1/healthz` needs `Authorization: Bearer <token>`.
+      The outbound workspace tunnel takes a separate workspace-only token.
       The API's own token has full access. A `workers` token minted for one
       parent reaches only the run worker routes and `/v1/mcp`, and only for
       Workers of that parent.
@@ -618,6 +619,36 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Workspace"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/tunnel-token:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    put:
+      tags: [sessions]
+      summary: Enable or rotate a workspace agent's tunnel token.
+      operationId: rotateWorkspaceTunnelToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceTunnelRequest'}
+      responses:
+        '204':
+          description: Token registered; the old tunnel, if any, was closed.
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/workspace-sessions/{id}/tunnel:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    get:
+      tags: [sessions]
+      summary: Upgrade an outbound workspace agent connection to WebSocket.
+      description: Send the workspace tunnel token as bearer, not the API token.
+      operationId: connectWorkspaceTunnel
+      security:
+        - workspaceTunnelBearer: []
+      responses:
+        '101':
+          description: Authenticated binary WebSocket with multiplexed streams.
+        default: {$ref: '#/components/responses/Problem'}
   /v1/workspace-sessions/{id}/attach:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -1082,6 +1113,9 @@ components:
     bearer:
       type: http
       scheme: bearer
+    workspaceTunnelBearer:
+      type: http
+      scheme: bearer
   parameters:
     Include:
       name: include
@@ -1460,6 +1494,11 @@ components:
         workers: {type: integer}
         active: {type: integer, description: Workers whose runs have not ended.}
         createdAt: {type: string, format: date-time}
+    WorkspaceTunnelRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, writeOnly: true}
     SandboxAccountRequest:
       type: object
       required: [provider, name, credential]
