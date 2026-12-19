@@ -36,13 +36,14 @@ doesn't change the workspace pin. OpenCode stays on Auto.
 
 The workspace gets a signed proxy placeholder, not the upstream access
 token. A Codex HTTP 429 pauses AI requests to the pinned account until its
-cooldown expires; the workspace and its files remain open. The Workspace
-pool panel displays account cooldowns and active workspaces by their pin.
+cooldown expires; the workspace and its files remain open. Open **Settings**
+→ **General** to view account cooldowns and active workspaces under **AI
+accounts**, or connect sandbox accounts under **Sandbox providers**.
 **Allow failover** is off by default. Enable it only where your provider
 permits fallback to another connected account; it allows the proxy to use
 an eligible alternative without changing the workspace pin.
 
-Claude accounts remain visible in the pool panel; a Claude workspace runtime
+Claude accounts remain visible under **AI accounts**; a Claude workspace runtime
 and picker are deferred.
 
 After loading the T3 image and deploying nightshiftd, configure the public
