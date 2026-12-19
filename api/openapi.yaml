@@ -594,7 +594,7 @@ paths:
     delete:
       tags: [sessions]
       operationId: deleteRemoteWorkspace
-      summary: Delete an allocated remote workspace and its sandbox.
+      summary: Delete an allocated remote workspace or an unassigned local standby.
       responses:
         "204": {description: Workspace deleted.}
         default: {$ref: "#/components/responses/Problem"}
