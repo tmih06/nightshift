@@ -165,6 +165,22 @@ fail until the three agree.
 
 ## Provider-aware sandbox lifecycle
 
+Browser workspace identity and names live in a Nightshiftd SQLite registry,
+not on sandbox PVCs. The deployment mounts a dedicated registry volume; an
+out-of-cluster daemon can set `--workspace-db` to a persistent SQLite path.
+On first use, Nightshift transactionally imports existing workspace PVC
+records, retaining the URL IDs and allocation references. Do not delete the
+registry volume when replacing the daemon.
+
+`internal/services/sandbox` defines the provider contract and stores a lease
+separately from each workspace. The Kubernetes adapter still owns cold PVC
+creation, warm-pool adoption, pod checks, and the sandbox volume. The server
+resolves its attach endpoint by registered lease, not from a request target.
+Provider accounts are distinct from AI sign-ins. Their credentials are in a
+dedicated Kubernetes Secret scoped to Nightshiftd; the account API returns
+metadata only. Until a provider adapter can measure quota and usage, the
+account reports those metrics as unavailable, not zero.
+
 `nsh sbx` is the provider-aware lifecycle entrypoint. The contract lives in
 `internal/sandbox/provider`: each provider reports a picker descriptor,
 declares provider-specific create flags, probes whether its backend is

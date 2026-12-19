@@ -86,6 +86,7 @@ func run() error {
 }
 
 func registerConfigFlags(flags *flag.FlagSet, cfg *daemon.Config, hosts *hostList) {
+	flags.StringVar(&cfg.WorkspaceDB, "workspace-db", os.Getenv("NIGHTSHIFT_WORKSPACE_DB"), "SQLite path for workspace records; defaults to the user's Nightshift config directory")
 	flags.StringVar(&cfg.Listen, "listen", "127.0.0.1:7777", "address to serve on")
 	flags.StringVar(&cfg.TLSCert, "tls-cert", "", "TLS certificate, to serve HTTPS")
 	flags.StringVar(&cfg.TLSKey, "tls-key", "", "TLS key, to serve HTTPS")

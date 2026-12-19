@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"charm.land/log/v2"
@@ -20,6 +22,7 @@ import (
 	"github.com/tmih06/nightshift/internal/services/accounts"
 	"github.com/tmih06/nightshift/internal/services/cluster"
 	"github.com/tmih06/nightshift/internal/services/live"
+	"github.com/tmih06/nightshift/internal/services/sandbox"
 	"github.com/tmih06/nightshift/internal/services/server"
 )
 
@@ -47,6 +50,7 @@ type Config struct {
 	// NoAccounts leaves the accounts endpoints out.
 	NoAccounts      bool
 	WorkspaceOrigin string
+	WorkspaceDB     string
 	// Version is the build, for bug reports.
 	Version string
 }
@@ -54,11 +58,12 @@ type Config struct {
 // Daemon is a running server. It owns the listener, the goroutine serving it,
 // and everything the backend runs.
 type Daemon struct {
-	token   string
-	url     string
-	srv     *http.Server
-	backend *live.Backend
-	done    chan error
+	token    string
+	url      string
+	srv      *http.Server
+	backend  *live.Backend
+	registry *sandbox.Registry
+	done     chan error
 }
 
 // Start serves the API and returns once it is listening.
@@ -73,8 +78,40 @@ func Start(cfg Config) (*Daemon, error) {
 			return nil, err
 		}
 	}
+	registry, err := openWorkspaceRegistry(cfg.WorkspaceDB)
+	if err != nil {
+		return nil, err
+	}
 	backend := live.New(live.Options{Accounts: cfg.accounts()})
-	s, err := newServer(cfg, token, backend)
+	d, err := serve(cfg, token, backend, registry)
+	if err != nil {
+		return nil, errors.Join(err, registry.Close())
+	}
+	return d, nil
+}
+
+func openWorkspaceRegistry(path string) (*sandbox.Registry, error) {
+	if path == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, fmt.Errorf("locate workspace registry: %w", err)
+		}
+		state := filepath.Join(dir, "nightshift")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			return nil, fmt.Errorf("create workspace registry directory: %w", err)
+		}
+		path = filepath.Join(state, "workspaces.sqlite")
+	}
+	provider := cluster.NewWorkspaceProvider()
+	registry, err := sandbox.Open(path, provider, cluster.LocalSandboxAccount, provider.Sizes(), provider.LegacyWorkspaces)
+	if err != nil {
+		return nil, fmt.Errorf("start workspace registry: %w", err)
+	}
+	return registry, nil
+}
+
+func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry) (*Daemon, error) {
+	s, err := newServer(cfg, token, backend, registry)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +121,7 @@ func Start(cfg Config) (*Daemon, error) {
 		return nil, fmt.Errorf("listen on %s: %w", cfg.Listen, err)
 	}
 	scheme := "http"
-	d := &Daemon{token: token, backend: backend, done: make(chan error, 1)}
+	d := &Daemon{token: token, backend: backend, registry: registry, done: make(chan error, 1)}
 	d.srv = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	if cfg.TLSCert != "" {
 		scheme = "https"
@@ -107,14 +144,14 @@ func Start(cfg Config) (*Daemon, error) {
 	return d, nil
 }
 
-func newServer(cfg Config, token string, backend *live.Backend) (*server.Server, error) {
-	registry := cluster.NewWorkspaceRegistry()
+func newServer(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry) (*server.Server, error) {
 	s, err := server.New(server.Config{
 		Token: token, Hosts: cfg.Hosts, AnyHost: cfg.AnyHost, Version: cfg.Version,
 		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
 		Fleet:   backend.Fleet, Claims: backend.Claims, Checkouts: backend.Checkouts, Volumes: backend.Volumes,
 		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
 		Workspaces: registry, WorkspaceOrigin: cfg.WorkspaceOrigin, WorkspaceGateway: registry,
+		SandboxAccounts: cluster.SandboxAccounts{},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)
@@ -190,7 +227,7 @@ func (d *Daemon) Close(ctx context.Context) error {
 		err = errors.Join(fmt.Errorf("shut down: %w", err), d.srv.Close())
 	}
 	d.backend.Close(ctx)
-	return err
+	return errors.Join(err, d.registry.Close())
 }
 
 // NewToken makes a random bearer token.

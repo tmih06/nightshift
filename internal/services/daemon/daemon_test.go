@@ -52,7 +52,7 @@ func TestATokenIsMadeWhenNoneIsGiven(t *testing.T) {
 // The daemon answers only to its token, and says nothing of the cluster on
 // the liveness check.
 func TestADaemonServesOnlyWithItsToken(t *testing.T) {
-	d, err := Start(Config{Listen: "127.0.0.1:0", NoAccounts: true, Version: "test"})
+	d, err := Start(Config{Listen: "127.0.0.1:0", NoAccounts: true, Version: "test", WorkspaceDB: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,6 +51,7 @@ type Config struct {
 	Volumes          Volumes
 	Terminals        Terminals
 	Accounts         Accounts
+	SandboxAccounts  SandboxAccounts
 	Runs             Runs
 	Roles            Roles
 	Sessions         Sessions
@@ -145,7 +146,7 @@ func (s *Server) Routes() []string {
 
 func (s *Server) routes() []route {
 	var rs []route
-	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes()} {
+	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes(), s.sandboxAccountRoutes()} {
 		rs = append(rs, group...)
 	}
 	return rs

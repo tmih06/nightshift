@@ -17,37 +17,42 @@ import (
 // carries its body.
 func schemaTypes() map[string]reflect.Type {
 	return map[string]reflect.Type{
-		"Problem":            reflect.TypeFor[v1.Problem](),
-		"Info":               reflect.TypeFor[v1.Info](),
-		"Fleet":              reflect.TypeFor[v1.Fleet](),
-		"Pod":                reflect.TypeFor[v1.Pod](),
-		"Pool":               reflect.TypeFor[v1.Pool](),
-		"Harness":            reflect.TypeFor[v1.Harness](),
-		"HarnessModel":       reflect.TypeFor[v1.HarnessModel](),
-		"Logs":               reflect.TypeFor[v1.Logs](),
-		"ClaimRequest":       reflect.TypeFor[v1.ClaimRequest](),
-		"Claim":              reflect.TypeFor[v1.Claim](),
-		"Target":             reflect.TypeFor[v1.Target](),
-		"CheckoutRequest":    reflect.TypeFor[v1.CheckoutRequest](),
-		"Checkout":           reflect.TypeFor[v1.Checkout](),
-		"CheckoutEvent":      reflect.TypeFor[v1.CheckoutEvent](),
-		"RunSource":          reflect.TypeFor[v1.RunSource](),
-		"RunRequest":         reflect.TypeFor[v1.RunRequest](),
-		"RunProgress":        reflect.TypeFor[v1.RunProgress](),
-		"RunMessageRequest":  reflect.TypeFor[v1.RunMessageRequest](),
-		"RunMessage":         reflect.TypeFor[v1.RunMessage](),
-		"RunTranscript":      reflect.TypeFor[v1.RunTranscript](),
-		"RunDiff":            reflect.TypeFor[v1.RunDiff](),
-		"WorkerEvent":        reflect.TypeFor[v1.WorkerEvent](),
-		"LinkRequest":        reflect.TypeFor[v1.LinkRequest](),
-		"SessionThread":      reflect.TypeFor[v1.SessionThread](),
-		"ThreadParticipant":  reflect.TypeFor[v1.ThreadParticipant](),
-		"ThreadEntry":        reflect.TypeFor[v1.ThreadEntry](),
-		"ThreadUsage":        reflect.TypeFor[v1.ThreadUsage](),
-		"Session":            reflect.TypeFor[v1.Session](),
-		"Sessions":           reflect.TypeFor[v1.Sessions](),
-		"Workspace":          reflect.TypeFor[v1.Workspace](),
-		"WorkspaceRequest":   reflect.TypeFor[v1.WorkspaceRequest](),
+		"Problem":           reflect.TypeFor[v1.Problem](),
+		"Info":              reflect.TypeFor[v1.Info](),
+		"Fleet":             reflect.TypeFor[v1.Fleet](),
+		"Pod":               reflect.TypeFor[v1.Pod](),
+		"Pool":              reflect.TypeFor[v1.Pool](),
+		"Harness":           reflect.TypeFor[v1.Harness](),
+		"HarnessModel":      reflect.TypeFor[v1.HarnessModel](),
+		"Logs":              reflect.TypeFor[v1.Logs](),
+		"ClaimRequest":      reflect.TypeFor[v1.ClaimRequest](),
+		"Claim":             reflect.TypeFor[v1.Claim](),
+		"Target":            reflect.TypeFor[v1.Target](),
+		"CheckoutRequest":   reflect.TypeFor[v1.CheckoutRequest](),
+		"Checkout":          reflect.TypeFor[v1.Checkout](),
+		"CheckoutEvent":     reflect.TypeFor[v1.CheckoutEvent](),
+		"RunSource":         reflect.TypeFor[v1.RunSource](),
+		"RunRequest":        reflect.TypeFor[v1.RunRequest](),
+		"RunProgress":       reflect.TypeFor[v1.RunProgress](),
+		"RunMessageRequest": reflect.TypeFor[v1.RunMessageRequest](),
+		"RunMessage":        reflect.TypeFor[v1.RunMessage](),
+		"RunTranscript":     reflect.TypeFor[v1.RunTranscript](),
+		"RunDiff":           reflect.TypeFor[v1.RunDiff](),
+		"WorkerEvent":       reflect.TypeFor[v1.WorkerEvent](),
+		"LinkRequest":       reflect.TypeFor[v1.LinkRequest](),
+		"SessionThread":     reflect.TypeFor[v1.SessionThread](),
+		"ThreadParticipant": reflect.TypeFor[v1.ThreadParticipant](),
+		"ThreadEntry":       reflect.TypeFor[v1.ThreadEntry](),
+		"ThreadUsage":       reflect.TypeFor[v1.ThreadUsage](),
+		"Session":           reflect.TypeFor[v1.Session](),
+		"Sessions":          reflect.TypeFor[v1.Sessions](),
+		"Workspace":         reflect.TypeFor[v1.Workspace](),
+		"WorkspaceRequest":  reflect.TypeFor[v1.WorkspaceRequest](),
+
+		"SandboxAccount":        reflect.TypeFor[v1.SandboxAccount](),
+		"SandboxAccountRequest": reflect.TypeFor[v1.SandboxAccountRequest](),
+		"SandboxAccountUsage":   reflect.TypeFor[v1.SandboxAccountUsage](),
+
 		"WorkspaceSize":      reflect.TypeFor[v1.WorkspaceSize](),
 		"Workspaces":         reflect.TypeFor[v1.Workspaces](),
 		"WorkspaceRename":    reflect.TypeFor[v1.WorkspaceRename](),
@@ -291,21 +296,51 @@ func TestEveryOperationIsDocumented(t *testing.T) {
 var credentialName = regexp.MustCompile(`(?i)(token|secret|password|passwd|credential|apikey|managementkey|privatekey|refresh_?token)`)
 
 // TestNoCredentialFields keeps the contract's promise that no response carries
-// a credential: no wire type may have a field named like one.
+// a credential: credential fields must be write-only and absent from responses.
 func TestNoCredentialFields(t *testing.T) {
+	spec := loadSpec(t)
+	schemas := dig(spec, "components", "schemas")
 	for name, typ := range schemaTypes() {
 		for field := range jsonFields(typ) {
-			if credentialName.MatchString(field) {
+			if credentialName.MatchString(field) && dig(asObject(schemas[name]), "properties", field)["writeOnly"] != true {
 				t.Errorf("%s.%s looks like a credential. The API never returns one.", name, field)
 			}
 		}
 	}
-	spec := loadSpec(t)
-	for name, s := range dig(spec, "components", "schemas") {
-		for prop := range dig(asObject(s), "properties") {
-			if credentialName.MatchString(prop) {
+	for name, s := range schemas {
+		for prop, schema := range dig(asObject(s), "properties") {
+			if credentialName.MatchString(prop) && asObject(schema)["writeOnly"] != true {
 				t.Errorf("schema %s.%s looks like a credential. The API never returns one.", name, prop)
 			}
+		}
+	}
+	for path, item := range dig(spec, "paths") {
+		for method, op := range asObject(item) {
+			for status, resp := range dig(asObject(op), "responses") {
+				checkCredentialResponse(t, spec, asObject(resp), path+" "+method+" "+status, map[string]bool{})
+			}
+		}
+	}
+}
+
+func checkCredentialResponse(t *testing.T, spec, node object, where string, seen map[string]bool) {
+	t.Helper()
+	if ref, ok := node["$ref"].(string); ok && !seen[ref] {
+		seen[ref] = true
+		checkCredentialResponse(t, spec, dig(spec, strings.Split(strings.TrimPrefix(ref, "#/"), "/")...), where, seen)
+	}
+	for prop := range dig(node, "properties") {
+		if credentialName.MatchString(prop) {
+			t.Errorf("%s: response contains credential field %s", where, prop)
+		}
+	}
+	for _, value := range node {
+		if children, ok := value.([]any); ok {
+			for _, child := range children {
+				checkCredentialResponse(t, spec, asObject(child), where, seen)
+			}
+		} else if child := asObject(value); child != nil {
+			checkCredentialResponse(t, spec, child, where, seen)
 		}
 	}
 }

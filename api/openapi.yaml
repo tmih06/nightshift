@@ -474,6 +474,64 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunTranscript"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/sandbox-provider-accounts:
+    get:
+      tags: [accounts]
+      summary: List sandbox provider accounts.
+      operationId: listSandboxAccounts
+      responses:
+        '200':
+          description: Connected sandbox provider accounts, without credentials.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SandboxAccount'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [accounts]
+      summary: Store a sandbox provider account.
+      operationId: addSandboxAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SandboxAccountRequest'}
+      responses:
+        '201':
+          description: Stored account. Credentials are never returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxAccount'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /v1/sandbox-provider-accounts/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    delete:
+      tags: [accounts]
+      summary: Remove a sandbox provider account.
+      operationId: removeSandboxAccount
+      responses:
+        '204':
+          description: Connection removed.
+        default: {$ref: '#/components/responses/Problem'}
+
+  /v1/sandbox-provider-accounts/{id}/usage:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    get:
+      tags: [accounts]
+      summary: Read sandbox provider account quota and usage.
+      operationId: getSandboxAccountUsage
+      responses:
+        '200':
+          description: Provider quota and usage; unavailable is not zero usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxAccountUsage'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /v1/workspace-sessions:
     get:
       tags: [sessions]
@@ -1402,6 +1460,35 @@ components:
         workers: {type: integer}
         active: {type: integer, description: Workers whose runs have not ended.}
         createdAt: {type: string, format: date-time}
+    SandboxAccountRequest:
+      type: object
+      required: [provider, name, credential]
+      properties:
+        provider: {type: string}
+        name: {type: string}
+        credential: {type: string, writeOnly: true}
+    SandboxAccount:
+      type: object
+      required: [id, provider, name]
+      properties:
+        id: {type: string}
+        provider: {type: string}
+        name: {type: string}
+    SandboxAccountUsage:
+      type: object
+      required: [available, meters]
+      properties:
+        available: {type: boolean}
+        meters:
+          type: array
+          items:
+            type: object
+            required: [name, unit, used]
+            properties:
+              name: {type: string}
+              unit: {type: string}
+              used: {type: number}
+              limit: {type: number}
     WorkspaceRequest:
       type: object
       required: [name, repo, ref, size, agent, model]
