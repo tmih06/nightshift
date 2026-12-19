@@ -117,7 +117,11 @@ func TestTheServicesHaveLeastPrivilege(t *testing.T) {
 				workerTokenRule := o.Metadata.Namespace == "nightshift" &&
 					slices.Equal(r.ResourceNames, []string{"worker-link-tokens"}) &&
 					slices.Equal(r.Verbs, []string{"get", "patch"})
-				if !workerTokenRule && (len(r.ResourceNames) == 0 || !slices.Equal(r.Verbs, []string{"get"})) {
+				accountRule := o.Kind == "Role" && o.Metadata.Namespace == "nightshift" &&
+					slices.Equal(r.Resources, []string{"secrets"}) &&
+					slices.Equal(r.ResourceNames, []string{"nightshift-sandbox-accounts"}) &&
+					slices.Equal(r.Verbs, []string{"get", "patch"})
+				if !workerTokenRule && !accountRule && (len(r.ResourceNames) == 0 || !slices.Equal(r.Verbs, []string{"get"})) {
 					t.Errorf("%s: a secret may be read by name only, and only read: %+v", o, r)
 				}
 			}

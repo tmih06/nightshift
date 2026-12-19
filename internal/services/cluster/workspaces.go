@@ -160,6 +160,10 @@ func (r *WorkspaceRegistry) CreateWorkspace(ctx context.Context, spec v1.Workspa
 	var suffix [12]byte
 	rand.Read(suffix[:])
 	id := workspacePrefix + hex.EncodeToString(suffix[:])
+	return r.createWorkspaceAllocation(ctx, id, spec)
+}
+
+func (r *WorkspaceRegistry) createWorkspaceAllocation(ctx context.Context, id string, spec v1.WorkspaceRequest) (v1.Workspace, error) {
 	now := time.Now().UTC()
 	pool, err := r.workspaceWarmPool(ctx, spec.Size)
 	if err != nil {
