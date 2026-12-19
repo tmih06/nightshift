@@ -140,6 +140,11 @@ func (r *Registry) startRemoteRuntime(ctx context.Context, item record, boot Boo
 	return nil
 }
 
+func (boot Bootstrap) Configured() bool {
+	sum, err := hex.DecodeString(boot.BundleSHA256)
+	return err == nil && len(sum) == 32 && remoteHTTPS(boot.TunnelOrigin, true) && remoteHTTPS(boot.BundleURL, false)
+}
+
 func remoteHTTPS(value string, origin bool) bool {
 	u, err := url.Parse(value)
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == "" &&

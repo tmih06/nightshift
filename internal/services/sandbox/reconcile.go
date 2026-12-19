@@ -34,7 +34,7 @@ func (r *Registry) finishCreate(ctx context.Context, item record, instance Insta
 	if lease.Provider != item.Instance.Lease.Provider || lease.AccountID != item.Intent.AccountID || lease.ExternalID == "" {
 		return v1.Workspace{}, errors.New("provider returned a lease that does not match the workspace intent")
 	}
-	item.Instance = instance
+	item.observe(instance)
 	item.Intent = nil
 	return r.save(ctx, item)
 }

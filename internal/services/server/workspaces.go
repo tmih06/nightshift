@@ -146,6 +146,8 @@ func writeWorkspace(w http.ResponseWriter, status int, out v1.Workspace, err err
 		return notFound(err.Error())
 	case errors.Is(err, v1.ErrWorkspaceStopping):
 		return &apiError{status: http.StatusConflict, code: v1.CodeConflict, detail: err.Error()}
+	case errors.Is(err, v1.ErrSandboxCapacity):
+		return &apiError{status: http.StatusServiceUnavailable, code: v1.CodeUnavailable, detail: err.Error()}
 	case errors.Is(err, v1.ErrWorkspaceNotReady):
 		return workspaceUnavailable()
 	case err != nil:

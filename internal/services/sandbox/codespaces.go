@@ -217,8 +217,16 @@ func (p *Codespaces) Usage(ctx context.Context, account string) (v1.SandboxAccou
 	}
 	billing := p.billingUsage(ctx)
 	meters := make([]v1.SandboxMeter, 1, 1+len(billing))
-	meters[0] = v1.SandboxMeter{Name: "codespaces", Unit: "count", Used: float64(len(rows))}
-	return v1.SandboxAccountUsage{Available: true, Meters: append(meters, billing...)}, nil
+	meters[0] = v1.SandboxMeter{Name: "codespaces", Unit: meterCount, Used: float64(len(rows))}
+	active := 0
+	for i := range rows {
+		switch rows[i].Lease.State {
+		case stateStopped, stateFailed:
+		default:
+			active++
+		}
+	}
+	return v1.SandboxAccountUsage{Available: true, Active: &active, Meters: append(meters, billing...)}, nil
 }
 
 func (p *Codespaces) billingUsage(ctx context.Context) []v1.SandboxMeter {

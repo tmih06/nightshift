@@ -28,7 +28,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-account=$(jq -cn --arg p "$provider" '{provider:$p,name:"Remote Smoke",credential:env.NIGHTSHIFT_SANDBOX_KEY}' |
+account=$(jq -cn --arg p "$provider" '{provider:$p,name:"Remote Smoke",credential:env.NIGHTSHIFT_SANDBOX_KEY,
+    policy:{paidFallback:(env.NIGHTSHIFT_SMOKE_ALLOW_PAID == "1")}}' |
   api POST sandbox-provider-accounts --data-binary @- | jq -er '.id')
 created=$(jq -cn --arg account "$account" --arg repo "$repo" --arg ref "$ref" \
   '{name:"Remote Smoke", sandboxAccountId:$account, repo:$repo, ref:$ref, size:"Small", agent:"opencode", model:"opencode/muse-ember-1.1-free"}' |

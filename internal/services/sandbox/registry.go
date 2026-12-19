@@ -16,18 +16,25 @@ import (
 
 type Registry struct {
 	store
-	migration sync.Mutex
-	mu        sync.Mutex
-	remoteMu  sync.Mutex
-	p         Provider
-	account   string
-	sizes     []v1.WorkspaceSize
-	legacy    func(context.Context) ([]LegacyWorkspace, error)
-	resolve   func(context.Context, string) (Provider, error)
+	migration     sync.Mutex
+	mu            sync.Mutex
+	remoteMu      sync.Mutex
+	p             Provider
+	account       string
+	sizes         []v1.WorkspaceSize
+	legacy        func(context.Context) ([]LegacyWorkspace, error)
+	resolve       func(context.Context, string) (Provider, error)
+	accounts      func(context.Context) ([]v1.SandboxAccount, error)
+	remoteEnabled bool
 }
 
 func (r *Registry) SetProviderResolver(resolve func(context.Context, string) (Provider, error)) {
 	r.resolve = resolve
+}
+
+func (r *Registry) SetSchedulingAccounts(list func(context.Context) ([]v1.SandboxAccount, error), remoteEnabled bool) {
+	r.accounts = list
+	r.remoteEnabled = remoteEnabled
 }
 
 func (r *Registry) providerFor(ctx context.Context, account string) (Provider, error) {
@@ -97,21 +104,17 @@ func (r *Registry) CreateWorkspace(ctx context.Context, spec v1.WorkspaceRequest
 		return v1.Workspace{}, err
 	}
 	spec.Name = strings.TrimSpace(spec.Name)
-	account := spec.SandboxAccountID
-	if account == "" {
-		account = r.account
-	}
-	p, err := r.providerFor(ctx, account)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, account, decision, err := r.schedule(ctx, spec)
 	if err != nil {
 		return v1.Workspace{}, err
 	}
 	item := record{
 		ID: workspaceKey(), Spec: spec, CreatedAt: time.Now().UTC(),
 		Intent:   &Provision{AccountID: account, IdempotencyKey: workspaceKey(), Spec: spec},
-		Instance: Instance{Lease: Lease{Provider: p.Kind(), AccountID: account}},
+		Instance: Instance{Lease: Lease{Provider: p.Kind(), AccountID: account, Decision: decision}},
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if err := saveRecord(ctx, r.db, item); err != nil {
 		return v1.Workspace{}, err
 	}
@@ -126,8 +129,15 @@ func (r *Registry) save(ctx context.Context, item record) (v1.Workspace, error) 
 }
 
 func (item record) view() v1.Workspace {
+	lease := item.Instance.Lease
 	return v1.Workspace{ID: item.ID, Spec: item.Spec, CreatedAt: item.CreatedAt,
-		Status: item.Instance.Lease.State, Resources: item.Instance.Resources}
+		Status: lease.State, Resources: item.Instance.Resources,
+		SandboxProvider: lease.Provider, SandboxAccountID: lease.AccountID, SandboxDecision: lease.Decision}
+}
+
+func (item *record) observe(instance Instance) {
+	instance.Lease.Decision = item.Instance.Lease.Decision
+	item.Instance = instance
 }
 
 func (r *Registry) Workspaces(ctx context.Context) (v1.Workspaces, error) {
@@ -155,7 +165,7 @@ func (r *Registry) Workspaces(ctx context.Context) (v1.Workspaces, error) {
 		if lease.AccountID != r.account {
 			item.Instance.Lease.State = r.remoteWorkspaceState(ctx, lease)
 		} else if instance, ok := current[lease.ExternalID]; ok && lease.Provider == r.p.Kind() {
-			item.Instance = instance
+			item.observe(instance)
 		} else {
 			item.Instance.Lease.State = stateFailed
 		}
@@ -205,7 +215,7 @@ func (r *Registry) Workspace(ctx context.Context, id string) (v1.Workspace, erro
 	if err != nil {
 		return v1.Workspace{}, fmt.Errorf("inspect workspace sandbox: %w", err)
 	}
-	item.Instance = instance
+	item.observe(instance)
 	return item.view(), nil
 }
 
@@ -241,7 +251,7 @@ func (r *Registry) changeState(ctx context.Context, id string, operation func(Pr
 		instance, err := operation(p, ctx, item.Instance.Lease)
 		if err == nil {
 			instance.Lease.Tunnel = item.Instance.Lease.Tunnel
-			item.Instance = instance
+			item.observe(instance)
 		}
 		return err
 	})

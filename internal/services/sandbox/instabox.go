@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -32,10 +33,19 @@ type StartLimits struct {
 func (l *StartLimits) take(account string, now time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	times := l.recent[account]
+	day, available := instaStartWindowBudget(times, now)
+	if !available {
+		return errors.New("InstaBox account start budget exhausted; wait before retrying")
+	}
 	if l.recent == nil {
 		l.recent = make(map[string][]time.Time)
 	}
-	times := l.recent[account]
+	l.recent[account] = append(times[len(times)-day:], now)
+	return nil
+}
+
+func instaStartWindowBudget(times []time.Time, now time.Time) (int, bool) {
 	minute, hour, day := 0, 0, 0
 	for _, t := range times {
 		age := now.Sub(t)
@@ -49,16 +59,18 @@ func (l *StartLimits) take(account string, now time.Time) error {
 			day++
 		}
 	}
-	times = times[len(times)-day:]
-	if minute >= 3 || hour >= 50 || day >= 100 {
-		return errors.New("InstaBox account start budget exhausted; wait before retrying")
-	}
-	l.recent[account] = append(times, now)
-	return nil
+	return day, minute < 3 && hour < 50 && day < 100
 }
 
 func NewInstaBox(token string, limits *StartLimits) *InstaBox {
 	return &InstaBox{http: providerHTTP("https://api.instabox.sh", token), starts: limits}
+}
+
+func (p *InstaBox) CanStart(account string) bool {
+	p.starts.mu.Lock()
+	defer p.starts.mu.Unlock()
+	_, available := instaStartWindowBudget(p.starts.recent[account], time.Now())
+	return available
 }
 
 func (*InstaBox) Kind() string { return InstaBoxKind }
@@ -293,18 +305,54 @@ func (p *InstaBox) Usage(ctx context.Context, _ string) (v1.SandboxAccountUsage,
 	var out struct {
 		Machines float64 `json:"machines"`
 		Stored   float64 `json:"storedBytes"`
-		Limits   struct {
-			Machines *float64 `json:"maxMachines"`
-			Storage  *float64 `json:"maxStoredGiB"`
+		Org      struct {
+			Tier string `json:"tier"`
+		} `json:"org"`
+		Cost struct {
+			Amount  *float64 `json:"costUSD"`
+			Running *int     `json:"running"`
+			Starts  struct {
+				Windows []instaStartWindow `json:"windows"`
+			} `json:"starts"`
+		} `json:"cost"`
+		Limits struct {
+			Machines  *float64 `json:"maxMachines"`
+			Storage   *float64 `json:"maxStoredGiB"`
+			Unlimited []string `json:"unlimited"`
 		} `json:"limits"`
 	}
 	if err := p.http.do(ctx, remoteRequest{method: http.MethodGet, path: "/v1/usage"}, &out); err != nil {
 		return v1.SandboxAccountUsage{}, err
 	}
-	return v1.SandboxAccountUsage{Available: true, Meters: []v1.SandboxMeter{
-		{Name: "sandboxes", Unit: "count", Used: out.Machines, Limit: out.Limits.Machines},
+	if slices.Contains(out.Limits.Unlimited, "maxMachines") {
+		out.Limits.Machines = nil
+	}
+	if slices.Contains(out.Limits.Unlimited, "maxStoredGiB") {
+		out.Limits.Storage = nil
+	}
+	usage := v1.SandboxAccountUsage{Available: true, Active: out.Cost.Running, MonthlyCostUSD: out.Cost.Amount, Meters: []v1.SandboxMeter{
+		{Name: "sandboxes", Unit: meterCount, Used: out.Machines, Limit: out.Limits.Machines},
 		{Name: "storage", Unit: "GiB", Used: out.Stored / (1 << 30), Limit: out.Limits.Storage},
-	}}, nil
+	}}
+	switch out.Org.Tier {
+	case costFree:
+		usage.Cost = costFree
+	case "pro", "builder", "team", "enterprise":
+		usage.Cost = costPaid
+	}
+	for i := range out.Cost.Starts.Windows {
+		window := &out.Cost.Starts.Windows[i]
+		usage.Meters = append(usage.Meters, v1.SandboxMeter{Name: "starts/" + window.Name, Unit: meterCount,
+			Used: window.Used, Limit: window.Limit, ResetAt: window.ResetAt})
+	}
+	return usage, nil
+}
+
+type instaStartWindow struct {
+	Name    string     `json:"window"`
+	Used    float64    `json:"used"`
+	Limit   *float64   `json:"max"`
+	ResetAt *time.Time `json:"freesAt"`
 }
 
 func (p *InstaBox) Exec(ctx context.Context, lease Lease, generation string, stdin []byte, argv ...string) ([]byte, error) {
