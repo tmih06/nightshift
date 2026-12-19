@@ -26,6 +26,7 @@ type Registry struct {
 	resolve       func(context.Context, string) (Provider, error)
 	accounts      func(context.Context) ([]v1.SandboxAccount, error)
 	remoteEnabled bool
+	codexLogin    CodexLogin
 }
 
 func (r *Registry) SetProviderResolver(resolve func(context.Context, string) (Provider, error)) {
@@ -110,6 +111,14 @@ func (r *Registry) CreateWorkspace(ctx context.Context, spec v1.WorkspaceRequest
 	spec.Name = strings.TrimSpace(spec.Name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	id := workspaceKey()
+	if err := r.resolveCodexAccount(ctx, id, &spec); err != nil {
+		return v1.Workspace{}, err
+	}
+	return r.createWorkspace(ctx, id, spec)
+}
+
+func (r *Registry) createWorkspace(ctx context.Context, id string, spec v1.WorkspaceRequest) (v1.Workspace, error) {
 	if spec.Standby && spec.SandboxAccountID == "" {
 		return v1.Workspace{}, fmt.Errorf("%w: choose an explicit standby account", v1.ErrInvalidWorkspace)
 	}
@@ -126,7 +135,7 @@ func (r *Registry) CreateWorkspace(ctx context.Context, spec v1.WorkspaceRequest
 	provisionSpec := spec
 	provisionSpec.Standby = false
 	item := record{
-		ID: workspaceKey(), Spec: spec, CreatedAt: time.Now().UTC(),
+		ID: id, Spec: spec, CreatedAt: time.Now().UTC(),
 		Intent:   &Provision{AccountID: account, IdempotencyKey: workspaceKey(), Spec: provisionSpec},
 		Instance: Instance{Lease: Lease{Provider: p.Kind(), AccountID: account, Decision: decision}},
 	}

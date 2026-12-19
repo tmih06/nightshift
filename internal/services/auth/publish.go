@@ -55,10 +55,11 @@ func Chain(accounts []Account, provider string, configured []string) []string {
 // poolEntry is one account of an egress secret's fallback chain, as the proxy
 // reads POOL_<secret>.
 type poolEntry struct {
-	Name      string            `json:"name"`
-	Label     string            `json:"label"`
-	Token     string            `json:"token"`
-	Companion map[string]string `json:"companion,omitempty"`
+	AllowFailover bool              `json:"allowFailover,omitempty"`
+	Name          string            `json:"name"`
+	Label         string            `json:"label"`
+	Token         string            `json:"token"`
+	Companion     map[string]string `json:"companion,omitempty"`
 }
 
 // plan is everything one publish writes.
@@ -106,7 +107,8 @@ func (p *plan) planProvider(prov providers.Provider, st *State, byName map[strin
 	entries := make([]poolEntry, 0, len(chain))
 	for _, name := range chain {
 		a := byName[name]
-		entries = append(entries, poolEntry{Name: a.Name, Label: a.Label(), Token: a.Credential.Access, Companion: prov.Companions(a.Credential)})
+		entries = append(entries, poolEntry{Name: a.Name, Label: a.Label(), Token: a.Credential.Access,
+			Companion: prov.Companions(a.Credential), AllowFailover: a.AllowFailover})
 	}
 	pool, err := json.Marshal(entries)
 	if err != nil {

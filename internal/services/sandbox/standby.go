@@ -44,6 +44,7 @@ func matchesStandby(item *record, spec v1.WorkspaceRequest) bool {
 	standby := item.Spec
 	return standby.Standby && standby.Size == spec.Size && standby.Repo == spec.Repo &&
 		standby.Ref == spec.Ref && standby.Agent == spec.Agent && standby.Model == spec.Model &&
+		standby.AIAccountID == spec.AIAccountID &&
 		(spec.SandboxAccountID == "" || spec.SandboxAccountID == item.Instance.Lease.AccountID)
 }
 

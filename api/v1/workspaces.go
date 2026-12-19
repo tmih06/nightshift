@@ -21,6 +21,7 @@ type WorkspaceRequest struct {
 	Agent            string `json:"agent"`
 	Model            string `json:"model"`
 	SandboxAccountID string `json:"sandboxAccountId,omitempty"`
+	AIAccountID      string `json:"aiAccountId,omitempty"`
 	Standby          bool   `json:"standby,omitempty"`
 }
 

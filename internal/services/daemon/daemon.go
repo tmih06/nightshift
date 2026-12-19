@@ -90,8 +90,16 @@ func Start(cfg Config) (*Daemon, error) {
 	}
 	registry.SetProviderResolver(remoteProviders())
 	registry.SetSchedulingAccounts((cluster.SandboxAccounts{}).SandboxAccounts, workspaceBootstrap(cfg).Configured())
+	accountService := cfg.accounts()
+	if accountService != nil && cfg.ProxyURL != "" {
+		registry.SetCodexLogin(workspaceCodexLogin(cfg.ProxyURL, accountService.CodexWorkspaceLogin))
+	}
 	reconcileWorkspaces(registry)
-	backend := live.New(live.Options{Accounts: cfg.accounts()})
+	options := live.Options{}
+	if accountService != nil {
+		options.Accounts = accountService
+	}
+	backend := live.New(options)
 	d, err := serve(cfg, token, backend, registry)
 	if err != nil {
 		return nil, errors.Join(err, registry.Close())
@@ -188,7 +196,7 @@ func accountsOf(b *live.Backend) server.Accounts {
 	return b.Accounts
 }
 
-func (c Config) accounts() accounts.Service {
+func (c Config) accounts() *accounts.Live {
 	if c.NoAccounts {
 		return nil
 	}

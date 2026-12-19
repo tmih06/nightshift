@@ -147,6 +147,23 @@ func (ps *poolState) activeCooldownLocked(secret string, acct resolvedAccount) *
 	return cd
 }
 
+func (ps *poolState) rateLimitWait(secret string, account resolvedAccount) time.Duration {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	cooldown := ps.activeCooldownLocked(secret, account)
+	if cooldown != nil && cooldown.status == http.StatusTooManyRequests {
+		return cooldown.until.Sub(ps.now())
+	}
+	return 0
+}
+
+func (ps *poolState) isCooling(secret string, account resolvedAccount) bool {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	cooldown := ps.activeCooldownLocked(secret, account)
+	return cooldown != nil && cooldown.until.After(ps.now())
+}
+
 func (ps *poolState) markSuccess(secret string, acct resolvedAccount) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()

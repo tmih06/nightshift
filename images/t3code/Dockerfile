@@ -23,7 +23,8 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,from=agents,target=/opt/nightshift-agent \
-    bash /opt/nightshift-agent/agent.sh install opencode 1.18.23
+    bash /opt/nightshift-agent/agent.sh install opencode 1.18.23 \
+    && bash /opt/nightshift-agent/agent.sh install codex 0.179.0
 COPY --from=build /opt/t3code/node_modules /opt/t3code/node_modules
 COPY --from=build /opt/t3code/apps/server/node_modules /opt/t3code/apps/server/node_modules
 COPY --from=build /opt/t3code/apps/server/dist /opt/t3code/apps/server/dist

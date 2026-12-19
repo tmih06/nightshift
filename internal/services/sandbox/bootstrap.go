@@ -25,6 +25,7 @@ repo=$5
 ref=$6
 kind=$7
 IFS= read -r token
+IFS= read -r auth || true
 mkdir -p "$root"
 exec 9>"$root/bootstrap.lock"
 flock -x 9
@@ -52,10 +53,17 @@ fi
 printf '%s\n' "$token" > "$root/token.next"
 mv "$root/token.next" "$root/token"
 . "$root/runtime/env.sh"
+if [ -n "$auth" ]; then
+  test -n "$CODEX_HOME"
+  command -v codex >/dev/null
+  mkdir -p "$CODEX_HOME"
+  printf '%s\n' "$auth" > "$CODEX_HOME/auth.json.next"
+  mv "$CODEX_HOME/auth.json.next" "$CODEX_HOME/auth.json"
+fi
 mkdir -p "$T3CODE_HOME/userdata"
 settings="$T3CODE_HOME/userdata/settings.json"
 if [ ! -f "$settings" ]; then
-  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}}}}' > "$settings"
+  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}},"codex":{"driver":"codex","enabled":true,"config":{}}}}' > "$settings"
 fi
 cd "$root/project"
 if ! curl -s --noproxy '*' --max-time 2 http://127.0.0.1:3773/ -o /dev/null; then
@@ -100,12 +108,8 @@ func (r *Registry) BootstrapWorkspace(ctx context.Context, id string, boot Boots
 }
 
 func (r *Registry) startRemoteRuntime(ctx context.Context, item record, boot Bootstrap) error {
-	if !remoteHTTPS(boot.TunnelOrigin, true) || !remoteHTTPS(boot.BundleURL, false) {
-		return errors.New("remote workspaces require a public HTTPS tunnel origin and bundle URL")
-	}
-	sum, err := hex.DecodeString(boot.BundleSHA256)
-	if err != nil || len(sum) != 32 {
-		return errors.New("remote workspaces require a SHA-256 bundle digest")
+	if err := validateRemoteBundle(boot); err != nil {
+		return err
 	}
 	p, err := r.providerForLease(ctx, item.Instance.Lease)
 	if err != nil {
@@ -118,15 +122,16 @@ func (r *Registry) startRemoteRuntime(ctx context.Context, item record, boot Boo
 	if _, err := p.Attach(ctx, result.Lease); err != nil {
 		return fmt.Errorf("check remote runtime target: %w", err)
 	}
-	var raw [32]byte
-	rand.Read(raw[:])
-	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	token, input, err := r.remoteRuntimeInput(ctx, item)
+	if err != nil {
+		return err
+	}
 	if err := boot.Rotate(item.ID, token); err != nil {
 		return err
 	}
 	tunnelURL := "wss://" + strings.TrimPrefix(boot.TunnelOrigin, "https://") + "/v1/workspace-sessions/" + item.ID + "/tunnel"
 	root := remoteRoot(result.Lease, item.ID)
-	_, err = p.Exec(ctx, result.Lease, "", []byte(token+"\n"), "bash", "-c", remoteBundleSetup, "nightshift",
+	_, err = p.Exec(ctx, result.Lease, "", input, "bash", "-c", remoteBundleSetup, "nightshift",
 		root, boot.BundleURL, boot.BundleSHA256, tunnelURL, item.Spec.Repo, item.Spec.Ref, p.Kind())
 	if err != nil {
 		boot.Revoke(item.ID)
@@ -138,6 +143,32 @@ func (r *Registry) startRemoteRuntime(ctx context.Context, item record, boot Boo
 		}
 	}
 	return nil
+}
+
+func validateRemoteBundle(boot Bootstrap) error {
+	if !remoteHTTPS(boot.TunnelOrigin, true) || !remoteHTTPS(boot.BundleURL, false) {
+		return errors.New("remote workspaces require a public HTTPS tunnel origin and bundle URL")
+	}
+	sum, err := hex.DecodeString(boot.BundleSHA256)
+	if err != nil || len(sum) != 32 {
+		return errors.New("remote workspaces require a SHA-256 bundle digest")
+	}
+	return nil
+}
+
+func (r *Registry) remoteRuntimeInput(ctx context.Context, item record) (token string, input []byte, err error) {
+	var raw [32]byte
+	rand.Read(raw[:])
+	token = base64.RawURLEncoding.EncodeToString(raw[:])
+	input = []byte(token + "\n")
+	if item.Spec.Agent == codexAgent {
+		_, login, err := r.codexLogin(ctx, item.ID, item.Spec.AIAccountID)
+		if err != nil {
+			return "", nil, err
+		}
+		input = append(append(input, login...), '\n')
+	}
+	return token, input, nil
 }
 
 func (boot Bootstrap) Configured() bool {

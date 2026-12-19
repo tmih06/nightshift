@@ -43,6 +43,9 @@ func (r *Registry) WorkspacePair(ctx context.Context, id, generation string) (st
 	if err != nil {
 		return "", err
 	}
+	if err := r.prepareCodexAccount(ctx, item, p, generation); err != nil {
+		return "", err
+	}
 	return Pair(ctx, p.Exec, item.Instance.Lease, generation)
 }
 
@@ -76,6 +79,9 @@ func (r *Registry) WorkspaceThread(ctx context.Context, id, prompt string) (v1.W
 	}
 	if item.Instance.Lease.AccountID != r.account {
 		return StartThread(ctx, remoteT3Exec(p.Exec, remoteRoot(item.Instance.Lease, id)), item.Instance.Lease, item.Spec, prompt)
+	}
+	if err := r.prepareCodexAccount(ctx, item, p, ""); err != nil {
+		return v1.WorkspaceThread{}, err
 	}
 	return StartThread(ctx, p.Exec, item.Instance.Lease, item.Spec, prompt)
 }

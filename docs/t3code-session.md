@@ -9,7 +9,7 @@ environment; reopening reconnects it without deleting the thread history.
 To create a session, choose the repository and optional ref from the
 composer's repository chip, choose a sandbox size, and send the first message.
 The API supports public GitHub repositories and a ref (or the default
-branch), OpenCode Ember 1.1 Free, and Small (1 CPU, 8 GiB) and Medium
+branch), OpenCode Ember 1.1 Free or Codex GPT-6 Luna, and Small (1 CPU, 8 GiB) and Medium
 (2 CPU, 12 GiB) limits. Load the local T3 image into kind before creating
 sessions.
 
@@ -27,6 +27,23 @@ permanent removal, delete the SandboxClaim (named after the session ID);
 Kubernetes also deletes that sandbox and its PVC.
 
 ## Browser sessions
+
+Connect Codex accounts through Nightshift-auth before choosing Codex in the
+composer. **AI account → Auto** pins the published primary account when you
+create the workspace; choosing a name pins that account instead. The choice
+is independent of the sandbox provider, and changing the primary later
+doesn't change the workspace pin. OpenCode stays on Auto.
+
+The workspace gets a signed proxy placeholder, not the upstream access
+token. A Codex HTTP 429 pauses AI requests to the pinned account until its
+cooldown expires; the workspace and its files remain open. The Workspace
+pool panel displays account cooldowns and active workspaces by their pin.
+**Allow failover** is off by default. Enable it only where your provider
+permits fallback to another connected account; it allows the proxy to use
+an eligible alternative without changing the workspace pin.
+
+Claude accounts remain visible in the pool panel; a Claude workspace runtime
+and picker are deferred.
 
 After loading the T3 image and deploying nightshiftd, configure the public
 browser origin and forward the service on kind:

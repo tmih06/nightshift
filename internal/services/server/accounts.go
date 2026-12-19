@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -148,8 +149,19 @@ func (s *Server) patchAccount(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &p); err != nil {
 		return err
 	}
+	if p.AllowFailover != nil {
+		return s.acct(w, func(a Accounts) error {
+			patcher, ok := a.(interface {
+				PatchAccount(context.Context, string, v1.AccountPatch) error
+			})
+			if !ok {
+				return notFound("account failover settings are not enabled")
+			}
+			return patcher.PatchAccount(r.Context(), r.PathValue("name"), p)
+		})
+	}
 	if p.Disabled == nil {
-		return invalid("nothing to change: send disabled")
+		return invalid("nothing to change: send disabled or allowFailover")
 	}
 	return s.acct(w, func(a Accounts) error { return a.SetDisabled(r.Context(), r.PathValue("name"), *p.Disabled) })
 }

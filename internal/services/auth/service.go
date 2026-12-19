@@ -254,12 +254,26 @@ func (s *Service) CancelLogin(id string) {
 
 // SetDisabled turns an account off or on, and publishes.
 func (s *Service) SetDisabled(ctx context.Context, name string, disabled bool) error {
+	return s.patchAccount(ctx, name, accountPatch{Disabled: &disabled})
+}
+
+type accountPatch struct {
+	Disabled      *bool `json:"disabled,omitempty"`
+	AllowFailover *bool `json:"allowFailover,omitempty"`
+}
+
+func (s *Service) patchAccount(ctx context.Context, name string, patch accountPatch) error {
 	return s.change(ctx, func() error {
 		a := s.find(name)
 		if a == nil {
 			return fmt.Errorf("%w %q", ErrUnknownAccount, name)
 		}
-		a.Disabled = disabled
+		if patch.Disabled != nil {
+			a.Disabled = *patch.Disabled
+		}
+		if patch.AllowFailover != nil {
+			a.AllowFailover = *patch.AllowFailover
+		}
 		return nil
 	})
 }
