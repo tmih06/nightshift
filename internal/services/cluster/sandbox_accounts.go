@@ -25,7 +25,27 @@ type sandboxAccountData struct {
 	Credential string `json:"credential"`
 }
 
-type SandboxAccounts struct{}
+type SandboxAccounts struct {
+	RemoteUsage func(context.Context, string) (v1.SandboxAccountUsage, error)
+}
+
+func SandboxAccountCredential(ctx context.Context, id string) (kind, credential string, err error) {
+	ctx, cancel := boundedCtx(ctx)
+	defer cancel()
+	data, err := sandboxAccountSettings(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	raw, ok := data[id]
+	if !ok {
+		return "", "", v1.ErrSandboxAccountNotFound
+	}
+	var account sandboxAccountData
+	if err := json.Unmarshal(raw, &account); err != nil || account.ID != id || account.Credential == "" {
+		return "", "", errors.New("cannot decode sandbox provider credential")
+	}
+	return account.Provider, account.Credential, nil
+}
 
 func sandboxAccountSettings(ctx context.Context) (map[string][]byte, error) {
 	var secret struct{ Data map[string][]byte }
@@ -111,6 +131,9 @@ func (a SandboxAccounts) SandboxAccountUsage(ctx context.Context, id string) (v1
 		if item.ID == id {
 			if id == LocalSandboxAccount {
 				return NewWorkspaceProvider().Usage(ctx, id)
+			}
+			if a.RemoteUsage != nil {
+				return a.RemoteUsage(ctx, id)
 			}
 			return v1.SandboxAccountUsage{Meters: []v1.SandboxMeter{}}, nil
 		}

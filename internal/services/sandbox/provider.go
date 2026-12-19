@@ -7,10 +7,20 @@ import (
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
 
+const (
+	stateReady    = "ready"
+	stateStopped  = "stopped"
+	stateStopping = "stopping"
+	stateFailed   = "failed"
+	actionStart   = "start"
+	actionResume  = "resume"
+)
+
 type Capabilities struct {
 	Suspend        bool
 	PrivateAttach  bool
 	EnforcedEgress bool
+	PrivatePorts   bool
 }
 
 type Lease struct {
@@ -22,6 +32,7 @@ type Lease struct {
 	Persistence  string
 	Capabilities Capabilities
 	Tunnel       bool
+	IdleTimeout  time.Duration
 }
 
 type Provision struct {
@@ -48,7 +59,8 @@ type LegacyWorkspace struct {
 }
 
 // Provider owns sandbox operations. An idempotency key identifies the same
-// allocation on repeated calls to Create for a given account.
+// allocation on repeated calls to Create for a given account unless the
+// provider implements CreateRecovery, which can recover an ambiguous attempt.
 type Provider interface {
 	Kind() string
 	Capabilities() Capabilities
@@ -63,4 +75,9 @@ type Provider interface {
 	Exec(context.Context, Lease, string, []byte, ...string) ([]byte, error)
 	Attach(context.Context, Lease) (Endpoint, error)
 	Usage(context.Context, string) (v1.SandboxAccountUsage, error)
+}
+
+type CreateRecovery interface {
+	RecoverCreate(context.Context, Provision) (Instance, error)
+	AdoptCreate(context.Context, Provision, string) (Instance, error)
 }

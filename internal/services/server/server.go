@@ -60,6 +60,7 @@ type Config struct {
 	WorkspaceGateway WorkspaceGateway
 	WorkspaceTunnels WorkspaceTunnels
 	TunnelRegistry   TunnelRegistry
+	RemoteBootstrap  func(context.Context, string) (bool, error)
 	WorkerLinks      WorkerLinks
 }
 

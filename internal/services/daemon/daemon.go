@@ -49,10 +49,13 @@ type Config struct {
 	// which is how a daemon on a laptop reaches them.
 	AuthURL, ProxyURL string
 	// NoAccounts leaves the accounts endpoints out.
-	NoAccounts      bool
-	WorkspaceOrigin string
-	WorkspaceDB     string
-	TunnelEgress    string
+	NoAccounts         bool
+	WorkspaceOrigin    string
+	WorkspaceDB        string
+	TunnelEgress       string
+	RemoteTunnelOrigin string
+	RemoteBundleURL    string
+	RemoteBundleSHA256 string
 	// Version is the build, for bug reports.
 	Version string
 }
@@ -85,6 +88,7 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
+	registry.SetProviderResolver(remoteProviders())
 	reconcileWorkspaces(registry)
 	backend := live.New(live.Options{Accounts: cfg.accounts()})
 	d, err := serve(cfg, token, backend, registry)
@@ -164,8 +168,9 @@ func newServer(cfg Config, token string, backend *live.Backend, registry *sandbo
 		Fleet:   backend.Fleet, Claims: backend.Claims, Checkouts: backend.Checkouts, Volumes: backend.Volumes,
 		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
 		Workspaces: registry, WorkspaceOrigin: cfg.WorkspaceOrigin, WorkspaceGateway: registry,
-		SandboxAccounts: cluster.SandboxAccounts{},
+		SandboxAccounts: cluster.SandboxAccounts{RemoteUsage: registry.ProviderUsage},
 		TunnelRegistry:  registry, WorkspaceTunnels: tunnels,
+		RemoteBootstrap: remoteBootstrap(cfg, registry, tunnels),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)

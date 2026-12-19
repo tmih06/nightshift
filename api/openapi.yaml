@@ -591,6 +591,51 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Workspace"}
         default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [sessions]
+      operationId: deleteRemoteWorkspace
+      summary: Delete an allocated remote workspace and its sandbox.
+      responses:
+        "204": {description: Workspace deleted.}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/exec:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: execRemoteWorkspace
+      summary: Execute a command in a ready remote workspace.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceExecRequest"}
+      responses:
+        "200":
+          description: Remote command output.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceExecResult"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/resolve:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: resolveWorkspace
+      summary: Adopt a named allocation or abandon an unresolved create without deleting anything at the provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceResolution"}
+      responses:
+        "200":
+          description: Workspace resolution.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/workspace-sessions/{id}/stop:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -1538,6 +1583,23 @@ components:
         size: {type: string, enum: [Small, Medium]}
         agent: {type: string, enum: [opencode]}
         model: {type: string, enum: [opencode/muse-ember-1.1-free]}
+        sandboxAccountId: {type: string, description: Provider account for a remote session; omit for local Kubernetes.}
+    WorkspaceResolution:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [adopt, abandon]}
+        externalId: {type: string, description: Provider allocation ID required for adopt.}
+    WorkspaceExecRequest:
+      type: object
+      required: [argv]
+      properties:
+        argv: {type: array, minItems: 1, items: {type: string}}
+    WorkspaceExecResult:
+      type: object
+      required: [stdout]
+      properties:
+        stdout: {type: string}
     WorkspaceSize:
       type: object
       required: [name, cpu, memory]

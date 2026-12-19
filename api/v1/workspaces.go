@@ -13,12 +13,26 @@ var (
 )
 
 type WorkspaceRequest struct {
-	Name  string `json:"name"`
-	Repo  string `json:"repo"`
-	Ref   string `json:"ref"`
-	Size  string `json:"size"`
-	Agent string `json:"agent"`
-	Model string `json:"model"`
+	Name             string `json:"name"`
+	Repo             string `json:"repo"`
+	Ref              string `json:"ref"`
+	Size             string `json:"size"`
+	Agent            string `json:"agent"`
+	Model            string `json:"model"`
+	SandboxAccountID string `json:"sandboxAccountId,omitempty"`
+}
+
+type WorkspaceResolution struct {
+	Action     string `json:"action"`
+	ExternalID string `json:"externalId,omitempty"`
+}
+
+type WorkspaceExecRequest struct {
+	Argv []string `json:"argv"`
+}
+
+type WorkspaceExecResult struct {
+	Stdout string `json:"stdout"`
 }
 
 type WorkspaceSize struct {

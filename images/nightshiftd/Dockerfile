@@ -33,9 +33,14 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && echo "$(curl -fsSL "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl.sha256")  /usr/local/bin/kubectl" | sha256sum -c - \
     && chmod +x /usr/local/bin/kubectl
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates gh openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 65532 --user-group --create-home nonroot
 COPY --from=kubectl /usr/local/bin/kubectl /usr/local/bin/kubectl
 COPY --from=build /out/nightshiftd /usr/local/bin/nightshiftd
 USER 65532:65532
+ENV HOME=/home/nonroot
 EXPOSE 7777
 ENTRYPOINT ["/usr/local/bin/nightshiftd"]

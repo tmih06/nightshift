@@ -39,6 +39,14 @@ func openStore(path string) (store, error) {
 }
 
 func (s store) get(ctx context.Context, id string) (record, error) {
+	item, err := s.getRecord(ctx, id)
+	if err == nil && item.Intent != nil {
+		return record{}, v1.ErrWorkspaceNotFound
+	}
+	return item, err
+}
+
+func (s store) getRecord(ctx context.Context, id string) (record, error) {
 	var raw []byte
 	err := s.db.QueryRowContext(ctx, "SELECT payload FROM workspace_registry WHERE id = ?", id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -47,11 +55,7 @@ func (s store) get(ctx context.Context, id string) (record, error) {
 	if err != nil {
 		return record{}, fmt.Errorf("read workspace: %w", err)
 	}
-	item, err := decodeRecord(raw)
-	if err == nil && item.Intent != nil {
-		return record{}, v1.ErrWorkspaceNotFound
-	}
-	return item, err
+	return decodeRecord(raw)
 }
 
 func (s store) list(ctx context.Context, pending bool) (_ []record, resultErr error) {

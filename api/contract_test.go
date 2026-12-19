@@ -49,6 +49,10 @@ func schemaTypes() map[string]reflect.Type {
 		"Workspace":         reflect.TypeFor[v1.Workspace](),
 		"WorkspaceRequest":  reflect.TypeFor[v1.WorkspaceRequest](),
 
+		"WorkspaceResolution":  reflect.TypeFor[v1.WorkspaceResolution](),
+		"WorkspaceExecRequest": reflect.TypeFor[v1.WorkspaceExecRequest](),
+		"WorkspaceExecResult":  reflect.TypeFor[v1.WorkspaceExecResult](),
+
 		"SandboxAccount":         reflect.TypeFor[v1.SandboxAccount](),
 		"SandboxAccountRequest":  reflect.TypeFor[v1.SandboxAccountRequest](),
 		"SandboxAccountUsage":    reflect.TypeFor[v1.SandboxAccountUsage](),

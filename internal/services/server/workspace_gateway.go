@@ -113,14 +113,7 @@ func (s *Server) workspacePair(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	if tunneled {
-		if s.cfg.WorkspaceTunnels == nil {
-			return "", v1.ErrWorkspaceNotReady
-		}
-		pair, err := s.cfg.WorkspaceTunnels.Pair(ctx, id)
-		if err != nil {
-			return "", v1.ErrWorkspaceNotReady
-		}
-		return pair, nil
+		return s.tunneledWorkspacePair(ctx, id)
 	}
 	_, uid, err := s.cfg.WorkspaceGateway.WorkspaceTarget(ctx, id)
 	if err != nil {
@@ -129,6 +122,22 @@ func (s *Server) workspacePair(ctx context.Context, id string) (string, error) {
 	pair, err := s.cfg.WorkspaceGateway.WorkspacePair(ctx, id, uid)
 	if err != nil {
 		return "", fmt.Errorf("pair with workspace: %w", err)
+	}
+	return pair, nil
+}
+
+func (s *Server) tunneledWorkspacePair(ctx context.Context, id string) (string, error) {
+	if s.cfg.WorkspaceTunnels == nil {
+		return "", v1.ErrWorkspaceNotReady
+	}
+	if s.cfg.RemoteBootstrap != nil {
+		if _, err := s.cfg.RemoteBootstrap(ctx, id); err != nil {
+			return "", fmt.Errorf("bootstrap remote workspace: %w", err)
+		}
+	}
+	pair, err := s.cfg.WorkspaceTunnels.Pair(ctx, id)
+	if err != nil {
+		return "", v1.ErrWorkspaceNotReady
 	}
 	return pair, nil
 }
@@ -144,6 +153,11 @@ func (s *Server) runWorkspaceThread(w http.ResponseWriter, r *http.Request) erro
 	}
 	if strings.TrimSpace(in.Prompt) == "" || len(in.Prompt) > 24000 {
 		return invalid("prompt must contain 1 to 24000 bytes")
+	}
+	if s.cfg.RemoteBootstrap != nil {
+		if _, err := s.cfg.RemoteBootstrap(r.Context(), r.PathValue("id")); err != nil {
+			return writeWorkspace(w, 0, v1.Workspace{}, fmt.Errorf("bootstrap remote workspace: %w", err))
+		}
 	}
 	thread, err := gateway.WorkspaceThread(r.Context(), r.PathValue("id"), in.Prompt)
 	if err != nil {

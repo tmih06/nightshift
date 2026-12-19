@@ -9,6 +9,19 @@ import (
 
 const workspacesPath = "/v1/workspace-sessions"
 
+func (c *Client) ResolveWorkspace(ctx context.Context, id string, resolution v1.WorkspaceResolution) (v1.Workspace, error) {
+	return fetch[v1.Workspace](ctx, c, request{method: http.MethodPost, path: workspacesPath + "/" + esc(id) + "/resolve", body: resolution})
+}
+
+func (c *Client) ExecRemoteWorkspace(ctx context.Context, id string, argv []string) (v1.WorkspaceExecResult, error) {
+	return fetch[v1.WorkspaceExecResult](ctx, c, request{method: http.MethodPost, path: workspacesPath + "/" + esc(id) + "/exec", body: v1.WorkspaceExecRequest{Argv: argv}})
+}
+
+func (c *Client) DeleteRemoteWorkspace(ctx context.Context, id string) error {
+	_, err := fetch[struct{}](ctx, c, request{method: http.MethodDelete, path: workspacesPath + "/" + esc(id)})
+	return err
+}
+
 func (c *Client) Workspaces(ctx context.Context) (v1.Workspaces, error) {
 	return fetch[v1.Workspaces](ctx, c, request{method: http.MethodGet, path: workspacesPath})
 }

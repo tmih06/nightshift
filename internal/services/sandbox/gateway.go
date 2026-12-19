@@ -21,7 +21,11 @@ func (r *Registry) WorkspaceTarget(ctx context.Context, id string) (address, gen
 	if err != nil {
 		return "", "", err
 	}
-	target, err := r.p.Attach(ctx, item.Instance.Lease)
+	p, err := r.providerForLease(ctx, item.Instance.Lease)
+	if err != nil {
+		return "", "", err
+	}
+	target, err := p.Attach(ctx, item.Instance.Lease)
 	if err != nil {
 		return "", "", fmt.Errorf("attach sandbox: %w", err)
 	}
@@ -35,7 +39,11 @@ func (r *Registry) WorkspacePair(ctx context.Context, id, generation string) (st
 	if err != nil {
 		return "", err
 	}
-	return Pair(ctx, r.p.Exec, item.Instance.Lease, generation)
+	p, err := r.providerForLease(ctx, item.Instance.Lease)
+	if err != nil {
+		return "", err
+	}
+	return Pair(ctx, p.Exec, item.Instance.Lease, generation)
 }
 
 type ExecFunc func(context.Context, Lease, string, []byte, ...string) ([]byte, error)
@@ -62,7 +70,30 @@ func (r *Registry) WorkspaceThread(ctx context.Context, id, prompt string) (v1.W
 	if err != nil {
 		return v1.WorkspaceThread{}, err
 	}
-	return StartThread(ctx, r.p.Exec, item.Instance.Lease, item.Spec, prompt)
+	p, err := r.providerForLease(ctx, item.Instance.Lease)
+	if err != nil {
+		return v1.WorkspaceThread{}, err
+	}
+	if item.Instance.Lease.AccountID != r.account {
+		return StartThread(ctx, remoteT3Exec(p.Exec, remoteRoot(item.Instance.Lease, id)), item.Instance.Lease, item.Spec, prompt)
+	}
+	return StartThread(ctx, p.Exec, item.Instance.Lease, item.Spec, prompt)
+}
+
+func remoteT3Exec(exec ExecFunc, root string) ExecFunc {
+	return func(ctx context.Context, lease Lease, generation string, stdin []byte, argv ...string) ([]byte, error) {
+		for i, arg := range argv {
+			switch arg {
+			case t3CLI:
+				argv[i] = root + "/runtime/t3code/apps/server/dist/bin.mjs"
+			case t3Project:
+				argv[i] = root + "/project"
+			}
+		}
+		cmd := make([]string, 0, 5+len(argv))
+		cmd = append(cmd, "bash", "-c", `set -eu; root=$1; shift; . "$root/runtime/env.sh"; exec "$@"`, "nightshift", root)
+		return exec(ctx, lease, generation, stdin, append(cmd, argv...)...)
+	}
 }
 
 func StartThread(ctx context.Context, exec ExecFunc, lease Lease, spec v1.WorkspaceRequest, prompt string) (v1.WorkspaceThread, error) {

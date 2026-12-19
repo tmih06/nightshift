@@ -131,5 +131,77 @@ The tunnel transports only local T3 HTTP/WebSocket connections, T3 pairing,
 and requests to the configured Nightshift egress proxy. It doesn't enforce
 off-cluster network isolation: the provider must separately block direct
 egress if necessary. The T3 gateway does not fall back to direct routing for
-a tunnel lease. Provider-specific install and rotation automation are not
-part of the agent; thread creation still uses the workspace provider adapter.
+a tunnel lease. Thread creation still uses the workspace provider adapter.
+
+## Remote provider sessions
+
+Create a provider account through `POST /v1/sandbox-provider-accounts` with an
+`instabox` API key or a `github-codespaces` credential and set
+`sandboxAccountId` on the workspace create request. Nightshift stores the
+credential in `nightshift-sandbox-accounts` and loads it inside the daemon.
+Codespaces requires a GitHub `owner/repo` and a token supported by both the
+GitHub Codespaces REST API and `gh codespace ssh` (for example, a classic PAT
+with `codespace` scope that can access the repository). Use the default
+Codespaces dev container or a custom container with its SSH server running.
+InstaBox uses the free-compatible `agent-browser` template and clones the
+public GitHub repository without borrowing the provider account credential.
+Use x86-64 guests with Bash, curl, Git, tar, flock, and a Node-compatible glibc
+and libatomic. The provider's default machine is used; size selection and
+optimizing capacity across accounts are not part of these adapters.
+
+Build the runtime bundle from the pinned T3 image and the **public**
+egress CA certificate (not its private key):
+
+```sh
+make t3code-image
+bash scripts/dev/remote-workspace-bundle.sh "$HOME/nightshift-remote.tgz" /path/to/egress-ca.crt
+```
+
+Publish the archive on a trusted HTTPS artifact server. Configure
+`NIGHTSHIFT_REMOTE_BUNDLE_URL`, `NIGHTSHIFT_REMOTE_BUNDLE_SHA256`, and
+`NIGHTSHIFT_REMOTE_TUNNEL_ORIGIN` on nightshiftd. The tunnel origin is the
+public HTTPS **API** origin; it must forward the workspace tunnel WebSocket
+endpoint. Also configure `--workspace-origin` and `--tunnel-egress` as above.
+The first attach or thread start installs and launches T3 and the agent
+using a short-lived credential delivered on stdin. Runtime and project state
+are kept under persistent `/data` on InstaBox or `/workspaces` in Codespaces.
+The agent and T3 only listen on loopback; no provider port is made public.
+After a tunnel expires or a workspace restarts, attach again to recreate
+its tunnel. Do not assume egress enforcement outside Kubernetes.
+
+InstaBox reports its published machine/storage usage and quota; the daemon
+limits its own starts to 3/minute, 50/hour and 100/day per connected account.
+Other clients also consume these budgets; honor the provider's retry guidance.
+Codespaces reports its visible allocation count and current-month usage
+by SKU when its token can read GitHub's enhanced billing report. It does not
+infer included personal quota or remaining credits.
+Stopping Codespaces preserves its disk subject to the provider's configured
+retention; GitHub does not offer VM suspension.
+
+If a create remains `create_unresolved`, inspect the provider's console
+using the same account. Codespaces will never replay an uncertain create.
+Startup recovery can adopt a unique marker and repository match. Otherwise
+use the authenticated `POST /v1/workspace-sessions/{id}/resolve`:
+
+- `{"action":"adopt","externalId":"MY-CODESPACE-NAME"}` binds the named
+  allocation after checking that the same account can access it and it belongs
+  to the requested repository.
+- `{"action":"abandon"}` removes the pending record only. Verify and clean up
+  any provider-side allocation first; abandoning never deletes it.
+
+### Live smoke test
+
+With the daemon configured and the bearer token and provider key loaded into
+the environment, run:
+
+```sh
+export NIGHTSHIFT_API=https://api.example.com
+bash scripts/dev/remote-workspace-smoke.sh instabox OWNER/PUBLIC-REPO
+bash scripts/dev/remote-workspace-smoke.sh github-codespaces OWNER/REPO
+```
+
+The script requires `NIGHTSHIFT_TOKEN` and `NIGHTSHIFT_SANDBOX_KEY` and uses
+the provider account Secret path. It creates, runs a command, attaches,
+stops, resumes and reattaches, then deletes its test allocation. These
+commands can consume quota or incur charges. No live provider credentials
+were available for development; the live smoke tests were not run.

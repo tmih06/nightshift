@@ -41,6 +41,13 @@ func NewHub(egress string) *Hub {
 	return &Hub{entries: make(map[string]*binding), egress: egress}
 }
 
+func (h *Hub) Connected(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b := h.entries[id]
+	return b != nil && b.session != nil && time.Now().Before(b.expiry)
+}
+
 func (h *Hub) Rotate(id, token string) error {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil || len(raw) != 32 || strings.ContainsAny(token, "\r\n") {

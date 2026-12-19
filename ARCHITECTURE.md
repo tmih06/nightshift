@@ -59,6 +59,13 @@ imports nothing of the cluster, so the contract is the only thing they share.
 External sandbox providers may use their own local CLIs, but no frontend may
 import the services.
 
+T3 workspace leases can use the local Kubernetes provider or a connected
+InstaBox or GitHub Codespaces account. The registry saves provisioning
+intents before contacting providers. Codespaces reconciliation only adopts
+a unique account/repository marker match; it never repeats a possibly
+accepted create. Remote workspaces use the outbound tunnel for T3 and
+policy-proxy egress. See [T3 sessions](docs/t3code-session.md#remote-provider-sessions).
+
 ## Sandbox fleet
 
 The agent-sandbox controller reconciles four resource types: a

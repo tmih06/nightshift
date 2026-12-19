@@ -38,6 +38,9 @@ func TestTunnelCarriesPairingHTTPAndConnect(t *testing.T) {
 	if err := h.Rotate("sandbox", token); err != nil {
 		t.Fatalf("rotate test token: %v", err)
 	}
+	if h.Connected("sandbox") {
+		t.Errorf("registering a token is not an active connection")
+	}
 	proxy, done := runTestAgent(t, ctx, h, strings.TrimPrefix(t3.URL, "http://"), token)
 	defer func() {
 		cancel()
@@ -46,6 +49,9 @@ func TestTunnelCarriesPairingHTTPAndConnect(t *testing.T) {
 		}
 	}()
 	waitForPair(t, ctx, h)
+	if !h.Connected("sandbox") {
+		t.Errorf("tunnel did not report an active connection after pairing")
+	}
 	checkT3(t, ctx, h)
 	checkConnect(t, ctx, proxy)
 	rotateTestToken(t, h, token)
