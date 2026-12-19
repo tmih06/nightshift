@@ -146,8 +146,21 @@ Codespaces dev container or a custom container with its SSH server running.
 InstaBox uses the free-compatible `agent-browser` template and clones the
 public GitHub repository without borrowing the provider account credential.
 Use x86-64 guests with Bash, curl, Git, tar, flock, and a Node-compatible glibc
-and libatomic. The provider's default machine is used; size selection and
-optimizing capacity across accounts are not part of these adapters.
+and libatomic. The remote adapters use their default machine and currently
+accept Small only.
+
+Omit `sandboxAccountId` for Auto, or send the ID of a connected account
+(`local` for Kubernetes). Auto prefers the size-matched Kubernetes warm pool,
+then verified free remote capacity, then cold Kubernetes. It does not
+reattribute an existing workspace or import arbitrary provider allocations.
+The workspace's `sandboxDecision` records why the account was chosen.
+
+Account creation can set a `policy` with `paidFallback`, `maxConcurrent`, and
+`monthlyBudgetUsd`. An explicit remote selection still needs the paid opt-in
+if the provider cannot verify that it is free. When configured, the monthly
+budget rejects new paid allocations at the reported spend threshold; it does
+not cap the spend of a running machine. Configure a hard cap at the provider
+where one is available.
 
 Build the runtime bundle from the pinned T3 image and the **public**
 egress CA certificate (not its private key):
@@ -201,7 +214,9 @@ bash scripts/dev/remote-workspace-smoke.sh github-codespaces OWNER/REPO
 ~~~
 
 The script requires `NIGHTSHIFT_TOKEN` and `NIGHTSHIFT_SANDBOX_KEY` and uses
-the provider account Secret path. It creates, runs a command, attaches,
+the provider account Secret path. To explicitly allow a potentially paid
+launch (including Codespaces, whose free balance isn't reported), set
+`NIGHTSHIFT_SMOKE_ALLOW_PAID=1`. It creates, runs a command, attaches,
 stops, resumes and reattaches, then deletes its test allocation. These
 commands can consume quota or incur charges. No live provider credentials
 were available for development; the live smoke tests were not run.

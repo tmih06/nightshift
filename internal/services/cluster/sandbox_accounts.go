@@ -83,12 +83,13 @@ func (SandboxAccounts) AddSandboxAccount(ctx context.Context, req v1.SandboxAcco
 	defer cancel()
 	req.Name = strings.TrimSpace(req.Name)
 	if !sandboxAccountKind.MatchString(req.Provider) || req.Provider == kubernetesProvider ||
-		req.Name == "" || len(req.Name) > 120 || strings.TrimSpace(req.Credential) == "" || len(req.Credential) > 16384 {
+		req.Name == "" || len(req.Name) > 120 || strings.TrimSpace(req.Credential) == "" || len(req.Credential) > 16384 ||
+		req.Policy.MaxConcurrent < 0 || (req.Policy.MonthlyBudgetUSD != nil && *req.Policy.MonthlyBudgetUSD < 0) {
 		return v1.SandboxAccount{}, v1.ErrInvalidSandboxAccount
 	}
 	var rawID [12]byte
 	rand.Read(rawID[:])
-	meta := v1.SandboxAccount{ID: hex.EncodeToString(rawID[:]), Provider: req.Provider, Name: req.Name}
+	meta := v1.SandboxAccount{ID: hex.EncodeToString(rawID[:]), Provider: req.Provider, Name: req.Name, Policy: req.Policy}
 	raw, err := json.Marshal(sandboxAccountData{SandboxAccount: meta, Credential: req.Credential})
 	if err != nil {
 		return v1.SandboxAccount{}, errors.New("cannot encode sandbox provider account")

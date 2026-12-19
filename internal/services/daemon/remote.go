@@ -29,9 +29,14 @@ func remoteProviders() func(context.Context, string) (sandbox.Provider, error) {
 }
 
 func remoteBootstrap(cfg Config, registry *sandbox.Registry, tunnels *tunnel.Hub) func(context.Context, string) (bool, error) {
-	bootstrap := sandbox.Bootstrap{TunnelOrigin: cfg.RemoteTunnelOrigin, BundleURL: cfg.RemoteBundleURL,
-		BundleSHA256: cfg.RemoteBundleSHA256, Rotate: tunnels.Rotate, Revoke: tunnels.Revoke, Connected: tunnels.Connected}
+	bootstrap := workspaceBootstrap(cfg)
+	bootstrap.Rotate, bootstrap.Revoke, bootstrap.Connected = tunnels.Rotate, tunnels.Revoke, tunnels.Connected
 	return func(ctx context.Context, id string) (bool, error) {
 		return registry.BootstrapWorkspace(ctx, id, bootstrap)
 	}
+}
+
+func workspaceBootstrap(cfg Config) sandbox.Bootstrap {
+	return sandbox.Bootstrap{TunnelOrigin: cfg.RemoteTunnelOrigin, BundleURL: cfg.RemoteBundleURL,
+		BundleSHA256: cfg.RemoteBundleSHA256}
 }

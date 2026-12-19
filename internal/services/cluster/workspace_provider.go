@@ -57,6 +57,11 @@ func (p *WorkspaceProvider) Create(ctx context.Context, req sandbox.Provision) (
 	return p.instance(req.AccountID, workspace), err
 }
 
+func (p *WorkspaceProvider) HasWarmCapacity(ctx context.Context, spec v1.WorkspaceRequest) (bool, error) {
+	pool, err := p.registry.workspaceWarmPool(ctx, spec.Size)
+	return pool != "", err
+}
+
 func (p *WorkspaceProvider) Inspect(ctx context.Context, lease sandbox.Lease) (sandbox.Instance, error) {
 	workspace, err := p.registry.Workspace(ctx, lease.ExternalID)
 	return p.instance(lease.AccountID, workspace), err

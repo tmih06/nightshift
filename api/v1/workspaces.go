@@ -10,6 +10,7 @@ var (
 	ErrWorkspaceNotFound = errors.New("workspace session not found")
 	ErrWorkspaceStopping = errors.New("workspace session is still stopping")
 	ErrWorkspaceNotReady = errors.New("workspace sandbox is not ready")
+	ErrSandboxCapacity   = errors.New("sandbox account cannot allocate a workspace")
 )
 
 type WorkspaceRequest struct {
@@ -42,11 +43,14 @@ type WorkspaceSize struct {
 }
 
 type Workspace struct {
-	ID        string           `json:"id"`
-	Spec      WorkspaceRequest `json:"spec"`
-	Resources WorkspaceSize    `json:"resources"`
-	Status    string           `json:"status"`
-	CreatedAt time.Time        `json:"createdAt"`
+	ID               string           `json:"id"`
+	Spec             WorkspaceRequest `json:"spec"`
+	Resources        WorkspaceSize    `json:"resources"`
+	Status           string           `json:"status"`
+	CreatedAt        time.Time        `json:"createdAt"`
+	SandboxProvider  string           `json:"sandboxProvider,omitempty"`
+	SandboxAccountID string           `json:"sandboxAccountId,omitempty"`
+	SandboxDecision  string           `json:"sandboxDecision,omitempty"`
 }
 
 type Workspaces struct {

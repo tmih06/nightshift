@@ -1551,6 +1551,7 @@ components:
         provider: {type: string}
         name: {type: string}
         credential: {type: string, writeOnly: true}
+        policy: {$ref: "#/components/schemas/SandboxAccountPolicy"}
     SandboxAccount:
       type: object
       required: [id, provider, name]
@@ -1558,11 +1559,21 @@ components:
         id: {type: string}
         provider: {type: string}
         name: {type: string}
+        policy: {$ref: "#/components/schemas/SandboxAccountPolicy"}
+    SandboxAccountPolicy:
+      type: object
+      properties:
+        paidFallback: {type: boolean, description: Allow explicit allocation if free capacity cannot be verified.}
+        maxConcurrent: {type: integer, minimum: 0, description: Zero leaves concurrency to the provider.}
+        monthlyBudgetUsd: {type: number, minimum: 0, description: Reject paid launches when observed spend reaches this threshold.}
     SandboxAccountUsage:
       type: object
       required: [available, meters]
       properties:
         available: {type: boolean}
+        cost: {type: string, enum: [free, paid], description: Omitted when cost is unknown.}
+        active: {type: integer}
+        monthlyCostUsd: {type: number}
         meters:
           type: array
           items:
@@ -1573,6 +1584,7 @@ components:
               unit: {type: string}
               used: {type: number}
               limit: {type: number}
+              resetAt: {type: string, format: date-time}
     WorkspaceRequest:
       type: object
       required: [name, repo, ref, size, agent, model]
@@ -1583,7 +1595,7 @@ components:
         size: {type: string, enum: [Small, Medium]}
         agent: {type: string, enum: [opencode]}
         model: {type: string, enum: [opencode/muse-ember-1.1-free]}
-        sandboxAccountId: {type: string, description: Provider account for a remote session; omit for local Kubernetes.}
+        sandboxAccountId: {type: string, description: Omit for Auto or choose a connected account. The local account ID is local.}
     WorkspaceResolution:
       type: object
       required: [action]
@@ -1614,8 +1626,11 @@ components:
         id: {type: string}
         spec: {$ref: "#/components/schemas/WorkspaceRequest"}
         resources: {$ref: "#/components/schemas/WorkspaceSize"}
-        status: {type: string, enum: [starting, ready, stopping, stopped, failed]}
+        status: {type: string}
         createdAt: {type: string, format: date-time}
+        sandboxProvider: {type: string}
+        sandboxAccountId: {type: string}
+        sandboxDecision: {type: string}
     Workspaces:
       type: object
       required: [sessions, sizes]

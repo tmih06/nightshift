@@ -89,6 +89,7 @@ func Start(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	registry.SetProviderResolver(remoteProviders())
+	registry.SetSchedulingAccounts((cluster.SandboxAccounts{}).SandboxAccounts, workspaceBootstrap(cfg).Configured())
 	reconcileWorkspaces(registry)
 	backend := live.New(live.Options{Accounts: cfg.accounts()})
 	d, err := serve(cfg, token, backend, registry)

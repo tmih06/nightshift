@@ -33,6 +33,7 @@ type Lease struct {
 	Capabilities Capabilities
 	Tunnel       bool
 	IdleTimeout  time.Duration
+	Decision     string
 }
 
 type Provision struct {
@@ -80,4 +81,8 @@ type Provider interface {
 type CreateRecovery interface {
 	RecoverCreate(context.Context, Provision) (Instance, error)
 	AdoptCreate(context.Context, Provision, string) (Instance, error)
+}
+
+type WarmCapacity interface {
+	HasWarmCapacity(context.Context, v1.WorkspaceRequest) (bool, error)
 }
