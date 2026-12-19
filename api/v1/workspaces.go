@@ -21,6 +21,7 @@ type WorkspaceRequest struct {
 	Agent            string `json:"agent"`
 	Model            string `json:"model"`
 	SandboxAccountID string `json:"sandboxAccountId,omitempty"`
+	Standby          bool   `json:"standby,omitempty"`
 }
 
 type WorkspaceResolution struct {

@@ -150,10 +150,19 @@ and libatomic. The remote adapters use their default machine and currently
 accept Small only.
 
 Omit `sandboxAccountId` for Auto, or send the ID of a connected account
-(`local` for Kubernetes). Auto prefers the size-matched Kubernetes warm pool,
-then verified free remote capacity, then cold Kubernetes. It does not
-reattribute an existing workspace or import arbitrary provider allocations.
+(`local` for Kubernetes). Nightshift first checks its unassigned standbys,
+preferring running over paused. Auto then checks the size-matched Kubernetes
+warm pool, verified free remote capacity, and cold Kubernetes, in that order.
 The workspace's `sandboxDecision` records why the account was chosen.
+
+To reserve a standby, send `standby: true` and an explicit account ID to
+`POST /v1/workspace-sessions`. The existing stop action can pause the
+reservation. The next eligible create with the same repository, ref, size,
+agent and model assigns it to the session. Standbys cannot be attached to
+or run commands before assignment. Delete an unused reservation with
+`DELETE /v1/workspace-sessions/{id}`. Stop on an assigned workspace does
+not make it a standby, and Nightshift never imports arbitrary machines
+into the standby pool.
 
 Account creation can set a `policy` with `paidFallback`, `maxConcurrent`, and
 `monthlyBudgetUsd`. An explicit remote selection still needs the paid opt-in

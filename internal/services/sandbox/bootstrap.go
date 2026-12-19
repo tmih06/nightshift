@@ -208,12 +208,15 @@ func (r *Registry) DeleteRemoteWorkspace(ctx context.Context, id string) error {
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	item, err := r.load(ctx, id)
+	if err := r.migrate(ctx); err != nil {
+		return err
+	}
+	item, err := r.get(ctx, id)
 	if err != nil {
 		return err
 	}
 	lease := item.Instance.Lease
-	if lease.AccountID == r.account {
+	if lease.AccountID == r.account && !item.Spec.Standby {
 		return v1.ErrInvalidWorkspace
 	}
 	p, err := r.providerForLease(ctx, lease)

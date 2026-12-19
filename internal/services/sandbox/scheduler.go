@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
@@ -63,7 +65,7 @@ func (r *Registry) scheduleExplicit(ctx context.Context, spec v1.WorkspaceReques
 		if account.ID != spec.SandboxAccountID {
 			continue
 		}
-		reason := r.remoteEligibility(ctx, p, account, spec, true)
+		reason := r.remoteEligibility(ctx, p, account, spec, "")
 		if reason != "" {
 			return nil, "", fmt.Errorf("%w: %s", v1.ErrSandboxCapacity, reason)
 		}
@@ -87,7 +89,7 @@ func (r *Registry) freeRemote(ctx context.Context, spec v1.WorkspaceRequest) (pr
 		}
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		p, err := r.providerFor(probe, account.ID)
-		eligible := err == nil && r.remoteEligibility(probe, p, account, spec, false) == ""
+		eligible := err == nil && r.remoteEligibility(probe, p, account, spec, "") == ""
 		cancel()
 		if eligible {
 			return p, account.ID
@@ -96,24 +98,34 @@ func (r *Registry) freeRemote(ctx context.Context, spec v1.WorkspaceRequest) (pr
 	return nil, ""
 }
 
-func (r *Registry) remoteEligibility(ctx context.Context, p Provider, account *v1.SandboxAccount, spec v1.WorkspaceRequest, explicit bool) string {
+func (r *Registry) remoteEligibility(ctx context.Context, p Provider, account *v1.SandboxAccount, spec v1.WorkspaceRequest, reuse string) string {
 	if account.Provider != p.Kind() || !repositoryName.MatchString(spec.Repo) || spec.Size != "Small" {
 		return "provider cannot guarantee the requested repository and size"
 	}
-	if start, ok := p.(interface{ CanStart(string) bool }); ok && !start.CanStart(account.ID) {
+	if start, ok := p.(interface{ CanStart(string) bool }); reuse != stateReady && ok && !start.CanStart(account.ID) {
 		return "provider has no remaining start budget"
 	}
 	usage, err := p.Usage(ctx, account.ID)
 	if err != nil || !usage.Available {
 		return "provider capacity could not be verified"
 	}
-	if problem := budgetProblem(usage, account.Policy, explicit); problem != "" {
+	usage.Meters = allocationMeters(p.Kind(), reuse, usage.Meters)
+	if problem := budgetProblem(usage, account.Policy, spec.SandboxAccountID != ""); problem != "" {
 		return problem
 	}
-	if account.Policy.MaxConcurrent > 0 && !r.belowConcurrency(ctx, account, usage) {
+	if account.Policy.MaxConcurrent > 0 && !r.belowConcurrency(ctx, account, usage, reuse == stateReady) {
 		return "account concurrency budget is exhausted or unavailable"
 	}
 	return ""
+}
+
+func allocationMeters(kind, reuse string, meters []v1.SandboxMeter) []v1.SandboxMeter {
+	if kind != InstaBoxKind || reuse == "" {
+		return meters
+	}
+	return slices.DeleteFunc(slices.Clone(meters), func(m v1.SandboxMeter) bool {
+		return m.Name == "sandboxes" || m.Name == "storage" || (reuse == stateReady && strings.HasPrefix(m.Name, "starts/"))
+	})
 }
 
 func budgetProblem(usage v1.SandboxAccountUsage, policy v1.SandboxAccountPolicy, explicit bool) string {
@@ -132,7 +144,7 @@ func budgetProblem(usage v1.SandboxAccountUsage, policy v1.SandboxAccountPolicy,
 	return ""
 }
 
-func (r *Registry) belowConcurrency(ctx context.Context, account *v1.SandboxAccount, usage v1.SandboxAccountUsage) bool {
+func (r *Registry) belowConcurrency(ctx context.Context, account *v1.SandboxAccount, usage v1.SandboxAccountUsage, alreadyActive bool) bool {
 	if usage.Active == nil {
 		return false
 	}
@@ -141,10 +153,13 @@ func (r *Registry) belowConcurrency(ctx context.Context, account *v1.SandboxAcco
 		return false
 	}
 	count := *usage.Active
+	if !alreadyActive {
+		count++
+	}
 	for i := range pending {
 		if pending[i].Instance.Lease.AccountID == account.ID {
 			count++
 		}
 	}
-	return count < account.Policy.MaxConcurrent
+	return count <= account.Policy.MaxConcurrent
 }

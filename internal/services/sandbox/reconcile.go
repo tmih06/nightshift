@@ -63,6 +63,10 @@ func (r *Registry) reconcileOne(ctx context.Context, item record) error {
 	if err != nil {
 		return err
 	}
+	if item.Intent.Reuse {
+		_, err := r.startStandby(ctx, p, item)
+		return err
+	}
 	create := p.Create
 	if recovery, ok := p.(CreateRecovery); ok {
 		create = recovery.RecoverCreate
@@ -83,7 +87,7 @@ func (r *Registry) ResolveWorkspace(ctx context.Context, id string, resolution v
 	if err != nil {
 		return v1.Workspace{}, err
 	}
-	if item.Intent == nil || item.Intent.AccountID == r.account {
+	if item.Intent == nil || item.Intent.Reuse || item.Intent.AccountID == r.account {
 		return v1.Workspace{}, v1.ErrInvalidWorkspace
 	}
 	switch resolution.Action {

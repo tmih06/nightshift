@@ -88,7 +88,11 @@ func (r *Registry) load(ctx context.Context, id string) (record, error) {
 	if err := r.migrate(ctx); err != nil {
 		return record{}, err
 	}
-	return r.get(ctx, id)
+	item, err := r.get(ctx, id)
+	if err == nil && item.Spec.Standby {
+		return record{}, v1.ErrWorkspaceNotReady
+	}
+	return item, err
 }
 
 func workspaceKey() string {
@@ -106,13 +110,24 @@ func (r *Registry) CreateWorkspace(ctx context.Context, spec v1.WorkspaceRequest
 	spec.Name = strings.TrimSpace(spec.Name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if spec.Standby && spec.SandboxAccountID == "" {
+		return v1.Workspace{}, fmt.Errorf("%w: choose an explicit standby account", v1.ErrInvalidWorkspace)
+	}
+	if !spec.Standby {
+		p, item := r.findStandby(ctx, spec)
+		if p != nil {
+			return r.assignStandby(ctx, p, item, spec)
+		}
+	}
 	p, account, decision, err := r.schedule(ctx, spec)
 	if err != nil {
 		return v1.Workspace{}, err
 	}
+	provisionSpec := spec
+	provisionSpec.Standby = false
 	item := record{
 		ID: workspaceKey(), Spec: spec, CreatedAt: time.Now().UTC(),
-		Intent:   &Provision{AccountID: account, IdempotencyKey: workspaceKey(), Spec: spec},
+		Intent:   &Provision{AccountID: account, IdempotencyKey: workspaceKey(), Spec: provisionSpec},
 		Instance: Instance{Lease: Lease{Provider: p.Kind(), AccountID: account, Decision: decision}},
 	}
 	if err := saveRecord(ctx, r.db, item); err != nil {
@@ -177,8 +192,8 @@ func (r *Registry) Workspaces(ctx context.Context) (v1.Workspaces, error) {
 	}
 	for i := range pending {
 		item := &pending[i]
-		if item.Instance.Lease.AccountID != r.account {
-			item.Instance.Lease.State = unresolvedStatus
+		if state := pendingState(*item, r.account); state != "" {
+			item.Instance.Lease.State = state
 			out.Sessions = append(out.Sessions, item.view())
 		}
 	}
@@ -197,10 +212,11 @@ func (r *Registry) Workspace(ctx context.Context, id string) (v1.Workspace, erro
 		return v1.Workspace{}, err
 	}
 	if item.Intent != nil {
-		if item.Intent.AccountID == r.account {
+		state := pendingState(item, r.account)
+		if state == "" {
 			return v1.Workspace{}, v1.ErrWorkspaceNotFound
 		}
-		item.Instance.Lease.State = unresolvedStatus
+		item.Instance.Lease.State = state
 		return item.view(), nil
 	}
 	p, err := r.providerForLease(ctx, item.Instance.Lease)
@@ -217,6 +233,16 @@ func (r *Registry) Workspace(ctx context.Context, id string) (v1.Workspace, erro
 	}
 	item.observe(instance)
 	return item.view(), nil
+}
+
+func pendingState(item record, local string) string {
+	if item.Intent.Reuse {
+		return "starting"
+	}
+	if item.Intent.AccountID != local {
+		return unresolvedStatus
+	}
+	return ""
 }
 
 func (r *Registry) RenameWorkspace(ctx context.Context, id, name string) (v1.Workspace, error) {
