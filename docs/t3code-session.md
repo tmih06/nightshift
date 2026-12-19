@@ -152,10 +152,10 @@ optimizing capacity across accounts are not part of these adapters.
 Build the runtime bundle from the pinned T3 image and the **public**
 egress CA certificate (not its private key):
 
-```sh
+~~~sh
 make t3code-image
 bash scripts/dev/remote-workspace-bundle.sh "$HOME/nightshift-remote.tgz" /path/to/egress-ca.crt
-```
+~~~
 
 Publish the archive on a trusted HTTPS artifact server. Configure
 `NIGHTSHIFT_REMOTE_BUNDLE_URL`, `NIGHTSHIFT_REMOTE_BUNDLE_SHA256`, and
@@ -194,11 +194,11 @@ use the authenticated `POST /v1/workspace-sessions/{id}/resolve`:
 With the daemon configured and the bearer token and provider key loaded into
 the environment, run:
 
-```sh
+~~~sh
 export NIGHTSHIFT_API=https://api.example.com
 bash scripts/dev/remote-workspace-smoke.sh instabox OWNER/PUBLIC-REPO
 bash scripts/dev/remote-workspace-smoke.sh github-codespaces OWNER/REPO
-```
+~~~
 
 The script requires `NIGHTSHIFT_TOKEN` and `NIGHTSHIFT_SANDBOX_KEY` and uses
 the provider account Secret path. It creates, runs a command, attaches,
