@@ -17,6 +17,50 @@ import (
 	"github.com/tmih06/nightshift/internal/services/auth/providers"
 )
 
+func TestCodexWorkspaceLoginUsesOnlyThePlaceholder(t *testing.T) {
+	const route = "/v1/codex-workspace-login"
+	const placeholder = "nightshift:workspace:codex:fixture"
+	const payload = `{"placeholder":"` + placeholder + `"}`
+	svc := newTestService(t, newFakeCluster(), providers.All(nil)...)
+	handler := svc.Handler("fixture-api-key")
+	for _, tc := range []struct {
+		name, key, body string
+		status          int
+	}{
+		{"authenticated", "fixture-api-key", payload, http.StatusOK},
+		{"unauthenticated", "", payload, http.StatusUnauthorized},
+		{"malformed", "fixture-api-key", "{", http.StatusBadRequest},
+		{"not a workspace placeholder", "fixture-api-key", `{"placeholder":"fixture"}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, route, strings.NewReader(tc.body))
+			r.Header.Set("Authorization", "Bearer "+tc.key)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			if rec.Code != tc.status {
+				t.Errorf("status = %d, want %d", rec.Code, tc.status)
+			}
+			if tc.status != http.StatusOK {
+				return
+			}
+			var got struct {
+				Login struct {
+					Tokens struct {
+						AccessToken string `json:"access_token"`
+						AccountID   string `json:"account_id"`
+					} `json:"tokens"`
+				} `json:"login"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Errorf("decode login response: %v", err)
+			}
+			if got.Login.Tokens.AccessToken != placeholder || got.Login.Tokens.AccountID != "nightshift:secret:CODEX_ACCOUNT_ID" {
+				t.Error("login did not contain the workspace placeholder and synthetic account")
+			}
+		})
+	}
+}
+
 // fakeCluster records what publishing writes.
 type fakeCluster struct {
 	mu      sync.Mutex
