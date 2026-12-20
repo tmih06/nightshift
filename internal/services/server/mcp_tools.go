@@ -12,7 +12,7 @@ import (
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
 
-// The six worker tools are everything a lead can do. Their results are text
+// The worker tools are everything a lead can do (plus snapshot suggestions). Their results are text
 // for a model's context: the outcome first, encoded through one bounded
 // writer, so no result exceeds its cap however much the workers have to say.
 const (
@@ -115,11 +115,12 @@ func say(format string, args ...any) *feedback {
 // lead is what one tools/call acts with: the Runs the caller's token may use,
 // already scoped when the token is, and the parent this call defaults to.
 type lead struct {
-	runs    Runs
-	roles   func(context.Context) ([]v1.Role, error) // the user's current role mapping
-	scoped  bool
-	parent  string // the token's parent when scoped
-	cluster string // the only cluster this phase supports
+	runs     Runs
+	roles    func(context.Context) ([]v1.Role, error) // the user's current role mapping
+	snapshot Snapshot
+	scoped   bool
+	parent   string // the token's parent when scoped
+	cluster  string // the only cluster this phase supports
 }
 
 // parentOr is the parent a call applies to: forced for a scoped token, the
@@ -201,7 +202,7 @@ func objectSchema(required []string, properties map[string]schemaProp) inputSche
 }
 
 func workerTools(roles []v1.Role) []mcpTool {
-	return []mcpTool{spawnTool(roles), messageTool(), waitTool(), getTool(), listTool(), stopTool()}
+	return []mcpTool{spawnTool(roles), messageTool(), waitTool(), getTool(), listTool(), stopTool(), suggestSnapshotTool()}
 }
 
 // roleProp is the role argument: its enum is the roles the user's mapping
@@ -331,6 +332,39 @@ func stopTool() mcpTool {
 		maxOut: maxSummaryText,
 		run:    lead.stopWorker,
 	}
+}
+
+func suggestSnapshotTool() mcpTool {
+	return mcpTool{
+		spec: toolSpec{
+			Name: "suggest_snapshot_addition",
+			Description: "Suggest baking a tool into the next sandbox snapshot build, so later runs never reinstall it. " +
+				"Use it when a task needs a tool the snapshot lacks (for example bun or an apt package). The suggestion " +
+				"is queued for the operator to approve; approved additions land in the next build.",
+			InputSchema: objectSchema([]string{"tool"}, map[string]schemaProp{
+				"tool":   prop("What to bake in: a runtime (bun, node, go, python3), apt:<package>, npm:<package>@<version>, or a bare apt package name."),
+				"reason": prop("Why the next run needs it, in one line."),
+			}),
+		},
+		maxOut: maxSummaryText,
+		run:    lead.suggestSnapshot,
+	}
+}
+
+func (l lead) suggestSnapshot(ctx context.Context, out *bounded, args json.RawMessage) error {
+	var in v1.SuggestionRequest
+	if err := decodeArgs(args, &in); err != nil {
+		return err
+	}
+	if l.snapshot == nil {
+		return say("snapshot suggestions are not enabled on this server")
+	}
+	suggestion, err := l.snapshot.Suggest(ctx, in, "mcp:"+l.parentOr(""))
+	if err != nil {
+		return toolErr(err)
+	}
+	out.printf("queued %s (%s); it lands in the next snapshot build once approved", suggestion.Tool, suggestion.ID)
+	return nil
 }
 
 // findTool is the registry entry of one tool, or false.

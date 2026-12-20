@@ -13,7 +13,13 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	v1 "github.com/tmih06/nightshift/api/v1"
 )
+
+// snapshotPool is the one warm pool every agent's sandboxes come from:
+// the snapshot machine carries every agent CLI, picked inside the sandbox.
+const snapshotPool = v1.SnapshotPool
 
 // Info is what the rest of Nightshift knows an agent by.
 type Info struct {
@@ -24,7 +30,7 @@ type Info struct {
 	// Secret is the egress secret its access token travels as; the
 	// placeholder in a sandbox is nightshift:secret:<Secret>.
 	Secret string
-	// Pool is the warm pool kept while the agent has an account.
+	// Pool is the warm pool the agent's sandboxes come from (the snapshot pool).
 	Pool string
 	// LoginFile is where the agent's CLI keeps its login, under $HOME.
 	LoginFile string

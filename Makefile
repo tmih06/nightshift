@@ -1,4 +1,4 @@
-.PHONY: help up redeploy images warmpool tui once forward status logs build install test t3code-patches \
+.PHONY: help up redeploy images snapshot snapshot-render snapshot-apply tui once forward status logs build install test t3code-patches \
 	lint fmt fmt-check gate gate-full quality-tools quality-baseline t3code-image t3code-web-image
 
 .DEFAULT_GOAL := help
@@ -34,10 +34,16 @@ t3code-web-image: ## Build the T3 Code web bundle image locally
 up: t3code-web-image ## Install or update the whole stack (applies every manifest)
 ifneq ($(filter kind-%,$(CONTEXT)),)
 	docker build -t nightshift-base:local images/base
+	go run ./cmd/nightshift-snapshot -build -kind-load=$(KIND_CLUSTER)
+	go run ./cmd/nightshift-snapshot -render -image nightshift-snapshot:local -out .tools/snapshot-pool.yaml
 endif
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/egress-setup.sh
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/auth-setup.sh
-	$(KUBECTL) apply -f k8s/warmpool.yaml
+ifneq ($(filter kind-%,$(CONTEXT)),)
+	$(KUBECTL) apply -f .tools/snapshot-pool.yaml
+else
+	$(KUBECTL) apply -f k8s/snapshot-pool.yaml
+endif
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/metrics-server-setup.sh
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/nightshiftd-setup.sh
 
@@ -57,9 +63,15 @@ redeploy: images t3code-web-image ## Rebuild from this checkout and restart (kin
 	$(KUBECTL) -n nightshift rollout restart deploy/nightshift-auth
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/nightshiftd-setup.sh
 
-# One template and pool per directory under images/agent/agents.
-warmpool: ## Render k8s/warmpool.yaml from the agents
-	k8s/warmpool.sh > k8s/warmpool.yaml
+snapshot: ## Build the snapshot image and load it into kind
+	docker build -t nightshift-base:local images/base
+	go run ./cmd/nightshift-snapshot -build -kind-load=$(KIND_CLUSTER) -register
+
+snapshot-render: ## Render k8s/snapshot-pool.yaml from snapshot.yml
+	go run ./cmd/nightshift-snapshot -render
+
+snapshot-apply: ## Pull approved suggestions into snapshot.suggestions.yaml (needs NIGHTSHIFT_API/TOKEN)
+	go run ./cmd/nightshift-snapshot -apply-suggestions
 
 tui: ## Open the dashboard (forwards the API for you)
 	@$(WITH_API) go run ./cmd/nightshift $(ARGS)
@@ -90,7 +102,7 @@ test: ## Run the Go tests
 # Kubernetes YAML omits document markers and aligns sequences with their keys.
 # Markdown diagrams and tables need no line-length or table-alignment rules.
 lint: ## Lint scripts, manifests, and docs
-	shellcheck k8s/sbx.sh k8s/egress-setup.sh k8s/auth-setup.sh k8s/metrics-server-setup.sh k8s/warmpool.sh images/agent/agent.sh images/agent/agents/*/*.sh scripts/dev/with-api scripts/dev/t3code-source scripts/quality/gate scripts/quality/stop-hook scripts/quality/bench-compare scripts/quality/diff-check/run
+	shellcheck k8s/sbx.sh k8s/egress-setup.sh k8s/auth-setup.sh k8s/metrics-server-setup.sh images/agent/agent.sh images/agent/agents/*/*.sh scripts/dev/with-api scripts/dev/t3code-source scripts/quality/gate scripts/quality/stop-hook scripts/quality/bench-compare scripts/quality/diff-check/run
 	pipx run yamllint -d '{extends: default, rules: {document-start: disable, indentation: {indent-sequences: false}}}' k8s/
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 		printf '%s\n' '{"config":{"default":true,"MD013":false,"MD060":false}}' > "$$tmp/config.jsonc"; \

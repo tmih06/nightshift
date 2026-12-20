@@ -18,7 +18,7 @@ import (
 // templateScript is the shell script a sandbox template starts with.
 func templateScript(t *testing.T, name string) string {
 	t.Helper()
-	f, err := os.Open("../../../k8s/warmpool.yaml")
+	f, err := os.Open("../../../k8s/snapshot-pool.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestAgySandboxBootsReadyToRun(t *testing.T) {
 	if err := home.MkdirAll("workspace/some-repo", 0o750); err != nil {
 		t.Fatal(err)
 	}
-	script, found := strings.CutSuffix(strings.TrimSpace(templateScript(t, "agy-template")), "exec sleep infinity")
+	script, found := strings.CutSuffix(strings.TrimSpace(templateScript(t, "snapshot-template")), "exec sleep infinity")
 	if !found {
 		t.Fatal("the template must end by sleeping")
 	}

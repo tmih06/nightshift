@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/services/auth/providers"
 )
 
@@ -20,7 +21,7 @@ const placeholderPrefix = "nightshift:secret:"
 
 func accountIndependentPool(name string) bool {
 	switch name {
-	case "base-pool", "t3-small-pool", "t3-medium-pool":
+	case "base-pool", "t3-small-pool", "t3-medium-pool", v1.SnapshotPool:
 		return true
 	default:
 		return false

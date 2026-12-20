@@ -40,13 +40,17 @@ func imageCommand(r *os.Root, name string) string {
 	return ""
 }
 
-// An agent is three things that must agree: this catalogue's entry, its image
-// directory, and the template and pool k8s/warmpool.sh makes from that
-// directory. A new agent missing any of them would offer a pool nobody can
-// launch, or launch a CLI the image does not have.
-func TestEveryAgentHasAnImageAndAPool(t *testing.T) {
+// An agent is two things that must agree: this catalogue's entry and the
+// snapshot that installs its CLI (snapshot.yml, via the installer
+// directory images/agent/agents/<name>). One snapshot pool serves every
+// agent; the CLI is picked inside the sandbox, not by pool.
+func TestEveryAgentIsInTheSnapshot(t *testing.T) {
 	r := repo(t)
-	pools, err := r.ReadFile("k8s/warmpool.yaml")
+	snap, err := r.ReadFile("snapshot.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pools, err := r.ReadFile("k8s/snapshot-pool.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,22 +60,20 @@ func TestEveryAgentHasAnImageAndAPool(t *testing.T) {
 		if got := imageCommand(r, a.Name); got != a.Command {
 			t.Errorf("%s: images/agent/agents/%s/agent.env sets COMMAND=%q, want %q", a.Name, a.Name, got, a.Command)
 		}
-		for _, want := range []string{
-			"name: " + a.Name + "-template\n",
-			"name: " + a.Name + "-pool\n",
-			"image: ghcr.io/tmih06/nightshift-" + a.Name + ":latest\n",
-		} {
-			if !strings.Contains(string(pools), want) {
-				t.Errorf("%s: k8s/warmpool.yaml has no %q; run make warmpool", a.Name, strings.TrimSpace(want))
-			}
-		}
-		for _, s := range []string{a.Name + "-pool", a.Name + "-template"} {
-			if got, ok := Match(s); !ok || got.Name != a.Name {
-				t.Errorf("%s names %q, want %s", s, got.Name, a.Name)
-			}
+		if !strings.Contains(string(snap), "- { name: "+a.Name+",") {
+			t.Errorf("%s: snapshot.yml has no agent entry; add it with a version", a.Name)
 		}
 		if a.Label == "" || len(a.Models) == 0 || a.Task == "" || strings.Count(a.Task, "%s") != 1 {
 			t.Errorf("%s: incomplete entry %+v", a.Name, a)
+		}
+	}
+	for _, want := range []string{
+		"name: snapshot-template\n",
+		"name: snapshot-pool\n",
+		"image: ghcr.io/tmih06/nightshift-snapshot:latest\n",
+	} {
+		if !strings.Contains(string(pools), want) {
+			t.Errorf("k8s/snapshot-pool.yaml has no %q; run make snapshot-render", strings.TrimSpace(want))
 		}
 	}
 	dirs, err := fs.ReadDir(r.FS(), "images/agent/agents")
@@ -145,7 +147,7 @@ func TestTheDefaultWorkerIsAWorker(t *testing.T) {
 		if w.Worker.Program == "" {
 			t.Errorf("worker agent %s names no worker program", w.Name)
 		}
-		if w.Pool() != w.Name+"-pool" {
+		if w.Pool() != "snapshot-pool" {
 			t.Errorf("worker agent %s has pool %q", w.Name, w.Pool())
 		}
 	}

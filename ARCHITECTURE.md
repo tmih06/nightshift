@@ -97,27 +97,16 @@ flowchart LR
   Base[Base pool: 1 warm, base image] -->|restocks| Claim
 ```
 
-`k8s/warmpool.yaml` defines seven agent templates and pools plus
-`base-template`/`base-pool` on the base image, each with one standby. The
-base sandbox runs no agent and holds no sandbox logins, checkout resolves
-its pool to a bash shell, and nightshift-auth leaves its pool warm because
-it needs no account.
-`k8s/warmpool.sh` writes it, one pair per directory under
-`images/agent/agents`, so a new agent needs no hand-written YAML:
+`k8s/snapshot-pool.yaml` defines one template and pool
+(`snapshot-template`/`snapshot-pool`, one standby) on the single snapshot
+image built from the root `snapshot.yml` by `cmd/nightshift-snapshot`.
+The image carries every agent CLI, so a sandbox runs whichever agent the
+session picks; nightshift-auth leaves the pool warm because it needs no
+account. `make snapshot-render` regenerates the manifest; the nightly
+workflow rebuilds the image (see `docs/snapshot-architecture.md`).
 
-| Agent | Pool | Template | Image |
-| --- | --- | --- | --- |
-| Pi | `pi-pool` | `pi-template` | `ghcr.io/tmih06/nightshift-pi:latest` |
-| Codex | `codex-pool` | `codex-template` | `ghcr.io/tmih06/nightshift-codex:latest` |
-| Claude Code | `claude-code-pool` | `claude-code-template` | `ghcr.io/tmih06/nightshift-claude-code:latest` |
-| Antigravity | `agy-pool` | `agy-template` | `ghcr.io/tmih06/nightshift-agy:latest` |
-| OMPi slim | `ompig-slim-pool` | `ompig-slim-template` | `ghcr.io/tmih06/nightshift-ompig-slim:latest` |
-| OpenCode | `opencode-pool` | `opencode-template` | `ghcr.io/tmih06/nightshift-opencode:latest` |
-| Devin | `devin-pool` | `devin-template` | `ghcr.io/tmih06/nightshift-devin:latest` |
-
-Every pod requests 100m CPU and is
-limited to 1000m CPU and 2Gi memory; OpenCode requests 512Mi memory and the
-others request 128Mi. Images use `Always` with mutable
+Every pod requests 100m CPU and 512Mi memory and is
+limited to 1000m CPU and 2Gi memory. Images use `IfNotPresent` with mutable
 `latest` tags; existing pods do not update just because a tag changes. See
 `images/agent/README.md` for image publishing, registry access, reproducibility,
 and the limits of this budget.
@@ -163,13 +152,12 @@ custom web build uses Bun 1.5 and omits `apps/desktop`.
 
 ### One agent, three places
 
-An agent is one entry in `internal/services/agent` (how its pools are named,
-its models, and its unattended task command) and one directory under
-`images/agent/agents` (how its image installs it and finds its latest
-release). `k8s/warmpool.sh` makes its template and pool from that directory,
-and both image workflows list their matrix from it.
-`TestEveryAgentHasAnImageAndAPool` and `TestWarmPoolIsWhatTheAgentsRender`
-fail until the three agree.
+An agent is one entry in `internal/services/agent` (its models and
+unattended task command), one directory under `images/agent/agents` (how
+the snapshot builder installs it and finds its latest release), and one
+pinned entry in `snapshot.yml`.
+`TestEveryAgentIsInTheSnapshot` and `TestSnapshotPoolIsWhatTheBuilderRenders`
+fail until they agree.
 
 ## Provider-aware sandbox lifecycle
 
@@ -558,12 +546,11 @@ unmanaged.
 
 ## Operating the cluster
 
-Apply `k8s/warmpool.yaml` after installing the agent-sandbox controller and
-ensuring the GHCR images are accessible. This creates `pi-pool` but does not
-remove the old `agent-pool` or the `agent-bash-template` template. Existing
-claims may still reference the old resources; do not delete them as part of
-migration. Review and remove old resources separately after obtaining permission. Applying the
-manifest does not remove unrelated resources or stale pools.
+Apply `k8s/snapshot-pool.yaml` after installing the agent-sandbox controller and
+ensuring the snapshot image is accessible (built locally into kind, or pulled
+from GHCR). This creates `snapshot-pool`; pools from the previous per-agent
+system may still exist on upgraded clusters and are not removed by applying
+this manifest.
 
 Use k9s or kubectl to inspect `SandboxTemplate` (`sbt`), `SandboxWarmPool`
 (`swp`), `SandboxClaim` (`sbc`), `Sandbox` (`sbx`), and pod resources in

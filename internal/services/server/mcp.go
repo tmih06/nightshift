@@ -319,7 +319,7 @@ type toolContent struct {
 	Text string `json:"text"`
 }
 
-const mcpInstructions = "Nightshift runs coding workers in sandboxes. Spawn one with spawn_worker, steer or answer it with message_worker, block on it with wait_for_workers, read it with get_worker, and end it with stop_worker. A worker that is waiting with a question needs an answer before it can go on."
+const mcpInstructions = "Nightshift runs coding workers in sandboxes. Spawn one with spawn_worker, steer or answer it with message_worker, block on it with wait_for_workers, read it with get_worker, and end it with stop_worker. A worker that is waiting with a question needs an answer before it can go on. When a task needs a tool the sandbox snapshot lacks, suggest it with suggest_snapshot_addition so the next build bakes it in."
 
 // mcpCallTool runs one tools/call.
 func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, call rpcCall) {
@@ -337,7 +337,7 @@ func (s *Server) mcpCallTool(w http.ResponseWriter, r *http.Request, call rpcCal
 		return
 	}
 	who := principalOf(r)
-	l := lead{runs: runs, roles: s.currentRoles, scoped: who.scoped, parent: who.parent, cluster: s.cfg.Cluster.Context}
+	l := lead{runs: runs, roles: s.currentRoles, snapshot: s.cfg.Snapshot, scoped: who.scoped, parent: who.parent, cluster: s.cfg.Cluster.Context}
 	tool, ok := findTool(params.Name)
 	if !ok {
 		s.writeRPC(w, http.StatusOK, call.ID, nil, &rpcError{Code: rpcInvalidParams, Message: "unknown tool: " + params.Name})

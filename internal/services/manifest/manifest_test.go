@@ -48,7 +48,7 @@ type quantities struct {
 }
 
 func TestWarmPools(t *testing.T) {
-	f, err := os.Open("../../../k8s/warmpool.yaml")
+	f, err := os.Open("../../../k8s/snapshot-pool.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,20 +75,14 @@ func TestWarmPools(t *testing.T) {
 			templates[doc.Metadata.Name] = doc
 		}
 	}
-	// The seven agents, plus the base pool (image "base").
+	// The one snapshot pool: every agent CLI ships in the single machine
+	// image; which agent runs is picked inside the sandbox.
 	agents := []struct {
 		pool, template, image string
 		requests, limits      quantities
 		pullPolicy            string
 	}{
-		{"pi-pool", "pi-template", "pi", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "Always"},
-		{"codex-pool", "codex-template", "codex", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "IfNotPresent"},
-		{"claude-code-pool", "claude-code-template", "claude-code", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "IfNotPresent"},
-		{"agy-pool", "agy-template", "agy", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "Always"},
-		{"ompig-slim-pool", "ompig-slim-template", "ompig-slim", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "Always"},
-		{"opencode-pool", "opencode-template", "opencode", quantities{"100m", "512Mi"}, quantities{"1000m", "2Gi"}, "Always"},
-		{"devin-pool", "devin-template", "devin", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "Always"},
-		{"base-pool", "base-template", "base", quantities{"100m", "128Mi"}, quantities{"1000m", "2Gi"}, "Always"},
+		{"snapshot-pool", "snapshot-template", "snapshot", quantities{"100m", "512Mi"}, quantities{"1000m", "2Gi"}, "IfNotPresent"},
 	}
 	if len(pools) != len(agents) || len(templates) != len(agents) {
 		t.Fatalf("got %d pools and %d templates, want %d each", len(pools), len(templates), len(agents))
@@ -108,29 +102,11 @@ func TestWarmPools(t *testing.T) {
 				t.Fatalf("got %d containers", len(containers))
 			}
 			c := containers[0]
-			container := "agent"
-			if a.pool == "base-pool" {
-				container = "base"
-			}
-			if c.Name != container || c.Image != "ghcr.io/tmih06/nightshift-"+a.image+":latest" || c.ImagePullPolicy != a.pullPolicy {
+			if c.Name != "agent" || c.Image != "ghcr.io/tmih06/nightshift-"+a.image+":latest" || c.ImagePullPolicy != a.pullPolicy {
 				t.Errorf("container: %+v", c)
 			}
 			if c.Resources.Requests != a.requests || c.Resources.Limits != a.limits {
 				t.Errorf("resources: %+v", c.Resources)
-			}
-			if a.pool == "base-pool" {
-				// The base sandbox runs no agent, so it holds no sandbox
-				// logins: the credential tar is not mounted into it.
-				for _, vm := range c.VolumeMounts {
-					if vm.Name == "agent-creds" {
-						t.Error("base-template mounts agent-creds")
-					}
-				}
-				for _, v := range tpl.Spec.PodTemplate.Spec.Volumes {
-					if v.Name == "agent-creds" {
-						t.Error("base-template carries the agent-creds volume")
-					}
-				}
 			}
 		})
 	}

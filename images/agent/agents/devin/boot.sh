@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Inlined into the devin template's start command by k8s/warmpool.sh, after
+# Inlined into the snapshot template's start command by the pool render, after
 # the logins are untarred. Keep lines within 70 columns.
 # Let Devin act without asking, as agy does: the sandbox and the
 # egress proxy are the guard rails. The image holds the version that

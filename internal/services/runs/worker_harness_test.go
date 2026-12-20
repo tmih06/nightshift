@@ -75,11 +75,11 @@ func TestARequestResolvesTheAgentItNamesToItsPool(t *testing.T) {
 		wantErr  string
 	}{
 		{"a resident request naming nothing gets the default worker", v1.RunRequest{Resident: true}, def, ""},
-		{"an agent that is a worker", v1.RunRequest{Resident: true, Agent: "ompig-slim"}, "ompig-slim-pool", ""},
-		{"an agent that is a worker too", v1.RunRequest{Resident: true, Agent: "devin"}, "devin-pool", ""},
+		{"an agent that is a worker", v1.RunRequest{Resident: true, Agent: "ompig-slim"}, "snapshot-pool", ""},
+		{"an agent that is a worker too", v1.RunRequest{Resident: true, Agent: "devin"}, "snapshot-pool", ""},
 		{"an agent that is not a worker", v1.RunRequest{Resident: true, Agent: "pi"}, "", "workers run on: "},
 		{"an agent that does not exist", v1.RunRequest{Resident: true, Agent: "nope"}, "", `agent "nope"`},
-		{"a one-shot run on any agent", v1.RunRequest{Agent: "pi"}, "pi-pool", ""},
+		{"a one-shot run on any agent", v1.RunRequest{Agent: "pi"}, "snapshot-pool", ""},
 		{"a pool wins over an agent", v1.RunRequest{Resident: true, Pool: "ompig-slim-pool", Agent: "pi"}, "ompig-slim-pool", ""},
 	} {
 		got, err := resolveAgentPool(tc.req)
@@ -104,7 +104,7 @@ func TestAskingByAgentOrByPoolMakesTheSameWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byPool, err := resolveAgentPool(v1.RunRequest{Resident: true, Pool: "ompig-slim-pool", Prompt: "x", Parent: "l", Name: "n"})
+	byPool, err := resolveAgentPool(v1.RunRequest{Resident: true, Pool: "snapshot-pool", Prompt: "x", Parent: "l", Name: "n"})
 	if err != nil {
 		t.Fatal(err)
 	}

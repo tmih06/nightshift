@@ -63,6 +63,7 @@ type Config struct {
 	RemoteBootstrap        func(context.Context, string) (bool, error)
 	WorkerLinks            WorkerLinks
 	RuntimeBundle          http.Handler
+	Snapshot               Snapshot
 	// WebDir holds the built web frontend served at / on the same origin as
 	// the API. Empty leaves only the API running.
 	WebDir string
@@ -142,7 +143,7 @@ func (s *Server) Routes() []string {
 
 func (s *Server) routes() []route {
 	var rs []route
-	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes(), s.sandboxAccountRoutes(), s.workspaceTunnelRoutes(), s.setupRoutes()} {
+	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes(), s.sandboxAccountRoutes(), s.workspaceTunnelRoutes(), s.setupRoutes(), s.snapshotRoutes()} {
 		rs = append(rs, group...)
 	}
 	return rs

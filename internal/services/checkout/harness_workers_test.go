@@ -18,13 +18,13 @@ func TestWorkerHelpersFollowTheCatalogue(t *testing.T) {
 	if _, ok := WorkerForPool("nothing"); ok {
 		t.Error("an unknown pool hosts a worker")
 	}
-	if pool, ok := AgentPool("devin"); !ok || pool != "devin-pool" {
+	if pool, ok := AgentPool("devin"); !ok || pool != "snapshot-pool" {
 		t.Errorf("AgentPool(devin) = %q, %v", pool, ok)
 	}
 	if _, ok := AgentPool("nobody"); ok {
 		t.Error("an unknown agent has a pool")
 	}
-	if pool, ok := WorkerPool(""); !ok || pool != DefaultWorkerAgent()+"-pool" {
+	if pool, ok := WorkerPool(""); !ok || pool != "snapshot-pool" {
 		t.Errorf("the default worker pool = %q, %v", pool, ok)
 	}
 	if _, ok := WorkerPool("pi"); ok {

@@ -38,7 +38,7 @@ func newClaude(hc *http.Client) *claude {
 func (*claude) Info() Info {
 	return Info{
 		ID: "claude", Name: "Claude Code", Secret: "CLAUDE_ACCESS_TOKEN",
-		Pool: "claude-code-pool", LoginFile: ".claude/.credentials.json",
+		Pool: snapshotPool, LoginFile: ".claude/.credentials.json",
 		Hosts: []string{"api.anthropic.com"},
 		Methods: []Method{
 			{

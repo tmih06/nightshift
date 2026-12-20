@@ -1,7 +1,7 @@
-From e18910836e6f2c1ce8f664e4dd941f1c0093cf33 Mon Sep 17 00:00:00 2001
+From 7e63f3df8cea081b31ad38cd2072e02fe80952c4 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 11:16:54 +0000
-Subject: [PATCH 08/16] feat(t3): mount workspaces on the same origin
+Subject: [PATCH 08/17] feat(t3): mount workspaces on the same origin
 
 ---
  apps/web/src/nightshift/Workspaces.tsx             | 14 ++++++++------

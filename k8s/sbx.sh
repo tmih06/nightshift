@@ -13,15 +13,13 @@
 #        sandboxes (even in parallel: each run claims its own).
 #
 # Env overrides: NIGHTSHIFT_CONTEXT or CTX (default kind-agent-sandbox), NS (default nightshift),
-#                POOL (default pi-pool; also codex-pool, claude-code-pool,
-#                agy-pool, ompig-slim-pool, opencode-pool, devin-pool, and
-#                base-pool for a shell-only sandbox with no agent),
+#                POOL (default snapshot-pool, the one snapshot machine),
 #                SBX_NO_EXEC=1 to skip the shell.
 set -euo pipefail
 
 CTX=${NIGHTSHIFT_CONTEXT:-${CTX:-kind-agent-sandbox}}
 NS=${NS:-nightshift}
-POOL=${POOL:-pi-pool}
+POOL=${POOL:-snapshot-pool}
 NAME=claimed-sandbox-$(date +%Y%m%d%H%M%S)-$$
 KEEP=0
 CLAIM_CREATED=0
@@ -41,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 
 if ! "${K[@]}" get sandboxwarmpool "$POOL" >/dev/null 2>&1; then
-  echo "✗ no SandboxWarmPool '$POOL' in ns '$NS' — run: kubectl apply -f k8s/warmpool.yaml" >&2
+  echo "✗ no SandboxWarmPool '$POOL' in ns '$NS' — run: kubectl apply -f k8s/snapshot-pool.yaml" >&2
   exit 1
 fi
 

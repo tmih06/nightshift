@@ -1,7 +1,7 @@
-From 9bd8f133db944206128fd1916431273c0e7f782d Mon Sep 17 00:00:00 2001
+From d1c4765fdeb0af2133b4e0282359b73ace06fac3 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 12:29:16 +0000
-Subject: [PATCH 11/16] feat(t3): rebuild composer pickers on upstream model
+Subject: [PATCH 11/17] feat(t3): rebuild composer pickers on upstream model
  picker
 
 ---

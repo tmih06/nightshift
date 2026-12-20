@@ -100,8 +100,8 @@ func sbxHelpText() string {
 	b.WriteString("\n" + bold("Examples:") + "\n")
 	b.WriteString("  nsh sbx new\n")
 	b.WriteString("  nsh sbx new owner/repo --branch feat/x\n")
-	b.WriteString("  nsh sbx ssh base-pool-xxxxx\n")
-	b.WriteString("  nsh sbx stop base-pool-xxxxx --destroy-volume\n\n")
+	b.WriteString("  nsh sbx ssh snapshot-pool-xxxxx\n")
+	b.WriteString("  nsh sbx stop snapshot-pool-xxxxx --destroy-volume\n\n")
 	b.WriteString(dim("Run 'nsh sbx <command> --help' for flags and keys.") + "\n")
 	return b.String()
 }

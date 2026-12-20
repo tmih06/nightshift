@@ -200,14 +200,14 @@ func TestMCPNotificationsAreAccepted(t *testing.T) {
 	}
 }
 
-func TestMCPToolsListNamesTheSixToolsWithTheirSchemas(t *testing.T) {
+func TestMCPToolsListNamesTheToolsWithTheirSchemas(t *testing.T) {
 	_, ts, toks := mcpFixture(t)
 	resp := rpc(t, ts, toks.full, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
 	if resp.err != nil {
 		t.Fatalf("tools/list = %s", resp.raw)
 	}
 	tools, ok := resp.result["tools"].([]any)
-	if !ok || len(tools) != 6 {
+	if !ok || len(tools) != 7 {
 		t.Fatalf("tools/list = %s", resp.raw)
 	}
 	want := map[string][]string{
@@ -217,6 +217,7 @@ func TestMCPToolsListNamesTheSixToolsWithTheirSchemas(t *testing.T) {
 		"get_worker":       {"worker"},
 		"list_workers":     {},
 		"stop_worker":      {"worker"},
+		"suggest_snapshot_addition": {"tool"},
 	}
 	seen := map[string]bool{}
 	for _, entry := range tools {

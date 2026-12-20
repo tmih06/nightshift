@@ -39,7 +39,7 @@ func newAntigravity(hc *http.Client) *antigravity {
 func (*antigravity) Info() Info {
 	return Info{
 		ID: "antigravity", Name: "Antigravity", Secret: "AGY_ACCESS_TOKEN",
-		Pool: "agy-pool", LoginFile: ".gemini/antigravity-cli/antigravity-oauth-token",
+		Pool: snapshotPool, LoginFile: ".gemini/antigravity-cli/antigravity-oauth-token",
 		Hosts: []string{"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com"},
 		Methods: []Method{
 			{

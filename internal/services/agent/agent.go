@@ -3,9 +3,8 @@
 // to start it on a task.
 //
 // Adding an agent is one entry here plus its directory under
-// images/agent/agents, named the same; k8s/warmpool.sh makes its template and
-// pool from that directory. TestEveryAgentHasAnImageAndAPool keeps the three
-// in step.
+// images/agent/agents (the snapshot installers) and a pin in the root
+// snapshot.yml. TestEveryAgentIsInTheSnapshot keeps them in step.
 package agent
 
 import (
@@ -17,15 +16,14 @@ import (
 
 // Agent is one coding agent CLI.
 type Agent struct {
-	// Name names the agent's image directory, template (<Name>-template), and
-	// pool (<Name>-pool).
+	// Name names the agent's installer directory under images/agent/agents.
 	Name  string
 	Label string
 	// Command is the CLI on the image's PATH.
 	Command string
-	// Contains and Tokens are what name the agent in a pool, template, or
-	// manifest: a substring, or a whole word between non-alphanumerics (so
-	// "pi" matches "pi-pool" but not "api-pool").
+	// Contains and Tokens are what name the agent in a sandbox, pod, or
+	// workspace name: a substring, or a whole word between non-alphanumerics
+	// (so "pi" matches "pi-7f3a" but not "api-pool").
 	Contains []string
 	Tokens   []string
 	// Task is a format for the shell command that runs the prompt in $p to
@@ -58,8 +56,9 @@ type Worker struct {
 	Args []string
 }
 
-// Pool is the name of the agent's warm pool.
-func (a Agent) Pool() string { return a.Name + "-pool" }
+// Pool is the warm pool every agent runs from: the one snapshot pool.
+// The agent CLI is picked inside the sandbox, not by pool.
+func (a Agent) Pool() string { return v1.SnapshotPool }
 
 // Harness is the agent as the contract describes it, its models ending with
 // the CLI's own default.

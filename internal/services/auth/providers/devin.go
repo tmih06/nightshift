@@ -39,7 +39,7 @@ func newDevin(hc *http.Client) *devin {
 func (*devin) Info() Info {
 	return Info{
 		ID: "devin", Name: "Devin", Secret: "DEVIN_ACCESS_TOKEN",
-		Pool: "devin-pool", LoginFile: ".local/share/devin/credentials.toml",
+		Pool: snapshotPool, LoginFile: ".local/share/devin/credentials.toml",
 		Hosts: []string{"server.codeium.com"},
 		Methods: []Method{
 			{

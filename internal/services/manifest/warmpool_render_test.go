@@ -6,30 +6,37 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
-// k8s/warmpool.yaml is k8s/warmpool.sh's output, so an agent's template comes
-// from its directory under images/agent/agents and nowhere else.
-func TestWarmPoolIsWhatTheAgentsRender(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+// k8s/snapshot-pool.yaml is nightshift-snapshot -render's output for the
+// committed snapshot.yml, boot scripts inlined from the installer library.
+func TestSnapshotPoolIsWhatTheBuilderRenders(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	got, err := exec.CommandContext(ctx, "bash", "../../../k8s/warmpool.sh").Output()
-	if err != nil {
-		t.Fatalf("k8s/warmpool.sh: %v", err)
+	out := t.TempDir() + "/snapshot-pool.yaml"
+	cmd := exec.CommandContext(ctx, "go")
+	cmd.Args = append(cmd.Args, "run", "./cmd/nightshift-snapshot", "-render", "-out", out)
+	cmd.Dir = "../../.."
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("nightshift-snapshot -render: %v\n%s", err, combined)
 	}
-	want, err := os.ReadFile("../../../k8s/warmpool.yaml")
+	got, err := os.ReadFile(filepath.Clean(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("../../../k8s/snapshot-pool.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Error("k8s/warmpool.yaml differs from what k8s/warmpool.sh renders; run make warmpool")
+		t.Error("k8s/snapshot-pool.yaml differs from what the builder renders; run make snapshot-render")
 	}
 }
 
-// A Devin sandbox starts acting without asking, as agy's does, and keeps the
-// version its image was built and tested with.
+// A Devin sandbox starts acting without asking, as agy's does.
 func TestDevinSandboxBootsReadyToRun(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Fatalf("jq is required to test the devin template: %v", err)
@@ -38,7 +45,7 @@ func TestDevinSandboxBootsReadyToRun(t *testing.T) {
 	home := openRoot(t, homeDir)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	script := templateScript(t, "devin-template")
+	script := templateScript(t, "snapshot-template")
 	cmd := exec.CommandContext(ctx, "sh", "-c", `eval "$SCRIPT"`)
 	cmd.Env = append(os.Environ(), "HOME="+homeDir, "SCRIPT="+script[:len(script)-len("exec sleep infinity\n")])
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -70,7 +77,7 @@ func TestOmpigSlimSandboxBootsWithDevinLogin(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Fatalf("jq is required to test the ompig-slim template: %v", err)
 	}
-	script := templateScript(t, "ompig-slim-template")
+	script := templateScript(t, "snapshot-template")
 	boot := script[:len(script)-len("exec sleep infinity\n")]
 	runBoot := func(t *testing.T, homeDir string) {
 		t.Helper()

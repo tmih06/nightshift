@@ -200,7 +200,7 @@ The command needs an interactive stdin. Non-interactive management uses
 
 ```sh
 nsh sbx new                                          # pick a provider
-nsh sbx new --provider local --pool pi-pool          # claim from an agent's pool
+nsh sbx new --provider local --pool snapshot-pool    # claim from the snapshot pool
 nsh sbx new --provider local acme/rocket             # Local repository checkout
 nsh sbx new --provider github acme/rocket            # create a codespace
 nsh sbx new --provider github acme/rocket --branch feat/x

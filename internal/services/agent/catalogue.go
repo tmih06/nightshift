@@ -30,7 +30,7 @@ func short(id, family string) v1.HarnessModel {
 	return v1.HarnessModel{ID: id, Label: id, Note: "latest " + family}
 }
 
-// catalogue is every agent. Match takes the first that names a pool, so an
+// catalogue is every agent. Match takes the first that names a sandbox, so an
 // agent whose words another's could contain comes first, and the short
 // tokens come last.
 func catalogue() []Agent {

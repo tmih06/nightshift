@@ -24,7 +24,7 @@ func TestNamespacePoliciesNeverSelectEveryPod(t *testing.T) {
 			t.Errorf("close k8s root: %v", err)
 		}
 	})
-	for _, file := range []string{"egress.yaml", "auth.yaml", "warmpool.yaml", "nightshiftd.yaml"} {
+	for _, file := range []string{"egress.yaml", "auth.yaml", "snapshot-pool.yaml", "nightshiftd.yaml"} {
 		raw, err := root.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -60,7 +60,7 @@ func TestNamespacePoliciesNeverSelectEveryPod(t *testing.T) {
 // policy so warm-pool sandboxes can reach only the egress proxy on TCP 8080
 // (matching sandbox-volume-egress).
 func TestWarmPoolTemplatesRestrictEgressToTheProxy(t *testing.T) {
-	raw, err := os.ReadFile("../../../k8s/warmpool.yaml")
+	raw, err := os.ReadFile("../../../k8s/snapshot-pool.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +127,6 @@ func TestWarmPoolTemplatesRestrictEgressToTheProxy(t *testing.T) {
 		}
 	}
 	if templates == 0 {
-		t.Fatal("k8s/warmpool.yaml has no SandboxTemplate")
+		t.Fatal("k8s/snapshot-pool.yaml has no SandboxTemplate")
 	}
 }

@@ -22,8 +22,8 @@ import (
 )
 
 // defaultShellPool is the pool `nightshift shell` claims from when --pool
-// stays silent: the base image, a shell and no agent.
-const defaultShellPool = "base-pool"
+// stays silent: the snapshot pool, a shell with every agent's tools on it.
+const defaultShellPool = v1.SnapshotPool
 
 // newShellFlags is newWorkerFlags for the shell commands: the shared
 // --api/--token pair, seeded from the environment options.

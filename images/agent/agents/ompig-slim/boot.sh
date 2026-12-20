@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Inlined into the ompig-slim template's start command by k8s/warmpool.sh, after
+# Inlined into the snapshot template's start command by the pool render, after
 # the logins are untarred. Keep lines within 70 columns.
 # Seed ompig-slim's auth.json from the Devin placeholder when present,
 # so ompig-slim adopts it on first start without an interactive login.

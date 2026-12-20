@@ -190,12 +190,21 @@ func newServer(cfg Config, token string, backend *live.Backend, tunnels *tunnel.
 		TunnelRegistry:  registry, WorkspaceTunnels: tunnels,
 		RemoteBootstrap: remoteBootstrap(setup.bootstrap, registry, tunnels),
 		Setup:           setup, ValidateSandboxAccount: validateSandboxAccount,
-		RuntimeBundle: setup.bundle.handler(),
+		RuntimeBundle: setup.bundle.handler(), Snapshot: snapshotService(cfg),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)
 	}
 	return s, nil
+}
+
+func snapshotService(cfg Config) *snapshotStore {
+	s, err := openSnapshotStore(cfg.WorkspaceDB)
+	if err != nil {
+		log.Warn("snapshot state unavailable", "err", err)
+		return nil
+	}
+	return s
 }
 
 // accountsOf is the backend's accounts, or nil when it has none, so that the

@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Inlined into the agy template's start command by k8s/warmpool.sh, after
+# Inlined into the snapshot template's start command by the pool render, after
 # the logins are untarred. Keep lines within 70 columns.
 # Open agy straight at its prompt and let it act without asking:
 # the sandbox and the egress proxy are the guard rails. agy trusts

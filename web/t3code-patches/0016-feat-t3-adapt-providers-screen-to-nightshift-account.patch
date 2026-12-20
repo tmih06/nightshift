@@ -1,7 +1,7 @@
-From f70b4b070cf1927e009a2f7ab560cdc31eddfab3 Mon Sep 17 00:00:00 2001
+From ce1d7e427fd1e685c7c2b4f3ef9dca038371771e Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 13:44:59 +0000
-Subject: [PATCH 16/16] feat(t3): adapt providers screen to nightshift
+Subject: [PATCH 16/17] feat(t3): adapt providers screen to nightshift
  accounts, drop ai section from environments
 
 ---

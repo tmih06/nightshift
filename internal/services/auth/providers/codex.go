@@ -54,7 +54,7 @@ func newCodex(hc *http.Client) *codex {
 
 func (*codex) Info() Info {
 	return Info{
-		ID: "codex", Name: "Codex", Secret: "CODEX_ACCESS_TOKEN", Pool: "codex-pool",
+		ID: "codex", Name: "Codex", Secret: "CODEX_ACCESS_TOKEN", Pool: snapshotPool,
 		LoginFile: ".codex/auth.json", Hosts: []string{"chatgpt.com"},
 		Methods: []Method{
 			{

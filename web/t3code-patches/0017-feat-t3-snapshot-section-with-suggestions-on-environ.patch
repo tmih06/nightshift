@@ -1,0 +1,224 @@
+From 482ee1a5eeea0319b329bda380688994fb9a8859 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 14:12:30 +0000
+Subject: [PATCH 17/17] feat(t3): snapshot section with suggestions on
+ environments page
+
+---
+ apps/web/src/nightshift/SandboxInventory.tsx | 174 ++++++++++++++++++-
+ apps/web/src/nightshift/Workspaces.tsx       |   3 +-
+ 2 files changed, 174 insertions(+), 3 deletions(-)
+
+diff --git a/apps/web/src/nightshift/SandboxInventory.tsx b/apps/web/src/nightshift/SandboxInventory.tsx
+index aa7c8ad35e..98b753690f 100644
+--- a/apps/web/src/nightshift/SandboxInventory.tsx
++++ b/apps/web/src/nightshift/SandboxInventory.tsx
+@@ -1,8 +1,11 @@
+ import { T, useGT } from "gt-react";
+-import { useEffect, useState } from "react";
++import { useEffect, useState, type FormEvent } from "react";
+ 
+ import { RelativeTime } from "../components/RelativeTime";
+-import { SettingsSection } from "../components/settings/settingsLayout";
++import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
++import { Button } from "../components/ui/button";
++import { Input } from "../components/ui/input";
++import { Label } from "../components/ui/label";
+ import { Badge } from "../components/ui/badge";
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+ import { useSandboxProviderName } from "./AccountIdentity";
+@@ -208,3 +211,170 @@ export function NightshiftSandboxesTable({
+     </SettingsSection>
+   );
+ }
++
++interface SnapshotSuggestionRecord {
++  readonly id: string;
++  readonly tool: string;
++  readonly reason?: string;
++  readonly by?: string;
++  readonly status: string;
++}
++
++interface SnapshotStateRecord {
++  readonly image?: string;
++  readonly hash?: string;
++  readonly builtAt?: string;
++  readonly suggestions: readonly SnapshotSuggestionRecord[];
++}
++
++const suggestionBadge: Record<string, { label: string; variant: StatusVariant }> = {
++  pending: { label: "Pending", variant: "warning" },
++  approved: { label: "Approved", variant: "success" },
++  applied: { label: "Applied", variant: "secondary" },
++  dismissed: { label: "Dismissed", variant: "secondary" },
++};
++
++export function NightshiftSnapshotSection({ bearer }: { bearer: string }) {
++  const gt = useGT();
++  const [state, setState] = useState<SnapshotStateRecord | null>(null);
++  const [tool, setTool] = useState("");
++  const [reason, setReason] = useState("");
++
++  useEffect(() => {
++    let active = true;
++    const load = () => {
++      void nightshiftAPI<SnapshotStateRecord>(bearer, "snapshot").then(
++        (out) => {
++          if (active) setState(out);
++        },
++        () => undefined,
++      );
++    };
++    load();
++    const timer = setInterval(load, 5000);
++    return () => {
++      active = false;
++      clearInterval(timer);
++    };
++  }, [bearer]);
++
++  const reload = () => {
++    void nightshiftAPI<SnapshotStateRecord>(bearer, "snapshot").then(setState, () => undefined);
++  };
++
++  const decide = (id: string, action: "approve" | "dismiss") => {
++    void nightshiftAPI(bearer, `snapshot/suggestions/${encodeURIComponent(id)}/decide`, "POST", {
++      action,
++    }).then(reload, reload);
++  };
++
++  const suggest = (event: FormEvent<HTMLFormElement>) => {
++    event.preventDefault();
++    const value = tool.trim();
++    if (!value) return;
++    void nightshiftAPI(bearer, "snapshot/suggestions", "POST", {
++      tool: value,
++      reason: reason.trim(),
++    }).then(
++      () => {
++        setTool("");
++        setReason("");
++        reload();
++      },
++      reload,
++    );
++  };
++
++  return (
++    <SettingsSection title={gt`Snapshot`}>
++      <div className="grid gap-3 px-3 py-3 sm:px-4">
++        <SettingsRow
++          title={<T>Current snapshot</T>}
++          description={
++            state?.image
++              ? `${state.image}${state.hash ? ` · ${state.hash}` : ""}${state.builtAt ? ` · ${new Date(state.builtAt).toLocaleString()}` : ""}`
++              : gt`Not built yet`
++          }
++        />
++        {state && state.suggestions.length > 0 ? (
++          <div className="grid gap-2">
++            {state.suggestions.map((suggestion) => {
++              const badge = suggestionBadge[suggestion.status] ?? {
++                label: suggestion.status,
++                variant: "secondary" as StatusVariant,
++              };
++              return (
++                <div key={suggestion.id} className="flex min-w-0 items-center justify-between gap-3">
++                  <div className="min-w-0">
++                    <p className="truncate text-sm">{suggestion.tool}</p>
++                    <p className="truncate text-xs text-muted-foreground">
++                      {suggestion.reason}
++                      {suggestion.by ? ` · ${suggestion.by}` : ""}
++                    </p>
++                  </div>
++                  <span className="flex shrink-0 items-center gap-2">
++                    <Badge variant={badge.variant}>{badge.label}</Badge>
++                    {suggestion.status === "pending" ? (
++                      <>
++                        <Button
++                          size="sm"
++                          variant="outline"
++                          onClick={() => decide(suggestion.id, "approve")}
++                        >
++                          <T>Approve</T>
++                        </Button>
++                        <Button
++                          size="sm"
++                          variant="ghost"
++                          onClick={() => decide(suggestion.id, "dismiss")}
++                        >
++                          <T>Dismiss</T>
++                        </Button>
++                      </>
++                    ) : null}
++                  </span>
++                </div>
++              );
++            })}
++          </div>
++        ) : (
++          <p className="text-sm text-muted-foreground">
++            <T>No suggestions yet. Agents suggest tools here; approved ones bake into the next build.</T>
++          </p>
++        )}
++        <form onSubmit={suggest} className="grid gap-2">
++          <div className="grid gap-2 sm:grid-cols-2">
++            <div className="grid gap-2">
++              <Label htmlFor="nightshift-snapshot-tool">
++                <T>Tool</T>
++              </Label>
++              <Input
++                id="nightshift-snapshot-tool"
++                value={tool}
++                onChange={(event) => setTool(event.currentTarget.value)}
++                placeholder="bun"
++                required
++              />
++            </div>
++            <div className="grid gap-2">
++              <Label htmlFor="nightshift-snapshot-reason">
++                <T>Reason</T>
++              </Label>
++              <Input
++                id="nightshift-snapshot-reason"
++                value={reason}
++                onChange={(event) => setReason(event.currentTarget.value)}
++                placeholder={gt`The project needs it`}
++              />
++            </div>
++          </div>
++          <div>
++            <Button type="submit" size="sm" disabled={!tool.trim()}>
++              <T>Suggest addition</T>
++            </Button>
++          </div>
++        </form>
++      </div>
++    </SettingsSection>
++  );
++}
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 72527abd98..1d45a5e63a 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -86,7 +86,7 @@ import { SessionComposer, type SandboxSize, type SessionPrompt } from "./Session
+ import { WorkspaceLabels } from "./WorkspaceLabels";
+ import { nightshiftAPI, useWorkspacePool } from "./workspacePool";
+ import { NightshiftSetup, SetupSettingsRow } from "./WorkspaceSetup";
+-import { NightshiftSandboxesTable } from "./SandboxInventory";
++import { NightshiftSandboxesTable, NightshiftSnapshotSection } from "./SandboxInventory";
+ import { SandboxProvidersSection } from "./WorkspaceSettings";
+ 
+ interface Workspace {
+@@ -535,6 +535,7 @@ export function NightshiftBackendSections() {
+   return (
+     <>
+       <NightshiftSandboxesTable bearer={state.bearer} accounts={state.pool.accounts} />
++      <NightshiftSnapshotSection bearer={state.bearer} />
+       <SandboxProvidersSection
+         bearer={state.bearer}
+         pool={state.pool}
+-- 
+2.53.0
+
