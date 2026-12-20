@@ -26,12 +26,12 @@ t3code-image: ## Build the T3 Code sandbox image locally
 	docker build -t nightshift-base:local images/base
 	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --build-context agents=images/agent -t nightshift-t3:phase1 -'
 
-t3code-web-image: ## Build the T3 Code web image locally
+t3code-web-image: ## Build the T3 Code web bundle image locally
 	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --target browser -t nightshift-t3-web:local -'
 
 # The setup scripts copy any API keys in your environment into the egress proxy,
 # start nightshift-auth, and the manifest resets warm pool sizes.
-up: ## Install or update the whole stack (applies every manifest)
+up: t3code-web-image ## Install or update the whole stack (applies every manifest)
 ifneq ($(filter kind-%,$(CONTEXT)),)
 	docker build -t nightshift-base:local images/base
 endif
@@ -49,7 +49,7 @@ images: # Builds the local service images and loads them into kind.
 	kind load docker-image nightshift-egress-proxy:local nightshift-auth:local --name $(KIND_CLUSTER)
 
 # Leaves secrets, replica counts, and warm pools as they are.
-redeploy: images ## Rebuild from this checkout and restart (kind only)
+redeploy: images t3code-web-image ## Rebuild from this checkout and restart (kind only)
 	$(KUBECTL) apply -f k8s/egress.yaml
 	$(KUBECTL) -n nightshift-egress rollout restart deploy/egress-proxy
 	$(KUBECTL) -n nightshift-egress rollout status deploy/egress-proxy --timeout=120s

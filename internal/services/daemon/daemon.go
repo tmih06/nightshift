@@ -50,7 +50,7 @@ type Config struct {
 	AuthURL, ProxyURL string
 	// NoAccounts leaves the accounts endpoints out.
 	NoAccounts         bool
-	WorkspaceOrigin    string
+	WebDir             string
 	WorkspaceDB        string
 	TunnelEgress       string
 	RemoteTunnelOrigin string
@@ -185,7 +185,7 @@ func newServer(cfg Config, token string, backend *live.Backend, tunnels *tunnel.
 		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
 		Fleet:   backend.Fleet, Claims: backend.Claims, Checkouts: backend.Checkouts, Volumes: backend.Volumes,
 		Terminals: backend.Terminals, Accounts: accountsOf(backend), Runs: backend.Runs, Roles: backend.Roles, Sessions: backend.Runs, WorkerLinks: backend.Runs,
-		Workspaces: registry, WorkspaceOrigin: cfg.WorkspaceOrigin, WorkspaceGateway: registry,
+		Workspaces: registry, WorkspaceGateway: registry, WebDir: cfg.WebDir,
 		SandboxAccounts: cluster.SandboxAccounts{RemoteUsage: registry.ProviderUsage},
 		TunnelRegistry:  registry, WorkspaceTunnels: tunnels,
 		RemoteBootstrap: remoteBootstrap(setup.bootstrap, registry, tunnels),

@@ -41,6 +41,10 @@ fi
 k() { kubectl --context "${CONTEXT}" "$@"; }
 
 if [ "${IS_KIND}" = 1 ] && [ -z "${NIGHTSHIFTD_IMAGE:-}" ]; then
+  if ! docker image inspect nightshift-t3-web:local >/dev/null 2>&1; then
+    echo "1/5 Building the web control panel bundle..."
+    bash -o pipefail -c "bash '${REPO_ROOT}/scripts/dev/t3code-source' archive | docker build --target browser -t nightshift-t3-web:local -"
+  fi
   echo "1/5 Building ${IMAGE} and loading it into kind cluster ${CLUSTER}..."
   docker build -f "${REPO_ROOT}/images/nightshiftd/Dockerfile" -t "${IMAGE}" "${REPO_ROOT}"
   kind load docker-image "${IMAGE}" --name "${CLUSTER}"

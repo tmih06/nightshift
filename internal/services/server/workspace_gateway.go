@@ -21,13 +21,15 @@ import (
 )
 
 const gatewayBootstrap = "/_nightshift/attach"
-const gatewayCookie = "__Host-nightshift-workspace"
-const httpsScheme = "https"
 const workspaceSessionTTL = 15 * time.Minute
 const attachTTL = time.Minute
+const workspacePrefix = "/workspaces/"
+const (
+	httpScheme  = "http"
+	httpsScheme = "https"
+)
 
 var gatewayID = regexp.MustCompile(`^workspace-[a-f0-9]{24}$`)
-var gatewayDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 
 type WorkspaceGateway interface {
 	WorkspaceTarget(context.Context, string) (address, podUID string, err error)
@@ -35,31 +37,58 @@ type WorkspaceGateway interface {
 	WorkspaceThread(context.Context, string, string) (v1.WorkspaceThread, error)
 }
 
-func parseWorkspaceOrigin(raw string) (*url.URL, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
-		!gatewayDomain.MatchString(u.Hostname()) || net.ParseIP(u.Hostname()) != nil {
-		return nil, errors.New("workspace origin must be an HTTP(S) origin with a DNS hostname")
-	}
-	if u.Scheme != httpsScheme && (u.Scheme != "http" || !strings.HasSuffix(u.Hostname(), ".localhost")) {
-		return nil, errors.New("workspace origin must use HTTPS except under .localhost")
-	}
-	return u, nil
+func workspaceServePath(id string) string {
+	return workspacePrefix + id
 }
 
-func (s *Server) workspaceOrigin(id string) string {
-	return s.workspaceBase.Scheme + "://" + id + "." + s.workspaceBase.Host
+func workspaceCookieName(id string) string {
+	return "nightshift-workspace-" + id
 }
 
-func (s *Server) workspaceHost(host string) (string, bool) {
-	if s.workspaceBase == nil {
-		return "", false
+func splitWorkspaceRequestPath(path string) (id, rest string, ok bool) {
+	if !strings.HasPrefix(path, workspacePrefix) {
+		return "", "", false
 	}
-	id, ok := strings.CutSuffix(strings.ToLower(host), "."+s.workspaceBase.Host)
-	return id, ok
+	tail := strings.TrimPrefix(path, workspacePrefix)
+	id, rest, found := strings.Cut(tail, "/")
+	if !found {
+		rest = "/"
+	} else {
+		rest = "/" + rest
+	}
+	return id, rest, true
+}
+
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return httpsScheme
+	}
+	if proto := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); proto == httpScheme || proto == httpsScheme {
+		return proto
+	}
+	return httpScheme
+}
+
+func requestHost(r *http.Request) string {
+	if host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); host != "" {
+		return host
+	}
+	return r.Host
+}
+
+func requestOrigin(r *http.Request) string {
+	return requestScheme(r) + "://" + requestHost(r)
+}
+
+func originMatchesRequest(r *http.Request, origin string) bool {
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || (u.Scheme != httpScheme && u.Scheme != httpsScheme) {
+		return false
+	}
+	return strings.EqualFold(u.Host, requestHost(r))
 }
 
 func (s *Server) signWorkspace(kind, scope string, expiry time.Time) string {
@@ -89,7 +118,7 @@ func (s *Server) verifyWorkspace(kind, scope, value string, now time.Time) (time
 }
 
 func (s *Server) attachWorkspace(w http.ResponseWriter, r *http.Request) error {
-	if s.workspaceBase == nil || s.cfg.WorkspaceGateway == nil {
+	if s.cfg.WorkspaceGateway == nil {
 		return notFound("workspace gateway is not enabled")
 	}
 	id := r.PathValue("id")
@@ -103,7 +132,8 @@ func (s *Server) attachWorkspace(w http.ResponseWriter, r *http.Request) error {
 	ticket := s.signWorkspace("attach", id, time.Now().Add(attachTTL))
 	query := url.Values{"ticket": {ticket}, "pair": {pair}}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, v1.WorkspaceAttachment{URL: s.workspaceOrigin(id) + gatewayBootstrap + "#" + query.Encode()})
+	attachment := requestOrigin(r) + workspaceServePath(id) + gatewayBootstrap + "#" + query.Encode()
+	writeJSON(w, http.StatusOK, v1.WorkspaceAttachment{URL: attachment})
 	return nil
 }
 
@@ -167,24 +197,12 @@ func (s *Server) runWorkspaceThread(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
+// serveWorkspace handles a workspace's T3 HTTP and WebSocket traffic mounted at
+// /workspaces/<id>/* on the same origin as the control panel.
 func (s *Server) serveWorkspace(id string, w http.ResponseWriter, r *http.Request) {
 	if !gatewayID.MatchString(id) || s.cfg.WorkspaceGateway == nil {
 		writeProblem(w, notFound("no such workspace session"))
 		return
-	}
-	origin := r.Header.Get("Origin")
-	if origin == s.workspaceBase.String() {
-		headers := w.Header()
-		headers.Set("Access-Control-Allow-Origin", origin)
-		headers.Set("Access-Control-Allow-Credentials", "true")
-		headers.Set("Access-Control-Expose-Headers", "WWW-Authenticate, DPoP-Nonce, ETag")
-		headers.Add("Vary", "Origin")
-		if r.Method == http.MethodOptions {
-			headers.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			headers.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Content-Encoding, DPoP, X-Nightshift-Attach, Traceparent, Tracestate, B3, If-None-Match, If-Modified-Since, X-T3-Orchestration-Protocol")
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
 	}
 	if r.URL.Path == gatewayBootstrap {
 		s.serveWorkspaceBootstrap(id, w, r)
@@ -195,12 +213,15 @@ func (s *Server) serveWorkspace(id string, w http.ResponseWriter, r *http.Reques
 
 func (s *Server) proxyWorkspace(id string, w http.ResponseWriter, r *http.Request) {
 	from := r.Header.Get("Origin")
-	if from != s.workspaceOrigin(id) && from != s.workspaceBase.String() &&
-		(from != "" || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")) {
+	if from != "" && !originMatchesRequest(r, from) {
 		writeProblem(w, workspaceUnauthorized())
 		return
 	}
-	cookie, err := r.Cookie(gatewayCookie)
+	if from == "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		writeProblem(w, workspaceUnauthorized())
+		return
+	}
+	cookie, err := r.Cookie(workspaceCookieName(id))
 	if err != nil {
 		writeProblem(w, workspaceUnauthorized())
 		return
@@ -229,7 +250,7 @@ func (s *Server) proxyForWorkspace(ctx context.Context, id string) (*httputil.Re
 		if s.cfg.WorkspaceTunnels == nil {
 			return nil, v1.ErrWorkspaceNotReady
 		}
-		proxy := s.workspaceProxy("127.0.0.1:3773")
+		proxy := s.workspaceProxy(id, "127.0.0.1:3773")
 		transport := newWorkspaceTransport()
 		transport.DisableKeepAlives = true
 		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -246,7 +267,7 @@ func (s *Server) proxyForWorkspace(ctx context.Context, id string) (*httputil.Re
 	if err != nil {
 		return nil, fmt.Errorf("resolve workspace target: %w", err)
 	}
-	return s.workspaceProxy(address), nil
+	return s.workspaceProxy(id, address), nil
 }
 
 func workspaceUnauthorized() error {
@@ -257,37 +278,40 @@ func workspaceUnavailable() error {
 	return &apiError{status: http.StatusServiceUnavailable, code: v1.CodeUnavailable, detail: "workspace sandbox is not ready"}
 }
 
-func (s *Server) workspaceProxy(address string) *httputil.ReverseProxy {
+func (s *Server) workspaceProxy(id, address string) *httputil.ReverseProxy {
+	cookieName := workspaceCookieName(id)
 	return &httputil.ReverseProxy{
 		Transport: s.workspaceTransport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(&url.URL{Scheme: "http", Host: address})
 			p.Out.Host = p.In.Host
 			p.SetXForwarded()
-			p.Out.Header.Set("X-Forwarded-Proto", s.workspaceBase.Scheme)
-			if _, isNightshiftCredential := s.authenticate(p.In); isNightshiftCredential || p.In.Header.Get("Origin") != s.workspaceBase.String() {
+			p.Out.Header.Set("X-Forwarded-Proto", requestScheme(p.In))
+			if _, isNightshiftCredential := s.authenticate(p.In); isNightshiftCredential {
 				p.Out.Header.Del("Authorization")
 			}
 			p.Out.Header.Del("Cookie")
 			for _, cookie := range p.In.Cookies() {
-				if cookie.Name != gatewayCookie {
+				if cookie.Name != cookieName {
 					p.Out.AddCookie(cookie)
 				}
 			}
 		},
-		ModifyResponse: filterWorkspaceResponse,
-		ErrorHandler:   func(w http.ResponseWriter, _ *http.Request, _ error) { writeProblem(w, workspaceUnavailable()) },
+		ModifyResponse: func(resp *http.Response) error {
+			return filterWorkspaceResponse(resp, cookieName)
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { writeProblem(w, workspaceUnavailable()) },
 	}
 }
 
-func filterWorkspaceResponse(resp *http.Response) error {
+func filterWorkspaceResponse(resp *http.Response, cookieName string) error {
 	for name := range resp.Header {
 		if strings.HasPrefix(strings.ToLower(name), "access-control-") {
 			resp.Header.Del(name)
 		}
 	}
 	for _, cookie := range resp.Cookies() {
-		if cookie.Name == gatewayCookie || cookie.Domain != "" {
+		if cookie.Name == cookieName || strings.HasPrefix(cookie.Name, "nightshift-workspace-") || cookie.Domain != "" {
 			return errors.New("workspace issued a disallowed cookie")
 		}
 	}

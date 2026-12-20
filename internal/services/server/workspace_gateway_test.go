@@ -32,7 +32,10 @@ func (testWorkspaceGateway) WorkspaceThread(context.Context, string, string) (v1
 
 func gatewayServer(t *testing.T, target string) *Server {
 	t.Helper()
-	s, err := New(Config{Token: token, WorkspaceOrigin: testPublicOrigin, WorkspaceGateway: testWorkspaceGateway{upstream: target}})
+	s, err := New(Config{
+		Token: token, Hosts: []string{"nightshift.localhost"},
+		WorkspaceGateway: testWorkspaceGateway{upstream: target},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +47,15 @@ func gatewayRequest(t *testing.T, method, target string) *http.Request {
 	return httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody)
 }
 
-func testGatewayCookie(name, value string) *http.Cookie {
-	return &http.Cookie{Name: name, Value: value, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+func workspaceURL(id, p string) string {
+	return testPublicOrigin + workspaceServePath(id) + p
+}
+
+func testGatewayCookie(id, value string) *http.Cookie {
+	return &http.Cookie{
+		Name: workspaceCookieName(id), Value: value,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	}
 }
 
 func TestWorkspaceGatewayRejectsUnauthorizedHTTPAndWS(t *testing.T) {
@@ -56,18 +66,18 @@ func TestWorkspaceGatewayRejectsUnauthorizedHTTPAndWS(t *testing.T) {
 		name, id, path, cookie, origin string
 	}{
 		{"http", gatewayTestID, "/", "", ""},
-		{"websocket", gatewayTestID, "/ws", "", s.workspaceOrigin(gatewayTestID)},
-		{"wrong session", otherGatewayID, "/ws", valid, s.workspaceOrigin(otherGatewayID)},
+		{"websocket", gatewayTestID, "/ws", "", workspaceURL(gatewayTestID, "/")},
+		{"wrong session", otherGatewayID, "/ws", valid, workspaceURL(otherGatewayID, "/")},
 		{"cross origin", gatewayTestID, "/ws", valid, "https://unrelated.example"},
 		{"expired", gatewayTestID, "/", expired, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := gatewayRequest(t, http.MethodGet, s.workspaceOrigin(tc.id)+tc.path)
+			req := gatewayRequest(t, http.MethodGet, workspaceURL(tc.id, tc.path))
 			if tc.origin != "" {
 				req.Header.Set("Origin", tc.origin)
 			}
 			if tc.cookie != "" {
-				req.AddCookie(testGatewayCookie(gatewayCookie, tc.cookie))
+				req.AddCookie(testGatewayCookie(tc.id, tc.cookie))
 			}
 			req.Header.Set("Authorization", "Bearer "+token)
 			if tc.path == "/ws" {
@@ -85,6 +95,9 @@ func TestWorkspaceGatewayRejectsUnauthorizedHTTPAndWS(t *testing.T) {
 
 func TestWorkspaceAttachmentFiltersGatewayCredentials(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/project" {
+			t.Errorf("proxied path = %q, want /project", r.URL.Path)
+		}
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "t3=browser" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -99,11 +112,12 @@ func TestWorkspaceAttachmentFiltersGatewayCredentials(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	ticket := httptest.NewRecorder()
 	h.ServeHTTP(ticket, req)
-	if ticket.Code != http.StatusOK || !strings.Contains(ticket.Body.String(), "pair=native-pair") {
-		t.Fatalf("could not mint attachment: %d", ticket.Code)
+	if ticket.Code != http.StatusOK || !strings.Contains(ticket.Body.String(), "pair=native-pair") ||
+		!strings.Contains(ticket.Body.String(), workspaceServePath(gatewayTestID)+gatewayBootstrap) {
+		t.Fatalf("could not mint attachment: %d %s", ticket.Code, ticket.Body)
 	}
 
-	post := gatewayRequest(t, http.MethodPost, s.workspaceOrigin(gatewayTestID)+gatewayBootstrap)
+	post := gatewayRequest(t, http.MethodPost, workspaceURL(gatewayTestID, gatewayBootstrap))
 	post.Header.Set("Origin", testPublicOrigin)
 	post.Header.Set("X-Nightshift-Attach", s.signWorkspace("attach", gatewayTestID, time.Now().Add(time.Minute)))
 	attached := httptest.NewRecorder()
@@ -111,35 +125,23 @@ func TestWorkspaceAttachmentFiltersGatewayCredentials(t *testing.T) {
 	if attached.Code != http.StatusNoContent || len(attached.Result().Cookies()) != 1 {
 		t.Fatalf("could not exchange attachment: %d", attached.Code)
 	}
-	if attached.Header().Get("Access-Control-Allow-Origin") != testPublicOrigin {
-		t.Fatal("the trusted T3 client cannot exchange its attachment")
-	}
 	cookie := attached.Result().Cookies()[0]
-	if !cookie.HttpOnly || cookie.Domain != "" || cookie.SameSite != http.SameSiteStrictMode {
-		t.Fatal("gateway cookie is not isolated to the workspace origin")
+	if cookie.Name != workspaceCookieName(gatewayTestID) ||
+		cookie.Path != workspaceServePath(gatewayTestID) ||
+		!cookie.HttpOnly || cookie.Domain != "" || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("gateway cookie is not scoped to the workspace path: %+v", cookie)
 	}
 
-	page := gatewayRequest(t, http.MethodGet, s.workspaceOrigin(gatewayTestID)+"/project")
+	page := gatewayRequest(t, http.MethodGet, workspaceURL(gatewayTestID, "/project"))
 	page.AddCookie(cookie)
 	page.Header.Set("Authorization", "Bearer "+token)
 	page.Header.Set("Origin", testPublicOrigin)
-	page.AddCookie(testGatewayCookie("t3", "browser"))
+	page.AddCookie(testGatewayCookie(gatewayTestID, cookie.Value))
+	page.AddCookie(&http.Cookie{Name: "t3", Value: "browser", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	proxied := httptest.NewRecorder()
 	h.ServeHTTP(proxied, page)
 	if proxied.Code != http.StatusNoContent || proxied.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
 		t.Fatalf("request did not reach upstream safely: %d", proxied.Code)
-	}
-}
-
-func TestWorkspaceOriginRequiresTLSExceptLocalhost(t *testing.T) {
-	for _, bad := range []string{"http://example.com", "https://example.com/path", "https://user@example.com", "http://127.0.0.1:7777"} {
-		if _, err := parseWorkspaceOrigin(bad); err == nil {
-			t.Errorf("accepted origin %q", bad)
-		}
-	}
-	base, err := parseWorkspaceOrigin(testPublicOrigin)
-	if err != nil || base == nil || base.String() != testPublicOrigin {
-		t.Fatalf("did not accept .localhost: %v", err)
 	}
 }
 

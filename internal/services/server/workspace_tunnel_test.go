@@ -42,8 +42,8 @@ func TestTunnelWorkspaceNeverFallsBackToDirectRouting(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("offline attach status = %d, want 503", rec.Code)
 	}
-	resource := gatewayRequest(t, http.MethodGet, s.workspaceOrigin(gatewayTestID)+"/")
-	resource.AddCookie(testGatewayCookie(gatewayCookie, s.signWorkspace("browser", gatewayTestID, time.Now().Add(time.Minute))))
+	resource := gatewayRequest(t, http.MethodGet, workspaceURL(gatewayTestID, "/"))
+	resource.AddCookie(testGatewayCookie(gatewayTestID, s.signWorkspace("browser", gatewayTestID, time.Now().Add(time.Minute))))
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, resource)
 	if rec.Code != http.StatusServiceUnavailable {

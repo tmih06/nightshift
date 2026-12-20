@@ -90,6 +90,7 @@ func registerConfigFlags(flags *flag.FlagSet, cfg *daemon.Config, hosts *hostLis
 	flags.StringVar(&cfg.RemoteBundleURL, "remote-bundle-url", os.Getenv("NIGHTSHIFT_REMOTE_BUNDLE_URL"), "HTTPS URL of the Linux remote workspace bundle")
 	flags.StringVar(&cfg.RemoteBundleSHA256, "remote-bundle-sha256", os.Getenv("NIGHTSHIFT_REMOTE_BUNDLE_SHA256"), "expected SHA-256 of the remote workspace bundle")
 	flags.StringVar(&cfg.RemoteBundleFile, "remote-bundle-file", os.Getenv("NIGHTSHIFT_REMOTE_BUNDLE_FILE"), "local runtime archive to serve through the public tunnel origin")
+	flags.StringVar(&cfg.WebDir, "web-dir", os.Getenv("NIGHTSHIFT_WEB_DIR"), "built web frontend served at / beside the API; empty serves the API alone")
 	flags.StringVar(&cfg.WorkspaceDB, "workspace-db", os.Getenv("NIGHTSHIFT_WORKSPACE_DB"), "SQLite path for workspace records; defaults to the user's Nightshift config directory")
 	flags.StringVar(&cfg.TunnelEgress, "tunnel-egress", os.Getenv("NIGHTSHIFT_TUNNEL_EGRESS"), "policy-enforcing AI egress proxy host:port for sandbox tunnels")
 	flags.StringVar(&cfg.Listen, "listen", "127.0.0.1:7777", "address to serve on")
@@ -101,7 +102,6 @@ func registerConfigFlags(flags *flag.FlagSet, cfg *daemon.Config, hosts *hostLis
 	flags.StringVar(&cfg.AuthURL, "auth-url", "", "where nightshift-auth is reached; empty uses kubectl port-forward")
 	flags.StringVar(&cfg.ProxyURL, "proxy-url", "", "where the egress proxy's admin port is reached; empty uses kubectl port-forward")
 	flags.BoolVar(&cfg.NoAccounts, "no-accounts", false, "leave the accounts endpoints out")
-	flags.StringVar(&cfg.WorkspaceOrigin, "workspace-origin", os.Getenv("NIGHTSHIFT_WORKSPACE_ORIGIN"), "public browser origin with dedicated workspace subdomains; empty disables the browser gateway")
 }
 
 // start serves the API and takes up the runs the cluster remembers.

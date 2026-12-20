@@ -7,7 +7,7 @@ import (
 
 func (s *Server) serveWorkspaceBootstrap(id string, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost || r.Header.Get("Origin") != s.workspaceBase.String() {
+	if r.Method != http.MethodPost || !originMatchesRequest(r, r.Header.Get("Origin")) {
 		writeProblem(w, workspaceUnauthorized())
 		return
 	}
@@ -18,8 +18,8 @@ func (s *Server) serveWorkspaceBootstrap(id string, w http.ResponseWriter, r *ht
 	}
 	expiry := now.Add(workspaceSessionTTL)
 	http.SetCookie(w, &http.Cookie{
-		Name: gatewayCookie, Value: s.signWorkspace("browser", id, expiry),
-		Path: "/", Secure: true, HttpOnly: true,
+		Name: workspaceCookieName(id), Value: s.signWorkspace("browser", id, expiry),
+		Path: workspaceServePath(id), Secure: requestScheme(r) == httpsScheme, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Expires: expiry,
 	})
 	w.WriteHeader(http.StatusNoContent)

@@ -304,6 +304,8 @@ spec:
           value: /tmp
         - name: NIGHTSHIFT_WORKSPACE_DB
           value: /var/lib/nightshift/workspaces.sqlite
+        - name: NIGHTSHIFT_WEB_DIR
+          value: /usr/share/nightshift/web
         - name: NIGHTSHIFT_TOKEN
           valueFrom:
             secretKeyRef:

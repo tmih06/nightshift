@@ -11,7 +11,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -58,13 +57,15 @@ type Config struct {
 	Roles                  Roles
 	Sessions               Sessions
 	Workspaces             Workspaces
-	WorkspaceOrigin        string
 	WorkspaceGateway       WorkspaceGateway
 	WorkspaceTunnels       WorkspaceTunnels
 	TunnelRegistry         TunnelRegistry
 	RemoteBootstrap        func(context.Context, string) (bool, error)
 	WorkerLinks            WorkerLinks
 	RuntimeBundle          http.Handler
+	// WebDir holds the built web frontend served at / on the same origin as
+	// the API. Empty leaves only the API running.
+	WebDir string
 }
 
 // Server serves the API.
@@ -72,7 +73,6 @@ type Server struct {
 	cfg                Config
 	tokenHash          [32]byte
 	hosts              map[string]bool
-	workspaceBase      *url.URL
 	workspaceTransport *http.Transport
 }
 
@@ -113,28 +113,18 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Token == "" {
 		return nil, errors.New("a token is required: the API can open a shell in a sandbox")
 	}
-	base, err := parseWorkspaceOrigin(cfg.WorkspaceOrigin)
-	if err != nil {
-		return nil, err
-	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 2 * time.Second
 	}
 	if cfg.StreamKeepAlive <= 0 {
 		cfg.StreamKeepAlive = 15 * time.Second
 	}
-	s := &Server{cfg: cfg, tokenHash: sha256.Sum256([]byte(cfg.Token)), hosts: map[string]bool{
-		"localhost": true, "127.0.0.1": true, "::1": true,
-	}}
+	s := &Server{cfg: cfg, tokenHash: sha256.Sum256([]byte(cfg.Token)),
+		workspaceTransport: newWorkspaceTransport(), hosts: map[string]bool{
+			"localhost": true, "127.0.0.1": true, "::1": true,
+		}}
 	for _, h := range cfg.Hosts {
 		s.hosts[strings.ToLower(h)] = true
-	}
-	s.workspaceBase = base
-	if base != nil {
-		s.workspaceTransport = newWorkspaceTransport()
-	}
-	if base != nil {
-		s.hosts[base.Hostname()] = true
 	}
 	return s, nil
 }
@@ -168,8 +158,19 @@ func (s *Server) Handler() http.Handler {
 		writeProblem(w, notFound("no such endpoint"))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, ok := s.workspaceHost(r.Host); ok {
-			s.serveWorkspace(id, w, r)
+		if !s.hostOK(r.Host) {
+			writeProblem(w, &apiError{status: http.StatusForbidden, code: v1.CodeUnauthorized, detail: "this Host is not allowed"})
+			return
+		}
+		if id, rest, ok := splitWorkspaceRequestPath(r.URL.Path); ok {
+			rw := r.Clone(r.Context())
+			rw.URL.Path = rest
+			rw.URL.RawPath = ""
+			s.serveWorkspace(id, w, rw)
+			return
+		}
+		if r.URL.Path != "/v1" && !strings.HasPrefix(r.URL.Path, "/v1/") {
+			s.serveWeb(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
