@@ -46,6 +46,11 @@ func schemaTypes() map[string]reflect.Type {
 		"ThreadUsage":        reflect.TypeFor[v1.ThreadUsage](),
 		"Session":            reflect.TypeFor[v1.Session](),
 		"Sessions":           reflect.TypeFor[v1.Sessions](),
+		"Workspace":          reflect.TypeFor[v1.Workspace](),
+		"WorkspaceRequest":   reflect.TypeFor[v1.WorkspaceRequest](),
+		"WorkspaceSize":      reflect.TypeFor[v1.WorkspaceSize](),
+		"Workspaces":         reflect.TypeFor[v1.Workspaces](),
+		"WorkspaceRename":    reflect.TypeFor[v1.WorkspaceRename](),
 		"LinkMessage":        reflect.TypeFor[v1.LinkMessage](),
 		"LinkResponse":       reflect.TypeFor[v1.LinkResponse](),
 		"Run":                reflect.TypeFor[v1.Run](),
@@ -82,6 +87,10 @@ func schemaTypes() map[string]reflect.Type {
 		"CustomMapping":      reflect.TypeFor[v1.CustomMapping](),
 		"CustomMappingInput": reflect.TypeFor[v1.CustomMappingInput](),
 		"PublishReport":      reflect.TypeFor[v1.PublishReport](),
+
+		"WorkspaceAttachment":    reflect.TypeFor[v1.WorkspaceAttachment](),
+		"WorkspaceThreadRequest": reflect.TypeFor[v1.WorkspaceThreadRequest](),
+		"WorkspaceThread":        reflect.TypeFor[v1.WorkspaceThread](),
 	}
 }
 

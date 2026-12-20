@@ -39,7 +39,6 @@ func services() map[string][]string {
 		"internal/services/cluster":        {},
 		"internal/services/egress":         {},
 		"internal/services/manifest":       {},
-		"internal/services/openhands":      {"internal/services/cluster"},
 		"internal/services/session":        {"internal/services/cluster"},
 		"internal/services/accounts":       {"internal/services/cluster"},
 		"internal/services/checkout":       {"internal/services/agent", "internal/services/cluster", "internal/services/session"},
@@ -52,7 +51,7 @@ func services() map[string][]string {
 			"internal/services/runs", "internal/services/server", "internal/services/session",
 		},
 		"internal/services/daemon": {
-			"internal/services/accounts", "internal/services/cluster", "internal/services/live", "internal/services/openhands", "internal/services/server",
+			"internal/services/accounts", "internal/services/cluster", "internal/services/live", "internal/services/server",
 		},
 	}
 }

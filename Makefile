@@ -1,5 +1,5 @@
-.PHONY: help up redeploy images warmpool openhands tui once forward status logs build install test \
-	lint fmt fmt-check gate gate-full quality-tools quality-baseline
+.PHONY: help up redeploy images warmpool tui once forward status logs build install test t3code-patches \
+	lint fmt fmt-check gate gate-full quality-tools quality-baseline t3code-image t3code-web-image
 
 .DEFAULT_GOAL := help
 
@@ -19,6 +19,16 @@ help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 	@printf '\nVariables: CONTEXT=%s PORT=%s ARGS="-repos"\n' '$(CONTEXT)' '$(PORT)'
 
+t3code-patches: ## Check that Nightshift patches apply to pinned T3 Code
+	bash scripts/dev/t3code-source check
+
+t3code-image: ## Build the T3 Code sandbox image locally
+	docker build -t nightshift-base:local images/base
+	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --build-context agents=images/agent -t nightshift-t3:phase1 -'
+
+t3code-web-image: ## Build the T3 Code web image locally
+	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --target browser -t nightshift-t3-web:local -'
+
 # The setup scripts copy any API keys in your environment into the egress proxy,
 # start nightshift-auth, and the manifest resets warm pool sizes.
 up: ## Install or update the whole stack (applies every manifest)
@@ -29,11 +39,7 @@ endif
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/auth-setup.sh
 	$(KUBECTL) apply -f k8s/warmpool.yaml
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/metrics-server-setup.sh
-	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/openhands-setup.sh
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/nightshiftd-setup.sh
-
-openhands: ## Install or update the OpenHands Canvas integration
-	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/openhands-setup.sh
 
 images: # Builds the local service images and loads them into kind.
 	@case '$(CONTEXT)' in kind-*) ;; *) echo 'redeploy only works on a kind context' >&2; exit 1 ;; esac
@@ -84,7 +90,7 @@ test: ## Run the Go tests
 # Kubernetes YAML omits document markers and aligns sequences with their keys.
 # Markdown diagrams and tables need no line-length or table-alignment rules.
 lint: ## Lint scripts, manifests, and docs
-	shellcheck k8s/sbx.sh k8s/egress-setup.sh k8s/auth-setup.sh k8s/metrics-server-setup.sh k8s/openhands-setup.sh k8s/warmpool.sh images/agent/agent.sh images/agent/agents/*/*.sh scripts/dev/with-api scripts/quality/gate scripts/quality/stop-hook scripts/quality/bench-compare scripts/quality/diff-check/run
+	shellcheck k8s/sbx.sh k8s/egress-setup.sh k8s/auth-setup.sh k8s/metrics-server-setup.sh k8s/warmpool.sh images/agent/agent.sh images/agent/agents/*/*.sh scripts/dev/with-api scripts/dev/t3code-source scripts/quality/gate scripts/quality/stop-hook scripts/quality/bench-compare scripts/quality/diff-check/run
 	pipx run yamllint -d '{extends: default, rules: {document-start: disable, indentation: {indent-sequences: false}}}' k8s/
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 		printf '%s\n' '{"config":{"default":true,"MD013":false,"MD060":false}}' > "$$tmp/config.jsonc"; \

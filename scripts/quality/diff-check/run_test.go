@@ -43,6 +43,40 @@ func TestRunPassesCleanChange(t *testing.T) {
 	}
 }
 
+func TestRunChecksTestDeletionUnlessPackageDirectoryIsGone(t *testing.T) {
+	const diff = "diff --git a/pkg/retired.go b/pkg/retired.go\n" +
+		"diff --git a/pkg/retired_test.go b/pkg/retired_test.go\n"
+	const status = "D\tpkg/retired.go\nD\tpkg/retired_test.go\n"
+	for _, tc := range []struct {
+		name, remaining string
+		emptyDir        bool
+		want            int
+	}{
+		{name: "package retired"},
+		{name: "only empty directories remain", emptyDir: true},
+		{name: "unchanged source remains", remaining: "pkg/remaining.go", want: 1},
+		{name: "non-test file remains", remaining: "pkg/README.md", want: 1},
+		{name: "nested file remains", remaining: "pkg/testdata/fixture", want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			files := diffInputs(diff, status, "")
+			if tc.remaining != "" {
+				files[tc.remaining] = ""
+			}
+			writeFiles(t, files)
+			if tc.emptyDir {
+				if err := os.MkdirAll("pkg/empty", 0o750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code := run(); code != tc.want {
+				t.Errorf("run = %d, want %d", code, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunFailsOnUntrackedSkip(t *testing.T) {
 	clearEnv(t)
 	files := diffInputs("", "", "x_test.go\n")

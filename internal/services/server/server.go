@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -44,26 +45,28 @@ type Config struct {
 	// default 15s.
 	StreamKeepAlive time.Duration
 
-	Fleet       Fleet
-	Claims      Claims
-	Checkouts   Checkouts
-	Volumes     Volumes
-	Terminals   Terminals
-	Accounts    Accounts
-	Runs        Runs
-	Roles       Roles
-	Sessions    Sessions
-	WorkerLinks WorkerLinks
-	// OpenHands is the optional Agent Server-compatible facade. It has its own
-	// session-key authentication and is mounted outside /v1.
-	OpenHands http.Handler
+	Fleet            Fleet
+	Claims           Claims
+	Checkouts        Checkouts
+	Volumes          Volumes
+	Terminals        Terminals
+	Accounts         Accounts
+	Runs             Runs
+	Roles            Roles
+	Sessions         Sessions
+	Workspaces       Workspaces
+	WorkspaceOrigin  string
+	WorkspaceGateway WorkspaceGateway
+	WorkerLinks      WorkerLinks
 }
 
 // Server serves the API.
 type Server struct {
-	cfg       Config
-	tokenHash [32]byte
-	hosts     map[string]bool
+	cfg                Config
+	tokenHash          [32]byte
+	hosts              map[string]bool
+	workspaceBase      *url.URL
+	workspaceTransport *http.Transport
 }
 
 type handler func(http.ResponseWriter, *http.Request) error
@@ -103,6 +106,10 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Token == "" {
 		return nil, errors.New("a token is required: the API can open a shell in a sandbox")
 	}
+	base, err := parseWorkspaceOrigin(cfg.WorkspaceOrigin)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.WatchInterval <= 0 {
 		cfg.WatchInterval = 2 * time.Second
 	}
@@ -114,6 +121,13 @@ func New(cfg Config) (*Server, error) {
 	}}
 	for _, h := range cfg.Hosts {
 		s.hosts[strings.ToLower(h)] = true
+	}
+	s.workspaceBase = base
+	if base != nil {
+		s.workspaceTransport = newWorkspaceTransport()
+	}
+	if base != nil {
+		s.hosts[base.Hostname()] = true
 	}
 	return s, nil
 }
@@ -131,7 +145,7 @@ func (s *Server) Routes() []string {
 
 func (s *Server) routes() []route {
 	var rs []route
-	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes()} {
+	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes()} {
 		rs = append(rs, group...)
 	}
 	return rs
@@ -143,32 +157,15 @@ func (s *Server) Handler() http.Handler {
 	for _, r := range s.routes() {
 		mux.Handle(r.method+" "+r.pattern, s.wrap(r))
 	}
-	if s.cfg.OpenHands != nil {
-		openhands := s.wrapOpenHands()
-		for _, pattern := range []string{
-			"/api", "/api/", "/sockets/", "/server_info", "/alive", "/health", "/ready",
-			"/docs", "/redoc", "/openapi.json",
-		} {
-			mux.Handle(pattern, openhands)
-		}
-	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, notFound("no such endpoint"))
 	})
-	return mux
-}
-
-// wrapOpenHands applies the deployment's Host protection without applying the
-// /v1 bearer-token wrapper: OpenHands clients authenticate with their own
-// session key, and their WebSockets send it in a first frame the facade must
-// proxy rather than consume.
-func (s *Server) wrapOpenHands() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.hostOK(r.Host) {
-			writeProblem(w, &apiError{status: http.StatusForbidden, code: v1.CodeUnauthorized, detail: "this Host is not allowed"})
+		if id, ok := s.workspaceHost(r.Host); ok {
+			s.serveWorkspace(id, w, r)
 			return
 		}
-		s.cfg.OpenHands.ServeHTTP(w, r)
+		mux.ServeHTTP(w, r)
 	})
 }
 

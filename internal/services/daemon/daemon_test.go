@@ -52,7 +52,7 @@ func TestATokenIsMadeWhenNoneIsGiven(t *testing.T) {
 // The daemon answers only to its token, and says nothing of the cluster on
 // the liveness check.
 func TestADaemonServesOnlyWithItsToken(t *testing.T) {
-	d, err := Start(Config{Listen: "127.0.0.1:0", NoAccounts: true, OpenHandsKey: "openhands-test", Version: "test"})
+	d, err := Start(Config{Listen: "127.0.0.1:0", NoAccounts: true, Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +100,5 @@ func TestADaemonServesOnlyWithItsToken(t *testing.T) {
 	}
 	if got := get("/v1/accounts", d.Token()); got != http.StatusNotImplemented {
 		t.Errorf("a daemon without accounts answers %d, want 501", got)
-	}
-	if got := get("/server_info", d.Token()); got != http.StatusUnauthorized {
-		t.Errorf("OpenHands without its session key answers %d, want 401", got)
 	}
 }

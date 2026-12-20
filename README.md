@@ -78,8 +78,8 @@ Nightshift builds on these projects:
   request view.
 - [herdr-core](https://github.com/herdrdev/herdr-core) keeps sandbox terminal
   sessions alive.
-- [OpenHands](https://github.com/OpenHands/OpenHands) provides the optional
-  Agent Canvas control panel and agent runtime.
+- [T3 Code](https://github.com/pingdotgg/t3code) is the base for the web
+  frontend in development.
 
 ## Roadmap
 
@@ -111,7 +111,7 @@ Nightshift builds on these projects:
       run the services in the cluster for a whole team
 - [x] Follow a lead's conversation with its workers live, and reread it after
       a worker is gone
-- [x] Drive coding agents from an OpenHands control panel while Nightshift
+- [ ] Drive coding agents from a web session while Nightshift
       creates and manages their workspaces
 
 ### The factory

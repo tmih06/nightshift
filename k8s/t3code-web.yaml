@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: t3code-web
+  namespace: nightshift
+spec:
+  selector:
+    matchLabels:
+      app: t3code-web
+  template:
+    metadata:
+      labels:
+        app: t3code-web
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: t3code-web
+        image: nightshift-t3-web:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t3code-web
+  namespace: nightshift
+spec:
+  selector:
+    app: t3code-web
+  ports:
+  - port: 8080
+    targetPort: http

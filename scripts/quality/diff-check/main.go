@@ -4,7 +4,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strconv"
@@ -46,6 +48,7 @@ type fileDiff struct {
 	removedAssertions int
 	addedAssertions   int
 	addedTests        int
+	packageRemoved    bool
 }
 
 type addedLine struct {
@@ -107,6 +110,11 @@ func load(root *os.Root, dir string) ([]*fileDiff, options, error) {
 		inputs[name] = string(content)
 	}
 	files := parseDiff(inputs["diff"], parseStatus(inputs["status"]))
+	for _, fd := range files {
+		if fd.status == "D" && lostTest(fd) != "" {
+			fd.packageRemoved = packageRemoved(root.FS(), dirOf(fd.path))
+		}
+	}
 	for _, path := range strings.Fields(inputs["untracked"]) {
 		fd, err := untrackedDiff(root, path)
 		if err != nil {
@@ -115,6 +123,24 @@ func load(root *os.Root, dir string) ([]*fileDiff, options, error) {
 		files = append(files, fd)
 	}
 	return files, loadOptions(inputs["subjects"]), nil
+}
+
+func packageRemoved(tree fs.FS, dir string) bool {
+	hasFile := false
+	err := fs.WalkDir(tree, dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && errors.Is(err, fs.ErrNotExist) {
+				return fs.SkipAll
+			}
+			return err
+		}
+		if !entry.IsDir() {
+			hasFile = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && !hasFile
 }
 
 func loadOptions(subjects string) options {
@@ -277,7 +303,7 @@ func checkDeletedTests(files []*fileDiff) []finding {
 	}
 	var out []finding
 	for _, fd := range files {
-		if gone := lostTest(fd); gone != "" && !addedIn[dirOf(gone)] && !addedIn["/"+baseOf(gone)] {
+		if gone := lostTest(fd); gone != "" && !fd.packageRemoved && !addedIn[dirOf(gone)] && !addedIn["/"+baseOf(gone)] {
 			out = append(out, finding{file: gone, line: 1, rule: "diff/test-deleted",
 				msg: "deletes a test file with no replacement in its package. Restore it or add a replacement."})
 		}

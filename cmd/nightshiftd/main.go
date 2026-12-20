@@ -48,15 +48,7 @@ func run() error {
 		showVer   = flag.Bool("version", false, "print the version and exit")
 		debug     = flag.Bool("debug", false, "log every step")
 	)
-	flag.StringVar(&cfg.Listen, "listen", "127.0.0.1:7777", "address to serve on")
-	flag.StringVar(&cfg.TLSCert, "tls-cert", "", "TLS certificate, to serve HTTPS")
-	flag.StringVar(&cfg.TLSKey, "tls-key", "", "TLS key, to serve HTTPS")
-	flag.BoolVar(&cfg.PlainHTTP, "plain-http", false, "allow plain HTTP on a non-loopback address: something else protects the traffic (kubectl port-forward, or an ingress that terminates TLS)")
-	flag.Var(&hosts, "allow-host", "a Host header name to accept besides loopback (repeatable)")
-	flag.BoolVar(&cfg.AnyHost, "any-host", false, "accept every Host header; the token is still required")
-	flag.StringVar(&cfg.AuthURL, "auth-url", "", "where nightshift-auth is reached; empty uses kubectl port-forward")
-	flag.StringVar(&cfg.ProxyURL, "proxy-url", "", "where the egress proxy's admin port is reached; empty uses kubectl port-forward")
-	flag.BoolVar(&cfg.NoAccounts, "no-accounts", false, "leave the accounts endpoints out")
+	registerConfigFlags(flag.CommandLine, &cfg, &hosts)
 	flag.Parse()
 	if *showVer {
 		if _, err := fmt.Fprintln(os.Stdout, version); err != nil {
@@ -67,7 +59,7 @@ func run() error {
 	if *debug {
 		log.SetLevel(log.DebugLevel)
 	}
-	cfg.Hosts, cfg.Version, cfg.OpenHandsKey = hosts, version, openHandsKey()
+	cfg.Hosts, cfg.Version = hosts, version
 
 	var err error
 	if cfg.Token, err = loadToken(*tokenFile); err != nil {
@@ -93,8 +85,17 @@ func run() error {
 	return nil
 }
 
-func openHandsKey() string {
-	return strings.TrimSpace(os.Getenv("OPENHANDS_SESSION_KEY"))
+func registerConfigFlags(flags *flag.FlagSet, cfg *daemon.Config, hosts *hostList) {
+	flags.StringVar(&cfg.Listen, "listen", "127.0.0.1:7777", "address to serve on")
+	flags.StringVar(&cfg.TLSCert, "tls-cert", "", "TLS certificate, to serve HTTPS")
+	flags.StringVar(&cfg.TLSKey, "tls-key", "", "TLS key, to serve HTTPS")
+	flags.BoolVar(&cfg.PlainHTTP, "plain-http", false, "allow plain HTTP on a non-loopback address: something else protects the traffic (kubectl port-forward, or an ingress that terminates TLS)")
+	flags.Var(hosts, "allow-host", "a Host header name to accept besides loopback (repeatable)")
+	flags.BoolVar(&cfg.AnyHost, "any-host", false, "accept every Host header; the token is still required")
+	flags.StringVar(&cfg.AuthURL, "auth-url", "", "where nightshift-auth is reached; empty uses kubectl port-forward")
+	flags.StringVar(&cfg.ProxyURL, "proxy-url", "", "where the egress proxy's admin port is reached; empty uses kubectl port-forward")
+	flags.BoolVar(&cfg.NoAccounts, "no-accounts", false, "leave the accounts endpoints out")
+	flags.StringVar(&cfg.WorkspaceOrigin, "workspace-origin", os.Getenv("NIGHTSHIFT_WORKSPACE_ORIGIN"), "public browser origin with dedicated workspace subdomains; empty disables the browser gateway")
 }
 
 // start serves the API and takes up the runs the cluster remembers.

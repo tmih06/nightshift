@@ -18,15 +18,14 @@ import (
 // placeholderPrefix starts every placeholder a sandbox holds.
 const placeholderPrefix = "nightshift:secret:"
 
-// basePool is the shell-only pool on the base image (k8s/warmpool.sh). It
-// runs no agent and needs no account, so publishing — which sizes each
-// agent's pool by whether it has one — leaves its replicas alone.
-const basePool = "base-pool"
-
-// openhandsPool backs Agent Canvas, not one CLI account. It stays warm even
-// when no provider account exists because Canvas can use keys entered in its
-// own settings; its size belongs to k8s/openhands.yaml.
-const openhandsPool = "openhands-pool"
+func accountIndependentPool(name string) bool {
+	switch name {
+	case "base-pool", "t3-small-pool", "t3-medium-pool":
+		return true
+	default:
+		return false
+	}
+}
 
 // Chain is the ordered fallback chain of provider's enabled accounts: the
 // configured ones still enabled, then the rest by name. The egress proxy
@@ -223,7 +222,7 @@ func apply(ctx context.Context, c Cluster, ns Namespaces, p *plan) (string, erro
 	}
 	var errs []error
 	for _, pool := range pools {
-		if pool == basePool || pool == openhandsPool {
+		if accountIndependentPool(pool) {
 			continue
 		}
 		want := 0

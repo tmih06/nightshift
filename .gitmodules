@@ -1,3 +1,3 @@
-[submodule "web/openhands-canvas"]
-	path = web/openhands-canvas
-	url = https://github.com/OpenHands/OpenHands.git
+[submodule "web/t3code"]
+	path = web/t3code
+	url = https://github.com/pingdotgg/t3code.git
