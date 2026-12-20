@@ -40,7 +40,8 @@ type Provision struct {
 	AccountID      string
 	IdempotencyKey string
 	Spec           v1.WorkspaceRequest
-	Reuse          bool `json:",omitempty"`
+	Reuse          bool   `json:",omitempty"`
+	SnapshotID     string `json:",omitempty"`
 }
 
 type Instance struct {

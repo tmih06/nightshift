@@ -25,7 +25,6 @@ export T3CODE_HOME="$root/state/t3" XDG_DATA_HOME="$root/state/data" XDG_CONFIG_
 export CODEX_HOME="$root/state/codex"
 export HTTPS_PROXY=http://127.0.0.1:18080 HTTP_PROXY=http://127.0.0.1:18080 NO_PROXY=127.0.0.1,localhost
 export NODE_EXTRA_CA_CERTS="$root/runtime/egress-ca.crt" SSL_CERT_FILE="$root/runtime/egress-ca.crt"
-export OPENCODE_DISABLE_AUTOUPDATE=true OPENCODE_API_KEY=nightshift:secret:OPENCODE_API_KEY
 export OPENCODE_CONFIG_CONTENT='{"enabled_providers":["opencode"],"model":"opencode/muse-ember-1.1-free","small_model":"opencode/muse-ember-1.1-free"}'
 ENV
 tar -czf "$output" -C "$staging" .

@@ -10,7 +10,7 @@ import (
 	"github.com/tmih06/nightshift/internal/services/tunnel"
 )
 
-func remoteProviders() func(context.Context, string) (sandbox.Provider, error) {
+func remoteProviders(bundleDigest string) func(context.Context, string) (sandbox.Provider, error) {
 	limits := &sandbox.StartLimits{}
 	return func(ctx context.Context, account string) (sandbox.Provider, error) {
 		kind, token, err := cluster.SandboxAccountCredential(ctx, account)
@@ -21,7 +21,7 @@ func remoteProviders() func(context.Context, string) (sandbox.Provider, error) {
 		case sandbox.CodespacesKind:
 			return sandbox.NewCodespaces(token), nil
 		case sandbox.InstaBoxKind:
-			return sandbox.NewInstaBox(token, limits), nil
+			return sandbox.NewInstaBox(token, limits, bundleDigest), nil
 		default:
 			return nil, v1.ErrInvalidSandboxAccount
 		}

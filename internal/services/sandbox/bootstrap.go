@@ -30,6 +30,12 @@ IFS= read -r auth || true
 mkdir -p "$root"
 exec 9>"$root/bootstrap.lock"
 flock -x 9
+base="/opt/nightshift/runtime-$digest"
+if [ "$kind" = instabox ] && [ ! -e "$root/runtime" ] &&
+   [ -x "$base/bin/nightshift-sandbox-agent" ] &&
+   [ -f "$base/t3code/apps/server/dist/bin.mjs" ]; then
+  ln -s "$base" "$root/runtime"
+fi
 if [ ! -x "$root/runtime/bin/nightshift-sandbox-agent" ]; then
   staging=$(mktemp -d "$root/install.XXXXXXXX")
   trap 'rm -rf -- "$staging"' EXIT
@@ -54,6 +60,7 @@ fi
 printf '%s\n' "$token" > "$root/token.next"
 mv "$root/token.next" "$root/token"
 . "$root/runtime/env.sh"
+export OPENCODE_DISABLE_AUTOUPDATE=true OPENCODE_API_KEY=nightshift:secret:OPENCODE_API_KEY
 if [ -n "$auth" ]; then
   test -n "$CODEX_HOME"
   command -v codex >/dev/null
@@ -136,7 +143,7 @@ func (r *Registry) startRemoteRuntime(ctx context.Context, item record, boot Boo
 	tunnelURL := "wss://" + strings.TrimPrefix(boot.TunnelOrigin, "https://") + "/v1/workspace-sessions/" + item.ID + "/tunnel"
 	root := remoteRoot(result.Lease, item.ID)
 	_, err = p.Exec(ctx, result.Lease, "", input, "bash", "-c", remoteBundleSetup, "nightshift",
-		root, boot.BundleURL, boot.BundleSHA256, tunnelURL, item.Spec.Repo, item.Spec.Ref, p.Kind(), remoteBundleDownloadSeconds)
+		root, boot.BundleURL, strings.ToLower(boot.BundleSHA256), tunnelURL, item.Spec.Repo, item.Spec.Ref, p.Kind(), remoteBundleDownloadSeconds)
 	if err != nil {
 		boot.Revoke(item.ID)
 		return fmt.Errorf("start remote Nightshift runtime: %w", err)

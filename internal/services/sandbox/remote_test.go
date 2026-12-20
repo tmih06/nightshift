@@ -210,7 +210,7 @@ func TestInstaBoxLifecycleUsesOperationKeysAndConfirmation(t *testing.T) {
 		serveFakeJSON(t, w, fmt.Sprintf(`{"state":"succeeded","machine":{"id":"box","state":%q}}`, state.Load()))
 	}))
 	defer s.Close()
-	p := NewInstaBox("fake", &StartLimits{})
+	p := NewInstaBox("fake", &StartLimits{}, "")
 	p.http.base = s.URL
 	lease := Lease{AccountID: "remote", ExternalID: "box"}
 	checkRemoteLifecycle(t, p, lease)
@@ -252,14 +252,14 @@ func TestInstaBoxDocumentedOperations(t *testing.T) {
 			}
 			serveFakeJSON(t, w, `{"stdout":"hello","stderr":"","exitCode":0,"timedOut":false,"truncated":false}`)
 		case "/v1/usage":
-			serveFakeJSON(t, w, `{"machines":1,"storedBytes":1073741824,"limits":{"maxMachines":1,"maxStoredGiB":20}}`)
+			serveFakeJSON(t, w, `{"machines":1,"storedBytes":1073741824,"snapshots":5,"limits":{"maxMachines":1,"maxStoredGiB":20,"maxSnapshots":5}}`)
 		default:
 			t.Errorf("unexpected InstaBox route: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer s.Close()
-	p := NewInstaBox("fake", &StartLimits{})
+	p := NewInstaBox("fake", &StartLimits{}, "")
 	p.http.base = s.URL
 	req := Provision{AccountID: "test", IdempotencyKey: "marker", Spec: v1.WorkspaceRequest{Repo: "org/repo"}}
 	row, err := p.Create(t.Context(), req)
@@ -271,8 +271,15 @@ func TestInstaBoxDocumentedOperations(t *testing.T) {
 		t.Errorf("exec got %q, %v", out, err)
 	}
 	usage, err := p.Usage(t.Context(), req.AccountID)
-	if err != nil || !usage.Available || len(usage.Meters) != 2 || usage.Meters[1].Used != 1 || *usage.Meters[1].Limit != 20 {
+	if err != nil || !usage.Available || len(usage.Meters) != 3 || usage.Meters[1].Used != 1 || *usage.Meters[1].Limit != 20 {
 		t.Errorf("usage got %+v, %v", usage, err)
+		return
+	}
+	if meter := usage.Meters[2]; meter.Name != "snapshots" || meter.Used != 5 || meter.Limit == nil || *meter.Limit != 5 {
+		t.Errorf("snapshot meter: %+v", meter)
+	}
+	if got := allocationMeters(InstaBoxKind, "", usage.Meters); len(got) != 2 {
+		t.Errorf("snapshot quota must not gate machine allocation: %+v", got)
 	}
 }
 

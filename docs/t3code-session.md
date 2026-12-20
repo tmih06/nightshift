@@ -211,6 +211,25 @@ The agent and T3 only listen on loopback; no provider port is made public.
 After a tunnel expires or a workspace restarts, attach again to recreate
 its tunnel. Do not assume egress enforcement outside Kubernetes.
 
+For faster first attach on InstaBox, prepare an optional runtime base with
+the same URL and SHA-256 configured in nightshiftd:
+
+~~~sh
+bash scripts/dev/instabox-runtime-snapshot.sh "$BUNDLE_URL" "$BUNDLE_SHA256"
+~~~
+
+Run this when changing the runtime bundle, with `INSTABOX_API_KEY` set for
+the connected free workspace and no active allocations. The key needs
+machine and snapshot management scopes. The builder uses the plan's one box
+temporarily and needs a spare snapshot slot (the free plan allows five).
+It saves software only from a dedicated builder, discards its `/data` disk,
+and prunes older Nightshift runtime bases only after the new one is ready.
+Nightshift selects only a matching private, root-only snapshot. If none is
+available or the create is rejected before allocation, bootstrap downloads
+the bundle as before. Workspace checkouts, tunnel tokens, and account logins
+are still created separately on attach. See the
+[InstaBox snapshot documentation](https://instabox.sh/docs/snapshots.md).
+
 InstaBox reports its published machine/storage usage and quota; the daemon
 limits its own starts to 3/minute, 50/hour and 100/day per connected account.
 Other clients also consume these budgets; honor the provider's retry guidance.

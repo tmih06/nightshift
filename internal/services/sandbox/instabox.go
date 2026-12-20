@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,10 +20,12 @@ const instaMachines = "/v1/machines"
 const instaRunning = "running"
 const instaSuspended = "suspended"
 const instaIdempotency = "Idempotency-Key"
+const instaVaultField = "vault"
 
 type InstaBox struct {
-	http   remoteHTTP
-	starts *StartLimits
+	http         remoteHTTP
+	starts       *StartLimits
+	bundleDigest string
 }
 
 type StartLimits struct {
@@ -62,8 +65,8 @@ func instaStartWindowBudget(times []time.Time, now time.Time) (int, bool) {
 	return day, minute < 3 && hour < 50 && day < 100
 }
 
-func NewInstaBox(token string, limits *StartLimits) *InstaBox {
-	return &InstaBox{http: providerHTTP("https://api.instabox.sh", token), starts: limits}
+func NewInstaBox(token string, limits *StartLimits, bundleDigest string) *InstaBox {
+	return &InstaBox{http: providerHTTP("https://api.instabox.sh", token), starts: limits, bundleDigest: strings.ToLower(bundleDigest)}
 }
 
 func (p *InstaBox) CanStart(account string) bool {
@@ -118,7 +121,13 @@ func (p *InstaBox) Create(ctx context.Context, req Provision) (Instance, error) 
 	if err := p.starts.take(req.AccountID, time.Now()); err != nil {
 		return Instance{}, err
 	}
-	body := map[string]any{"name": req.IdempotencyKey, "templateId": "agent-browser", "failFast": true, "vault": false}
+	if req.SnapshotID != "" {
+		row, err := p.createFromSnapshot(ctx, req)
+		if !snapshotCreateRejected(err) {
+			return p.instance(req.AccountID, row), err
+		}
+	}
+	body := map[string]any{"name": req.IdempotencyKey, "templateId": "agent-browser", "failFast": true, instaVaultField: false}
 	row, err := p.operation(ctx, remoteRequest{method: http.MethodPost, path: instaMachines, body: body,
 		headers: map[string]string{instaIdempotency: req.IdempotencyKey}})
 	return p.instance(req.AccountID, row), err
@@ -155,12 +164,16 @@ type instaOperation struct {
 	} `json:"error"`
 }
 
+type instaOperationRejected struct{ error }
+
+func (e instaOperationRejected) Unwrap() error { return e.error }
+
 func (p *InstaBox) operation(ctx context.Context, req remoteRequest) (instaMachine, error) {
 	ctx, cancel := context.WithTimeout(ctx, 58*time.Second)
 	defer cancel()
 	var op instaOperation
 	if err := p.http.do(ctx, req, &op); err != nil {
-		return instaMachine{}, err
+		return instaMachine{}, instaOperationRejected{err}
 	}
 	for op.State == "queued" || op.State == instaRunning {
 		path, err := remotePath("/v1/operations/", op.ID)
@@ -238,7 +251,7 @@ func (p *InstaBox) change(ctx context.Context, lease Lease, action string) (Inst
 	headers := map[string]string{instaIdempotency: workspaceKey()}
 	var body any
 	if action == actionStart || action == actionResume {
-		body = map[string]bool{"vault": false}
+		body = map[string]bool{instaVaultField: false}
 	}
 	row, err = p.operation(ctx, remoteRequest{method: http.MethodPost, path: path + "/" + action, headers: headers, body: body})
 	return p.instance(lease.AccountID, row), err
@@ -303,9 +316,10 @@ func (p *InstaBox) Discover(ctx context.Context, account string) ([]Instance, er
 
 func (p *InstaBox) Usage(ctx context.Context, _ string) (v1.SandboxAccountUsage, error) {
 	var out struct {
-		Machines float64 `json:"machines"`
-		Stored   float64 `json:"storedBytes"`
-		Org      struct {
+		Machines  float64  `json:"machines"`
+		Stored    float64  `json:"storedBytes"`
+		Snapshots *float64 `json:"snapshots"`
+		Org       struct {
 			Tier string `json:"tier"`
 		} `json:"org"`
 		Cost struct {
@@ -318,6 +332,7 @@ func (p *InstaBox) Usage(ctx context.Context, _ string) (v1.SandboxAccountUsage,
 		Limits struct {
 			Machines  *float64 `json:"maxMachines"`
 			Storage   *float64 `json:"maxStoredGiB"`
+			Snapshots *float64 `json:"maxSnapshots"`
 			Unlimited []string `json:"unlimited"`
 		} `json:"limits"`
 	}
@@ -334,6 +349,12 @@ func (p *InstaBox) Usage(ctx context.Context, _ string) (v1.SandboxAccountUsage,
 		{Name: "sandboxes", Unit: meterCount, Used: out.Machines, Limit: out.Limits.Machines},
 		{Name: "storage", Unit: "GiB", Used: out.Stored / (1 << 30), Limit: out.Limits.Storage},
 	}}
+	if out.Snapshots != nil {
+		if slices.Contains(out.Limits.Unlimited, "maxSnapshots") {
+			out.Limits.Snapshots = nil
+		}
+		usage.Meters = append(usage.Meters, v1.SandboxMeter{Name: "snapshots", Unit: meterCount, Used: *out.Snapshots, Limit: out.Limits.Snapshots})
+	}
 	switch out.Org.Tier {
 	case costFree:
 		usage.Cost = costFree

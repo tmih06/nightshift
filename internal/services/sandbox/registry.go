@@ -139,6 +139,9 @@ func (r *Registry) createWorkspace(ctx context.Context, id string, spec v1.Works
 		Intent:   &Provision{AccountID: account, IdempotencyKey: workspaceKey(), Spec: provisionSpec},
 		Instance: Instance{Lease: Lease{Provider: p.Kind(), AccountID: account, Decision: decision}},
 	}
+	if remote, ok := p.(*InstaBox); ok {
+		item.Intent.SnapshotID = remote.runtimeSnapshot(ctx)
+	}
 	if err := saveRecord(ctx, r.db, item); err != nil {
 		return v1.Workspace{}, err
 	}

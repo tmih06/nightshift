@@ -88,7 +88,7 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	registry.SetProviderResolver(remoteProviders())
+	registry.SetProviderResolver(remoteProviders(cfg.RemoteBundleSHA256))
 	registry.SetSchedulingAccounts((cluster.SandboxAccounts{}).SandboxAccounts, workspaceBootstrap(cfg).Configured())
 	accountService := cfg.accounts()
 	if accountService != nil && cfg.ProxyURL != "" {

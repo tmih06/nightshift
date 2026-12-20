@@ -120,11 +120,12 @@ func (r *Registry) remoteEligibility(ctx context.Context, p Provider, account *v
 }
 
 func allocationMeters(kind, reuse string, meters []v1.SandboxMeter) []v1.SandboxMeter {
-	if kind != InstaBoxKind || reuse == "" {
+	if kind != InstaBoxKind {
 		return meters
 	}
 	return slices.DeleteFunc(slices.Clone(meters), func(m v1.SandboxMeter) bool {
-		return m.Name == "sandboxes" || m.Name == "storage" || (reuse == stateReady && strings.HasPrefix(m.Name, "starts/"))
+		return m.Name == "snapshots" || (reuse != "" && (m.Name == "sandboxes" || m.Name == "storage")) ||
+			(reuse == stateReady && strings.HasPrefix(m.Name, "starts/"))
 	})
 }
 
