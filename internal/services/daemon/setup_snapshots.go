@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"sync"
@@ -20,6 +22,32 @@ type snapshotJobs struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	closed bool
+	save   func(context.Context, map[string]v1.SetupSnapshot) error
+}
+
+const (
+	interruptedSnapshot = "interrupted"
+	queuedSnapshot      = "queued"
+)
+
+func (j *snapshotJobs) restore(ctx context.Context, registry *sandbox.Registry, digest string) error {
+	jobs, err := registry.SetupSnapshotJobs(ctx, digest)
+	if err != nil {
+		return fmt.Errorf("restore snapshot jobs: %w", err)
+	}
+	j.states = jobs
+	j.save = func(ctx context.Context, jobs map[string]v1.SetupSnapshot) error {
+		if err := registry.SaveSetupSnapshotJobs(ctx, digest, jobs); err != nil {
+			return fmt.Errorf("persist snapshot jobs: %w", err)
+		}
+		return nil
+	}
+	for id, item := range jobs {
+		if item.State == queuedSnapshot || item.State == "building" {
+			jobs[id] = v1.SetupSnapshot{AccountID: id, State: interruptedSnapshot}
+		}
+	}
+	return j.save(ctx, jobs)
 }
 
 type snapshotBuild func(context.Context, string, sandbox.Bootstrap) error
@@ -32,11 +60,12 @@ func setupSandboxAccounts(ctx context.Context) ([]v1.SandboxAccount, error) {
 	return accounts, nil
 }
 
-func (j *snapshotJobs) status(ctx context.Context, accounts []v1.SandboxAccount, boot sandbox.Bootstrap, build snapshotBuild, start bool) []v1.SetupSnapshot {
+func (j *snapshotJobs) status(ctx context.Context, accounts []v1.SandboxAccount, boot sandbox.Bootstrap, build snapshotBuild, start bool) ([]v1.SetupSnapshot, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	result := []v1.SetupSnapshot{}
 	var pending []string
+	canQueue := start && j.cancel == nil && !j.closed
 	for _, account := range accounts {
 		if account.Provider != sandbox.InstaBoxKind {
 			continue
@@ -48,25 +77,48 @@ func (j *snapshotJobs) status(ctx context.Context, accounts []v1.SandboxAccount,
 		case !exists:
 			item = v1.SetupSnapshot{AccountID: account.ID, State: "not_started"}
 		}
-		if start && j.cancel == nil && !j.closed && (item.State == "not_started" || item.State == "failed") {
-			item.State, item.Detail = "queued", ""
+		if canQueue && retryableSnapshot(item.State) {
+			item.State, item.Detail = queuedSnapshot, ""
 			pending = append(pending, item.AccountID)
 		}
 		result = append(result, item)
 	}
 	if len(pending) > 0 {
-		j.launch(ctx, result, pending, boot, build)
+		if err := j.queue(ctx, result); err != nil {
+			return nil, err
+		}
+		j.launch(context.WithoutCancel(ctx), pending, boot, build)
 	}
-	return result
+	return result, nil
 }
 
-func (j *snapshotJobs) launch(parent context.Context, items []v1.SetupSnapshot, ids []string, boot sandbox.Bootstrap, build snapshotBuild) {
-	if j.states == nil {
-		j.states = make(map[string]v1.SetupSnapshot)
+func retryableSnapshot(state string) bool {
+	switch state {
+	case "not_started", "failed", interruptedSnapshot:
+		return true
+	default:
+		return false
 	}
+}
+
+func (j *snapshotJobs) queue(ctx context.Context, items []v1.SetupSnapshot) error {
+	states := make(map[string]v1.SetupSnapshot, len(j.states)+len(items))
+	maps.Copy(states, j.states)
 	for _, item := range items {
-		j.states[item.AccountID] = item
+		if item.State == queuedSnapshot {
+			states[item.AccountID] = item
+		}
 	}
+	if j.save != nil {
+		if err := j.save(ctx, states); err != nil {
+			return err
+		}
+	}
+	j.states = states
+	return nil
+}
+
+func (j *snapshotJobs) launch(parent context.Context, ids []string, boot sandbox.Bootstrap, build snapshotBuild) {
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	j.cancel, j.done = cancel, done
@@ -75,16 +127,20 @@ func (j *snapshotJobs) launch(parent context.Context, items []v1.SetupSnapshot, 
 		defer cancel()
 		for _, id := range ids {
 			if ctx.Err() != nil {
-				break
+				j.set(parent, id, interruptedSnapshot, "")
+				continue
 			}
-			j.set(id, "building", "")
+			j.set(parent, id, "building", "")
 			attempt, stop := context.WithTimeout(ctx, 30*time.Minute)
 			err := build(attempt, id, boot)
 			stop()
-			if err != nil {
-				j.set(id, "failed", "Could not prepare the snapshot. Check the account's free plan, idle capacity, and snapshot quota before retrying.")
-			} else {
-				j.set(id, "ready", "")
+			switch {
+			case ctx.Err() != nil:
+				j.set(parent, id, interruptedSnapshot, "")
+			case err != nil:
+				j.set(parent, id, "failed", "Could not prepare the snapshot. Check the account's free plan, idle capacity, and snapshot quota before retrying.")
+			default:
+				j.set(parent, id, "ready", "")
 			}
 		}
 		j.mu.Lock()
@@ -93,10 +149,17 @@ func (j *snapshotJobs) launch(parent context.Context, items []v1.SetupSnapshot, 
 	}()
 }
 
-func (j *snapshotJobs) set(id, state, detail string) {
+func (j *snapshotJobs) set(parent context.Context, id, state, detail string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.states[id] = v1.SetupSnapshot{AccountID: id, State: state, Detail: detail}
+	if j.save != nil {
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+		defer cancel()
+		if err := j.save(ctx, j.states); err != nil {
+			slog.Error("persist snapshot state", "account", id, "state", state, "err", err)
+		}
+	}
 }
 
 func (j *snapshotJobs) close(ctx context.Context) {

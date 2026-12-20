@@ -17,13 +17,17 @@ same Nightshift instance before saving it. Verify that your ingress also
 forwards workspace tunnel upgrades; the setup probe checks HTTPS reachability,
 not WebSockets. Continue without an address to use local Kubernetes only.
 
-The runtime bundle still needs a separate HTTPS artifact host and the
-`NIGHTSHIFT_REMOTE_BUNDLE_URL` and `NIGHTSHIFT_REMOTE_BUNDLE_SHA256` daemon
-settings. With those settings in place, the snapshots step queues a build for
+Point `NIGHTSHIFT_REMOTE_BUNDLE_FILE` at the built runtime archive (mount it
+read-only in the daemon container). Nightshiftd hashes the archive at startup
+and serves that version over the same public HTTPS origin used by the tunnel.
+The archive is public and must contain no credentials or workspace data.
+With a bundle and public address configured, the snapshots step queues a build for
 each connected InstaBox account. It uses the existing root-only builder, which
 only starts a temporary machine on an idle free-tier account with a snapshot
-slot. Jobs continue when setup closes, but in-progress job status is not
-persisted across daemon restarts. The next run reuses a matching ready snapshot.
+slot. Status survives daemon restarts for the current runtime checksum. Queued
+or running builds are marked interrupted after restart; retrying looks for a
+matching ready snapshot before attempting a new build. A killed build may
+leave a temporary machine to inspect or remove in the provider console.
 
 ## Workspace sessions
 
@@ -193,6 +197,12 @@ Codespaces requires a GitHub `owner/repo` and a token supported by both the
 GitHub Codespaces REST API and `gh codespace ssh` (for example, a classic PAT
 with `codespace` scope that can access the repository). Use the default
 Codespaces dev container or a custom container with its SSH server running.
+GitHub's [Codespaces prebuilds](https://docs.github.com/en/codespaces/prebuilding-your-codespaces/about-github-codespaces-prebuilds)
+can prepare repository dependencies ahead of time. They are configured in
+GitHub per repository, branch, dev-container configuration, and region, not
+as an account-wide runtime base. Nightshift does not configure prebuilds or
+use them to seed its runtime. Workspace tokens and sign-in state are still
+installed at attach and should not be included in any prebuild.
 InstaBox uses the free-compatible `agent-browser` template and clones the
 public GitHub repository without borrowing the provider account credential.
 Use x86-64 guests with Bash, curl, Git, tar, flock, and a Node-compatible glibc
@@ -237,9 +247,12 @@ make t3code-image
 bash scripts/dev/remote-workspace-bundle.sh "$HOME/nightshift-remote.tgz" /path/to/egress-ca.crt
 ~~~
 
-Publish the archive on a trusted HTTPS artifact server. Configure
-`NIGHTSHIFT_REMOTE_BUNDLE_URL`, `NIGHTSHIFT_REMOTE_BUNDLE_SHA256`, and
-`NIGHTSHIFT_REMOTE_TUNNEL_ORIGIN` on nightshiftd. The tunnel origin is the
+Mount the archive in nightshiftd and set `NIGHTSHIFT_REMOTE_BUNDLE_FILE`. The
+sandbox bootstrap and the InstaBox snapshot builder both verify the SHA-256
+before extracting the archive. Alternatively, publish the archive on a trusted
+HTTPS artifact server and set `NIGHTSHIFT_REMOTE_BUNDLE_URL` and
+`NIGHTSHIFT_REMOTE_BUNDLE_SHA256` instead. Set the address in guided setup or
+with `NIGHTSHIFT_REMOTE_TUNNEL_ORIGIN`. The tunnel origin is the
 public HTTPS **API** origin; it must forward the workspace tunnel WebSocket
 endpoint. Also configure `--workspace-origin` and `--tunnel-egress` as above.
 The first attach or thread start installs and launches T3 and the agent

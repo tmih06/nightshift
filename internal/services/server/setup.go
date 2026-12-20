@@ -23,7 +23,16 @@ func (s *Server) setupRoutes() []route {
 		{method: http.MethodGet, pattern: "/v1/setup/probe", public: true, handle: s.setupProbe},
 		{method: http.MethodGet, pattern: "/v1/setup/snapshots", handle: s.setupSnapshots},
 		{method: http.MethodPost, pattern: "/v1/setup/snapshots", handle: s.setupSnapshots},
+		{method: http.MethodGet, pattern: "/v1/setup/runtime/{id}", public: true, handle: s.setupRuntime},
 	}
+}
+
+func (s *Server) setupRuntime(w http.ResponseWriter, r *http.Request) error {
+	if s.cfg.RuntimeBundle == nil {
+		return notFound("no runtime bundle is served here")
+	}
+	s.cfg.RuntimeBundle.ServeHTTP(w, r)
+	return nil
 }
 
 func (s *Server) setupState(w http.ResponseWriter, r *http.Request) error {

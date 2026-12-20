@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,6 +18,7 @@ type setupService struct {
 	registry *sandbox.Registry
 	defaults sandbox.Bootstrap
 	probeID  string
+	bundle   *runtimeBundle
 	accounts func(context.Context) ([]v1.SandboxAccount, error)
 	build    func(context.Context, string, sandbox.Bootstrap) error
 
@@ -39,6 +41,19 @@ func newSetup(ctx context.Context, cfg Config, registry *sandbox.Registry) (*set
 	if _, err := os.Stat(snapshotBuilderPath); err == nil {
 		s.build = buildAccountSnapshot
 	}
+	if cfg.RemoteBundleFile != "" {
+		if cfg.RemoteBundleURL != "" || cfg.RemoteBundleSHA256 != "" {
+			return nil, errors.New("configure either a local runtime bundle or an external URL and checksum, not both")
+		}
+		s.bundle, err = openRuntimeBundle(cfg.RemoteBundleFile)
+		if err != nil {
+			return nil, err
+		}
+		s.defaults.BundleSHA256 = s.bundle.digest
+	}
+	if err := s.Jobs.restore(ctx, registry, strings.ToLower(s.defaults.BundleSHA256)); err != nil {
+		return nil, errors.Join(err, s.bundle.close())
+	}
 	return s, nil
 }
 
@@ -53,6 +68,9 @@ func (s *setupService) configuredBootstrap() sandbox.Bootstrap {
 	if s.settings.PublicOrigin != "" {
 		boot.TunnelOrigin = s.settings.PublicOrigin
 	}
+	if s.bundle != nil && boot.TunnelOrigin != "" {
+		boot.BundleURL = strings.TrimSuffix(boot.TunnelOrigin, "/") + "/v1/setup/runtime/" + s.bundle.digest
+	}
 	return boot
 }
 
@@ -62,7 +80,7 @@ func (s *setupService) state() v1.SetupState {
 	bundle := s.defaults
 	bundle.TunnelOrigin = "https://nightshift.invalid"
 	return v1.SetupState{SetupSettings: settings, ProbeID: s.probeID,
-		BundleConfigured: bundle.Configured(), SnapshotBuildEnabled: s.build != nil}
+		BundleConfigured: s.bundle != nil || bundle.Configured(), SnapshotBuildEnabled: s.build != nil}
 }
 
 func (s *setupService) State(context.Context) (v1.SetupState, error) {
@@ -89,5 +107,5 @@ func (s *setupService) Snapshots(ctx context.Context, start bool) ([]v1.SetupSna
 	}
 	boot := s.bootstrap()
 	boot.BundleSHA256 = strings.ToLower(boot.BundleSHA256)
-	return s.Jobs.status(context.WithoutCancel(ctx), accounts, boot, s.build, start), nil
+	return s.Jobs.status(ctx, accounts, boot, s.build, start)
 }

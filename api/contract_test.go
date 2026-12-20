@@ -57,6 +57,9 @@ func schemaTypes() map[string]reflect.Type {
 		"SandboxAccountPolicy":   reflect.TypeFor[v1.SandboxAccountPolicy](),
 		"SandboxAccountRequest":  reflect.TypeFor[v1.SandboxAccountRequest](),
 		"SandboxAccountUsage":    reflect.TypeFor[v1.SandboxAccountUsage](),
+		"SetupSettings":          reflect.TypeFor[v1.SetupSettings](),
+		"SetupSnapshot":          reflect.TypeFor[v1.SetupSnapshot](),
+		"SetupState":             reflect.TypeFor[v1.SetupState](),
 		"WorkspaceTunnelRequest": reflect.TypeFor[v1.WorkspaceTunnelRequest](),
 
 		"WorkspaceSize":      reflect.TypeFor[v1.WorkspaceSize](),
@@ -157,6 +160,12 @@ func jsonFields(t reflect.Type) map[string]field {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" && f.Anonymous && f.Type.Kind() == reflect.Struct {
+			for name, field := range jsonFields(f.Type) {
+				out[name] = field
+			}
+			continue
+		}
 		if name == "" || name == "-" {
 			continue
 		}

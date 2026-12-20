@@ -56,6 +56,7 @@ type Config struct {
 	RemoteTunnelOrigin string
 	RemoteBundleURL    string
 	RemoteBundleSHA256 string
+	RemoteBundleFile   string
 	// Version is the build, for bug reports.
 	Version string
 }
@@ -95,7 +96,7 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, errors.Join(err, registry.Close())
 	}
-	registry.SetProviderResolver(remoteProviders(cfg.RemoteBundleSHA256))
+	registry.SetProviderResolver(remoteProviders(setup.defaults.BundleSHA256))
 	registry.SetDynamicSchedulingAccounts(setup.accounts, func() bool { return setup.bootstrap().Configured() })
 	accountService := cfg.accounts()
 	if accountService != nil && cfg.ProxyURL != "" {
@@ -109,7 +110,7 @@ func Start(cfg Config) (*Daemon, error) {
 	backend := live.New(options)
 	d, err := serve(cfg, token, backend, setup)
 	if err != nil {
-		return nil, errors.Join(err, registry.Close())
+		return nil, errors.Join(err, setup.bundle.close(), registry.Close())
 	}
 	return d, nil
 }
@@ -189,6 +190,7 @@ func newServer(cfg Config, token string, backend *live.Backend, tunnels *tunnel.
 		TunnelRegistry:  registry, WorkspaceTunnels: tunnels,
 		RemoteBootstrap: remoteBootstrap(setup.bootstrap, registry, tunnels),
 		Setup:           setup, ValidateSandboxAccount: validateSandboxAccount,
+		RuntimeBundle: setup.bundle.handler(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)
@@ -266,7 +268,7 @@ func (d *Daemon) Close(ctx context.Context) error {
 	}
 	d.backend.Close(ctx)
 	d.setup.Jobs.close(ctx)
-	return errors.Join(err, d.registry.Close())
+	return errors.Join(err, d.setup.bundle.close(), d.registry.Close())
 }
 
 // NewToken makes a random bearer token.

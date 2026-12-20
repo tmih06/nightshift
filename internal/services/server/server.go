@@ -64,6 +64,7 @@ type Config struct {
 	TunnelRegistry         TunnelRegistry
 	RemoteBootstrap        func(context.Context, string) (bool, error)
 	WorkerLinks            WorkerLinks
+	RuntimeBundle          http.Handler
 }
 
 // Server serves the API.

@@ -37,6 +37,7 @@ tags:
   - name: sessions
   - name: terminals
   - name: accounts
+  - name: workspaces
 paths:
   /v1/healthz:
     get:
@@ -477,6 +478,7 @@ paths:
         default: {$ref: "#/components/responses/Problem"}
   /v1/setup:
     get:
+      tags: [workspaces]
       summary: Read first-boot setup state.
       operationId: getSetup
       responses:
@@ -487,6 +489,7 @@ paths:
               schema: {$ref: '#/components/schemas/SetupState'}
         default: {$ref: '#/components/responses/Problem'}
     put:
+      tags: [workspaces]
       summary: Save the public tunnel origin and mark guided setup complete.
       operationId: saveSetup
       requestBody:
@@ -503,6 +506,7 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /v1/setup/probe:
     get:
+      tags: [workspaces]
       summary: Identify the Nightshift instance reached by a public address.
       operationId: probeSetup
       security: []
@@ -519,16 +523,35 @@ paths:
         default: {$ref: '#/components/responses/Problem'}
   /v1/setup/snapshots:
     get:
+      tags: [workspaces]
       summary: Read runtime snapshot build progress by InstaBox account.
       operationId: getSetupSnapshots
       responses:
         '200': {$ref: '#/components/responses/SetupSnapshots'}
         default: {$ref: '#/components/responses/Problem'}
     post:
+      tags: [workspaces]
       summary: Queue optional runtime snapshots for connected InstaBox accounts.
       operationId: buildSetupSnapshots
       responses:
         '200': {$ref: '#/components/responses/SetupSnapshots'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/setup/runtime/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-f0-9]{64}$'}}
+    get:
+      tags: [workspaces]
+      summary: Download the public, checksum-addressed runtime bundle.
+      operationId: downloadSetupRuntime
+      security: []
+      responses:
+        '200':
+          description: Runtime bundle, verified by clients using its SHA-256 digest.
+          content:
+            application/gzip:
+              schema: {type: string, format: binary}
+        '206':
+          description: Requested byte range of the runtime bundle.
         default: {$ref: '#/components/responses/Problem'}
   /v1/sandbox-provider-accounts:
     get:
@@ -1618,20 +1641,20 @@ components:
         complete: {type: boolean}
         publicOrigin: {type: string, description: HTTPS tunnel origin or empty for deployment default.}
     SetupState:
-      allOf:
-        - {$ref: '#/components/schemas/SetupSettings'}
-        - type: object
-          required: [probeId, bundleConfigured, snapshotBuildEnabled]
-          properties:
-            probeId: {type: string}
-            bundleConfigured: {type: boolean}
-            snapshotBuildEnabled: {type: boolean}
+      type: object
+      required: [complete, publicOrigin, probeId, bundleConfigured, snapshotBuildEnabled]
+      properties:
+        complete: {type: boolean}
+        publicOrigin: {type: string}
+        probeId: {type: string}
+        bundleConfigured: {type: boolean}
+        snapshotBuildEnabled: {type: boolean}
     SetupSnapshot:
       type: object
       required: [accountId, state]
       properties:
         accountId: {type: string}
-        state: {enum: [unavailable, not_started, queued, building, ready, failed]}
+        state: {type: string, enum: [unavailable, not_started, queued, building, ready, failed, interrupted]}
         detail: {type: string}
     SandboxAccountRequest:
       type: object
