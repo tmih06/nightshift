@@ -2,7 +2,9 @@ package accounts
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
 
 	"charm.land/log/v2"
@@ -60,6 +62,18 @@ func (l *Live) client(ctx context.Context) (*Client, error) {
 		return nil, err
 	}
 	return NewClient(base, key, nil), nil
+}
+
+func (l *Live) CodexWorkspaceLogin(ctx context.Context, placeholder string) ([]byte, error) {
+	c, err := l.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Login json.RawMessage `json:"login"`
+	}
+	err = c.do(ctx, call{method: http.MethodPost, path: "/v1/codex-workspace-login", body: map[string]string{"placeholder": placeholder}}, &result)
+	return result.Login, err
 }
 
 // Fetch gathers the accounts, each agent's chain, and the proxy's usage. A
@@ -205,11 +219,15 @@ func (l *Live) CancelLogin(ctx context.Context, lg Login) error {
 
 // SetDisabled turns an account off or on.
 func (l *Live) SetDisabled(ctx context.Context, name string, disabled bool) error {
+	return l.PatchAccount(ctx, name, disabledField(disabled))
+}
+
+func (l *Live) PatchAccount(ctx context.Context, name string, fields map[string]bool) error {
 	c, err := l.client(ctx)
 	if err != nil {
 		return err
 	}
-	return c.SetDisabled(ctx, name, disabled)
+	return c.PatchAccount(ctx, name, fields)
 }
 
 // Remove deletes an account.

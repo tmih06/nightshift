@@ -86,6 +86,12 @@ func run() error {
 }
 
 func registerConfigFlags(flags *flag.FlagSet, cfg *daemon.Config, hosts *hostList) {
+	flags.StringVar(&cfg.RemoteTunnelOrigin, "remote-tunnel-origin", os.Getenv("NIGHTSHIFT_REMOTE_TUNNEL_ORIGIN"), "public HTTPS nightshiftd origin for remote sandbox tunnels")
+	flags.StringVar(&cfg.RemoteBundleURL, "remote-bundle-url", os.Getenv("NIGHTSHIFT_REMOTE_BUNDLE_URL"), "HTTPS URL of the Linux remote workspace bundle")
+	flags.StringVar(&cfg.RemoteBundleSHA256, "remote-bundle-sha256", os.Getenv("NIGHTSHIFT_REMOTE_BUNDLE_SHA256"), "expected SHA-256 of the remote workspace bundle")
+	flags.StringVar(&cfg.RemoteBundleFile, "remote-bundle-file", os.Getenv("NIGHTSHIFT_REMOTE_BUNDLE_FILE"), "local runtime archive to serve through the public tunnel origin")
+	flags.StringVar(&cfg.WorkspaceDB, "workspace-db", os.Getenv("NIGHTSHIFT_WORKSPACE_DB"), "SQLite path for workspace records; defaults to the user's Nightshift config directory")
+	flags.StringVar(&cfg.TunnelEgress, "tunnel-egress", os.Getenv("NIGHTSHIFT_TUNNEL_EGRESS"), "policy-enforcing AI egress proxy host:port for sandbox tunnels")
 	flags.StringVar(&cfg.Listen, "listen", "127.0.0.1:7777", "address to serve on")
 	flags.StringVar(&cfg.TLSCert, "tls-cert", "", "TLS certificate, to serve HTTPS")
 	flags.StringVar(&cfg.TLSKey, "tls-key", "", "TLS key, to serve HTTPS")

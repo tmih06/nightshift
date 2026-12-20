@@ -79,8 +79,9 @@ type Account struct {
 	Provider string `json:"provider"`
 	Email    string `json:"email,omitempty"`
 	// State is one of the Account constants.
-	State    string `json:"state"`
-	Disabled bool   `json:"disabled"`
+	State         string `json:"state"`
+	Disabled      bool   `json:"disabled"`
+	AllowFailover bool   `json:"allowFailover,omitempty"`
 	// Active marks the primary account at the head of the provider's fallback chain.
 	Active bool `json:"active"`
 	// Priority is the 1-based position in the provider's fallback chain (0 when disabled).
@@ -288,7 +289,8 @@ type LoginProgress struct {
 // AccountPatch changes an account. Only the fields present change.
 type AccountPatch struct {
 	// Disabled turns the account off or on without deleting it.
-	Disabled *bool `json:"disabled,omitempty"`
+	Disabled      *bool `json:"disabled,omitempty"`
+	AllowFailover *bool `json:"allowFailover,omitempty"`
 }
 
 // ActiveAccount picks the primary account at the head of a provider's chain.

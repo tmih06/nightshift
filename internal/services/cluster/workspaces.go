@@ -94,10 +94,21 @@ func validateWorkspace(spec v1.WorkspaceRequest) error {
 	if workspaceSize(spec.Size).Name == "" {
 		return workspaceInvalid("size must be Small or Medium")
 	}
-	if spec.Agent != "opencode" || spec.Model != "opencode/muse-ember-1.1-free" {
-		return workspaceInvalid("only OpenCode with muse-ember-1.1-free is available")
+	if !validWorkspaceAgent(spec) {
+		return workspaceInvalid("choose OpenCode Ember or a Codex Luna account")
 	}
 	return nil
+}
+
+func validWorkspaceAgent(spec v1.WorkspaceRequest) bool {
+	switch spec.Agent {
+	case "opencode":
+		return spec.Model == "opencode/muse-ember-1.1-free" && spec.AIAccountID == ""
+	case "codex":
+		return spec.Model == "gpt-6-luna" && spec.AIAccountID != ""
+	default:
+		return false
+	}
 }
 
 func validateWorkspaceName(name string) error {
@@ -160,6 +171,10 @@ func (r *WorkspaceRegistry) CreateWorkspace(ctx context.Context, spec v1.Workspa
 	var suffix [12]byte
 	rand.Read(suffix[:])
 	id := workspacePrefix + hex.EncodeToString(suffix[:])
+	return r.createWorkspaceAllocation(ctx, id, spec)
+}
+
+func (r *WorkspaceRegistry) createWorkspaceAllocation(ctx context.Context, id string, spec v1.WorkspaceRequest) (v1.Workspace, error) {
 	now := time.Now().UTC()
 	pool, err := r.workspaceWarmPool(ctx, spec.Size)
 	if err != nil {

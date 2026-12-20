@@ -73,10 +73,11 @@ func (s State) String() string {
 
 // Account is one signed-in login.
 type Account struct {
-	Name     string // nightshift-auth's name for it, the key for every action
-	Provider string
-	Email    string
-	Disabled bool
+	Name          string // nightshift-auth's name for it, the key for every action
+	Provider      string
+	Email         string
+	Disabled      bool
+	AllowFailover bool
 
 	Expires     time.Time // when the current access token stops working
 	LastRefresh time.Time

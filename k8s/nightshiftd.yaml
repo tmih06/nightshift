@@ -9,8 +9,8 @@
 # or put your provider's ingress in front of the Service, with TLS. The Service
 # is a plain ClusterIP on purpose: Nightshift ships no load balancer of its own.
 #
-# Run one replica. What it keeps in memory (the progress of checkouts, its
-# connections into sandboxes) is rebuilt from the cluster after a restart.
+# Run one replica. Checkouts and connections are rebuilt from the cluster.
+# Workspace identity lives on the dedicated registry volume.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -108,6 +108,10 @@ rules:
   resources: ["secrets"]
   resourceNames: ["nightshift-auth-key"]
   verbs: ["get"]
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["nightshift-sandbox-accounts"]
+  verbs: ["get", "patch"]
 # One link token per Worker. The provider credentials stay in
 # nightshift-egress and are unreadable here.
 - apiGroups: [""]
@@ -273,6 +277,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -289,6 +294,7 @@ spec:
         - --any-host
         - --auth-url=http://nightshift-auth.nightshift.svc:8318
         - --proxy-url=http://egress-admin.nightshift-egress.svc:9090
+        - --tunnel-egress=egress-proxy.nightshift-egress.svc:8080
         env:
         # "-" is the cluster this pod runs in: kubectl uses the service
         # account, with no kubeconfig.
@@ -296,6 +302,8 @@ spec:
           value: "-"
         - name: HOME
           value: /tmp
+        - name: NIGHTSHIFT_WORKSPACE_DB
+          value: /var/lib/nightshift/workspaces.sqlite
         - name: NIGHTSHIFT_TOKEN
           valueFrom:
             secretKeyRef:
@@ -333,6 +341,29 @@ spec:
         # kubectl keeps its discovery cache under $HOME.
         - name: tmp
           mountPath: /tmp
+        - name: workspace-db
+          mountPath: /var/lib/nightshift
       volumes:
       - name: tmp
         emptyDir: {}
+      - name: workspace-db
+        persistentVolumeClaim:
+          claimName: nightshiftd-workspaces
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nightshiftd-workspaces
+  namespace: nightshift
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nightshift-sandbox-accounts
+  namespace: nightshift
+type: Opaque

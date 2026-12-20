@@ -1,0 +1,381 @@
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -1,7 +1,14 @@
+ import { ProviderDriverKind } from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ import { T, useGT, useMessages } from "gt-react";
+-import { ChevronDownIcon, CpuIcon, FolderGit2Icon, GitBranchIcon, ServerIcon } from "lucide-react";
++import {
++  ChevronDownIcon,
++  CpuIcon,
++  FolderGit2Icon,
++  GitBranchIcon,
++  ServerIcon,
++  UserRoundIcon,
++} from "lucide-react";
+ import { type ReactNode, useRef, useState } from "react";
+
+ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
+@@ -24,7 +31,7 @@
+ import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
+ import { useClientSettings } from "../hooks/useSettings";
+ import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
+-import { type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
++import { type AiPoolAccount, type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
+
+ export interface SandboxSize {
+   readonly name: string;
+@@ -40,6 +47,7 @@
+   readonly agent: string;
+   readonly model: string;
+   readonly sandboxAccountId?: string;
++  readonly aiAccountId?: string;
+ }
+
+ function Picker({
+@@ -81,16 +89,18 @@
+ }
+
+ const noop = () => {};
+-const agent = ProviderDriverKind.make("opencode");
++const agent = "opencode";
+ const defaultModel = "opencode/muse-ember-1.1-free";
++const codexModel = "gpt-6-luna";
+ const preferencesKey = "nightshift.composer.preferences";
+ const preferencesSchema = Schema.Struct({
+-  agent: Schema.Literal(agent),
+-  model: Schema.Literal(defaultModel),
++  agent: Schema.Literals([agent, "codex"]),
++  model: Schema.Literals([defaultModel, codexModel]),
+   size: Schema.String,
+   repo: Schema.String,
+   ref: Schema.String,
+   sandboxAccountId: Schema.optionalKey(Schema.String),
++  aiAccountId: Schema.optionalKey(Schema.String),
+ });
+ const defaultPreferences: typeof preferencesSchema.Type = {
+   agent,
+@@ -110,11 +120,13 @@
+ export function SessionComposer({
+   sizes,
+   sandboxAccounts = [],
++  aiAccounts = [],
+   busy,
+   onSend,
+ }: {
+   readonly sizes: readonly SandboxSize[];
+   readonly sandboxAccounts?: readonly SandboxPoolAccount[];
++  readonly aiAccounts?: readonly AiPoolAccount[];
+   readonly busy: boolean;
+   readonly onSend: (session: SessionPrompt) => void;
+ }) {
+@@ -132,6 +144,10 @@
+   const [repositoryOpen, setRepositoryOpen] = useState(false);
+   const selectedSize = sizes.some((item) => item.name === size) ? size : (sizes[0]?.name ?? "");
+   const sandboxAccountId = preferences.sandboxAccountId;
++  const aiAccountId = preferences.aiAccountId;
++  const codexAccounts = aiAccounts.filter(
++    (account) => account.provider === "codex" && !["disabled", "sign_in"].includes(account.state),
++  );
+   const prompt = message.prompt.trim();
+   const repository = repo.trim();
+   const gitRef = ref.trim();
+@@ -144,8 +160,24 @@
+     gitRef && !/^[A-Za-z0-9][A-Za-z0-9_./-]{0,254}$/.test(gitRef)
+       ? gt`Enter a valid Git ref, or leave it blank for the default branch.`
+       : null;
++  const aiAccountError =
++    selectedAgent === "codex" && !codexAccounts.length
++      ? gt`Connect a Codex account`
++      : selectedAgent === "codex" &&
++          aiAccountId &&
++          !codexAccounts.some((a) => a.name === aiAccountId)
++        ? gt`Choose an available Codex account`
++        : null;
+   const disabledReason =
+-    repositoryError ?? refError ?? (!selectedSize ? gt`Choose a sandbox size` : null);
++    repositoryError ??
++    refError ??
++    aiAccountError ??
++    (!selectedSize ? gt`Choose a sandbox size` : null);
++
++  function savePreferences(next: typeof preferencesSchema.Type) {
++    setPreferences(next);
++    writeLocalStorageValue(preferencesKey, next, defaultPreferences, preferencesSchema);
++  }
+
+   return (
+     <form
+@@ -162,6 +194,7 @@
+             repo: repository,
+             ref: gitRef,
+             ...(sandboxAccountId && sandboxAccountId !== "auto" ? { sandboxAccountId } : {}),
++            ...(selectedAgent === "codex" && aiAccountId ? { aiAccountId } : {}),
+           };
+           writeLocalStorageValue(preferencesKey, selected, defaultPreferences, preferencesSchema);
+           onSend({ ...selected, prompt });
+@@ -208,15 +241,19 @@
+                   label={gt`Agent and model`}
+                   icon={
+                     <ProviderInstanceIcon
+-                      driverKind={selectedAgent}
+-                      displayName="OpenCode"
++                      driverKind={ProviderDriverKind.make(selectedAgent)}
++                      displayName={selectedAgent === "codex" ? "Codex" : "OpenCode"}
+                       size="compact"
+                     />
+                   }
+                   value={model}
+                   onChange={(value) => {
+-                    if (value === defaultModel)
+-                      setPreferences((old) => ({ ...old, agent, model: value }));
++                    if (value === defaultModel || value === codexModel)
++                      savePreferences({
++                        ...preferences,
++                        agent: value === codexModel ? "codex" : agent,
++                        model: value,
++                      });
+                   }}
+                   choices={[
+                     {
+@@ -224,8 +261,36 @@
+                       label: gt`OpenCode · Ember 1.1 Free`,
+                       detail: gt`Agent and model`,
+                     },
++                    {
++                      value: codexModel,
++                      label: gt`Codex · GPT-6 Luna`,
++                      detail: gt`Agent and model`,
++                    },
+                   ]}
+                 />
++                {selectedAgent === "codex" && (
++                  <Picker
++                    label={gt`AI account`}
++                    icon={<UserRoundIcon aria-hidden="true" />}
++                    value={aiAccountId ?? "auto"}
++                    onChange={(value) => {
++                      if (value === "auto") {
++                        const { aiAccountId: _account, ...rest } = preferences;
++                        savePreferences(rest);
++                      } else {
++                        savePreferences({ ...preferences, aiAccountId: value });
++                      }
++                    }}
++                    choices={[
++                      { value: "auto", label: gt`Auto`, detail: gt`Pin the primary Codex account` },
++                      ...codexAccounts.map((account) => ({
++                        value: account.name,
++                        label: account.email || account.name,
++                        detail: account.state,
++                      })),
++                    ]}
++                  />
++                )}
+                 <Picker
+                   label={gt`Sandbox`}
+                   icon={<ServerIcon aria-hidden="true" />}
+diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+--- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
++++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+@@ -82,3 +82,46 @@
+     .element(reloaded.getByRole("combobox", { name: "Sandbox", exact: true }))
+     .toHaveTextContent("Local Kubernetes");
+ });
++
++it("persists a named Codex account and submits it with the workspace", async () => {
++  const storageKey = "nightshift.composer.preferences";
++  localStorage.removeItem(storageKey);
++  using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
++  const onSend = vi.fn();
++  const composer = (
++    <SessionComposer
++      sizes={[{ name: "Small", cpu: "1", memory: "8Gi" }]}
++      aiAccounts={[
++        { provider: "codex", name: "codex-work", email: "work@example.com", state: "ok" },
++        { provider: "claude", name: "claude-work", state: "ok" },
++      ]}
++      busy={false}
++      onSend={onSend}
++    />
++  );
++  await using screen = await render(composer);
++  await screen.getByRole("combobox", { name: "Agent and model" }).click();
++  await page.getByRole("option", { name: /Codex.*Luna/ }).click();
++  const picker = screen.getByRole("combobox", { name: "AI account" });
++  await expect.element(picker).toHaveTextContent("Auto");
++  await picker.click();
++  await expect.element(page.getByRole("option", { name: /claude-work/ })).not.toBeInTheDocument();
++  await page.getByRole("option", { name: /work@example.com/ }).click();
++  await screen.unmount();
++  await using reloaded = await render(composer);
++  await expect
++    .element(reloaded.getByRole("combobox", { name: "AI account" }))
++    .toHaveTextContent("work@example.com");
++  await reloaded.getByRole("button", { name: "Repository and ref" }).click();
++  await page.getByRole("textbox", { name: "Repository", exact: true }).fill("octocat/Hello-World");
++  await userEvent.keyboard("{Enter}");
++  await reloaded.getByRole("textbox", { name: "Message" }).fill("Inspect the repository");
++  await reloaded.getByRole("button", { name: "Submit message" }).click();
++  expect(onSend).toHaveBeenCalledExactlyOnceWith(
++    expect.objectContaining({
++      agent: "codex",
++      model: "gpt-6-luna",
++      aiAccountId: "codex-work",
++    }),
++  );
++});
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -86,7 +86,12 @@
+ interface Workspace {
+   readonly id: string;
+   readonly createdAt: string;
+-  readonly spec: { readonly name: string; readonly repo: string; readonly standby?: boolean };
++  readonly spec: {
++    readonly name: string;
++    readonly repo: string;
++    readonly standby?: boolean;
++    readonly aiAccountId?: string;
++  };
+   readonly status:
+     | "starting"
+     | "ready"
+@@ -353,6 +358,7 @@
+     agent,
+     model,
+     sandboxAccountId,
++    aiAccountId,
+   }: SessionPrompt) => {
+     setBusy(true);
+     try {
+@@ -366,6 +372,7 @@
+         agent,
+         model,
+         sandboxAccountId,
++        aiAccountId,
+       });
+       setRegistry((value) => ({
+         ...value,
+@@ -787,6 +794,7 @@
+             <SessionComposer
+               sizes={state.registry.sizes}
+               sandboxAccounts={state.pool.accounts}
++              aiAccounts={state.pool.aiAccounts}
+               busy={state.busy}
+               onSend={state.create}
+             />
+diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/WorkspacePool.tsx
+--- a/apps/web/src/nightshift/WorkspacePool.tsx
++++ b/apps/web/src/nightshift/WorkspacePool.tsx
+@@ -38,11 +38,15 @@
+   readonly usage?: { readonly meters: readonly Meter[]; readonly cost?: string };
+ }
+
+-interface AiPoolAccount {
++export interface AiPoolAccount {
+   readonly provider: string;
+   readonly name: string;
+   readonly state: string;
+   readonly label?: string;
++  readonly email?: string;
++  readonly allowFailover?: boolean;
++  readonly cooldownUntil?: string;
++  readonly cooldownReason?: string;
+   readonly usage?: { readonly requests: number; readonly rateLimited: number };
+   readonly quota?: {
+     readonly nextResetAt?: string;
+@@ -129,6 +133,7 @@
+
+ interface PoolSession {
+   readonly sandboxAccountId?: string;
++  readonly spec: { readonly aiAccountId?: string };
+   readonly status: string;
+ }
+
+@@ -298,30 +303,61 @@
+                 <T>No AI accounts reported</T>
+               </p>
+             )}
+-            {pool.aiAccounts.map((account) => (
+-              <div key={account.name} className="space-y-1 rounded-md border p-3 text-sm">
+-                <p className="font-medium">{account.label || account.name}</p>
+-                <p className="text-muted-foreground">
+-                  {account.provider} · {account.state}
+-                </p>
+-                {account.usage && (
+-                  <p className="text-muted-foreground">
+-                    {gt`${{ requests: account.usage.requests }} requests · ${{ rateLimited: account.usage.rateLimited }} rate limited`}
+-                  </p>
+-                )}
+-                {account.quota?.windows?.map((window) => (
+-                  <p key={window.name} className="text-muted-foreground">
+-                    {gt`${{ window: window.label || window.name }}: ${{ used: Math.round(window.usedPercent) }}% used`}
+-                    {window.resetsAt ? ` · ${new Date(window.resetsAt).toLocaleString()}` : ""}
+-                  </p>
+-                ))}
+-                {account.quota?.nextResetAt && (
++            {pool.aiAccounts.map((account) => {
++              const active = sessions.filter(
++                (session) =>
++                  session.spec.aiAccountId === account.name &&
++                  ["starting", "ready", "stopping"].includes(session.status),
++              ).length;
++              return (
++                <div key={account.name} className="space-y-1 rounded-md border p-3 text-sm">
++                  <p className="font-medium">{account.email || account.label || account.name}</p>
+                   <p className="text-muted-foreground">
+-                    {gt`Next reset: ${{ reset: new Date(account.quota.nextResetAt).toLocaleString() }}`}
++                    {gt`${{ provider: account.provider }} · ${{ state: account.state }} · ${{ active }} active sessions`}
+                   </p>
+-                )}
+-              </div>
+-            ))}
++                  {account.provider === "codex" && (
++                    <label className="flex items-center gap-2">
++                      <Checkbox
++                        checked={account.allowFailover ?? false}
++                        disabled={busy}
++                        onCheckedChange={(allowFailover) =>
++                          void mutate(() =>
++                            nightshiftAPI(
++                              bearer,
++                              `accounts/${encodeURIComponent(account.name)}`,
++                              "PATCH",
++                              { allowFailover },
++                            ),
++                          )
++                        }
++                      />
++                      <T>Allow failover</T>
++                    </label>
++                  )}
++                  {account.usage && (
++                    <p className="text-muted-foreground">
++                      {gt`${{ requests: account.usage.requests }} requests · ${{ rateLimited: account.usage.rateLimited }} rate limited`}
++                    </p>
++                  )}
++                  {account.cooldownReason && account.cooldownUntil && (
++                    <p className="text-muted-foreground">
++                      {gt`${{ reason: account.cooldownReason }} · retry after ${{ reset: new Date(account.cooldownUntil).toLocaleString() }}`}
++                    </p>
++                  )}
++                  {account.quota?.windows?.map((window) => (
++                    <p key={window.name} className="text-muted-foreground">
++                      {gt`${{ window: window.label || window.name }}: ${{ used: Math.round(window.usedPercent) }}% used`}
++                      {window.resetsAt ? ` · ${new Date(window.resetsAt).toLocaleString()}` : ""}
++                    </p>
++                  ))}
++                  {account.quota?.nextResetAt && (
++                    <p className="text-muted-foreground">
++                      {gt`Next reset: ${{ reset: new Date(account.quota.nextResetAt).toLocaleString() }}`}
++                    </p>
++                  )}
++                </div>
++              );
++            })}
+           </section>
+           {(error || pool.error) && (
+             <p role="alert" className="text-sm text-destructive">

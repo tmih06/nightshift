@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,6 +95,79 @@ func writePool(t *testing.T, path string, entries []poolEntry) {
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkspaceCodexPinPausesUnlessAccountAllowsFailover(t *testing.T) {
+	for _, optIn := range []bool{false, true} {
+		t.Run(strconv.FormatBool(optIn), func(t *testing.T) {
+			testWorkspaceCodexPin(t, optIn)
+		})
+	}
+}
+
+func testWorkspaceCodexPin(t *testing.T, optIn bool) {
+	t.Helper()
+	var mu sync.Mutex
+	var calls []string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.Header.Get("Authorization")
+		mu.Lock()
+		calls = append(calls, token+"|"+r.Header.Get("ChatGPT-Account-Id"))
+		mu.Unlock()
+		if token == "Bearer fixture-pinned" {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(upstream.Close)
+	poolPath := filepath.Join(t.TempDir(), "codex-pool")
+	writePool(t, poolPath, []poolEntry{
+		{Name: "primary", Token: "fixture-primary", Companion: map[string]string{"CODEX_ACCOUNT_ID": "primary-id"}},
+		{Name: "pinned", Token: "fixture-pinned", Companion: map[string]string{"CODEX_ACCOUNT_ID": "pinned-id"}, AllowFailover: optIn},
+	})
+	p, client := newPooledTestClient(t, upstream, poolPath, time.Now)
+	admin := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/workspace-codex", strings.NewReader(
+		`{"workspace":"workspace-000000000000000000000001","account":"pinned"}`))
+	p.AdminHandler().ServeHTTP(admin, r)
+	var reply map[string]string
+	if err := json.Unmarshal(admin.Body.Bytes(), &reply); admin.Code != http.StatusOK || err != nil || reply["account"] != "pinned" {
+		t.Fatalf("could not issue named Codex pin: HTTP %d (%v)", admin.Code, err)
+	}
+	wantStatus := http.StatusTooManyRequests
+	wantCalls := []string{"Bearer fixture-pinned|pinned-id"}
+	if optIn {
+		wantStatus = http.StatusOK
+		wantCalls = append(wantCalls, "Bearer fixture-primary|primary-id", "Bearer fixture-primary|primary-id")
+	}
+	assertCodexPinResponse(t, client, upstream.URL, reply["placeholder"], wantStatus)
+	assertCodexPinResponse(t, client, upstream.URL, reply["placeholder"], wantStatus)
+	assertCodexPinResponse(t, client, upstream.URL, reply["placeholder"]+"x", http.StatusUnauthorized)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(calls, wantCalls) {
+		t.Errorf("upstream calls = %v, want %v", calls, wantCalls)
+	}
+}
+
+func assertCodexPinResponse(t *testing.T, client *http.Client, origin, placeholder string, want int) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/backend-api/responses", strings.NewReader("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+placeholder)
+	req.Header.Set("ChatGPT-Account-Id", "nightshift:secret:CODEX_ACCOUNT_ID")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeCloser(resp.Body)
+	if resp.StatusCode != want || (want == http.StatusTooManyRequests && resp.Header.Get("Retry-After") == "") {
+		t.Errorf("status = %d, want %d (Retry-After = %q)", resp.StatusCode, want, resp.Header.Get("Retry-After"))
 	}
 }
 

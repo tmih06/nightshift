@@ -1,0 +1,38 @@
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 309c2bef..209f65aa 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -86,7 +86,7 @@ import { nightshiftAPI, useWorkspacePool, WorkspacePool } from "./WorkspacePool"
+ interface Workspace {
+   readonly id: string;
+   readonly createdAt: string;
+-  readonly spec: { readonly name: string; readonly repo: string };
++  readonly spec: { readonly name: string; readonly repo: string; readonly standby?: boolean };
+   readonly status:
+     | "starting"
+     | "ready"
+@@ -199,7 +199,11 @@ function useController() {
+     const refresh = () => {
+       void api<Registry>(bearer).then(
+         (value) => {
+-          if (active) setRegistry(value);
++          if (active)
++            setRegistry({
++              ...value,
++              sessions: value.sessions.filter((item) => !item.spec.standby),
++            });
+         },
+         (failure: Error & { status?: number }) => {
+           if (!active) return;
+@@ -363,7 +367,10 @@ function useController() {
+         model,
+         sandboxAccountId,
+       });
+-      setRegistry((value) => ({ ...value, sessions: [created, ...value.sessions] }));
++      setRegistry((value) => ({
++        ...value,
++        sessions: [created, ...value.sessions.filter((item) => item.id !== created.id)],
++      }));
+       setPending({ id: created.id, prompt });
+       select(created.id);
+     } catch (failure) {

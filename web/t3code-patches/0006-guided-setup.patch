@@ -1,0 +1,1715 @@
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 57dfb160..6d8ca3b6 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -23896,5 +23896,67 @@
+   ],
+   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
+-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
++  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 5b949ca4..88b299f9 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -23531,5 +23531,67 @@
+   ],
+   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
+-  "3f03e263cdc77407": "Send again once they appear in the draft."
++  "3f03e263cdc77407": "Send again once they appear in the draft.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index e51da692..30d2274a 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -23833,5 +23833,67 @@
+   ],
+   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
+-  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
++  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 6853581e..657b811e 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -23941,5 +23941,67 @@
+   ],
+   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
+-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
++  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index d1eddd8c..c9aaaeff 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -22773,5 +22773,67 @@
+   ],
+   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
+   "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
+-  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。"
++  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index d6e1b81d..fa0408b0 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -22607,5 +22607,67 @@
+   ],
+   "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
+   "215ec8bfe5df602c": "스킬 지침을 아직 이 메시지에 삽입하는 중입니다.",
+-  "3f03e263cdc77407": "초안에 표시되면 다시 보내세요."
++  "3f03e263cdc77407": "초안에 표시되면 다시 보내세요.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 9e65c02f..82e5184f 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -25526,5 +25526,67 @@
+   ],
+   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
++  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 841a8b2d..59eabe27 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -23842,5 +23842,67 @@
+   ],
+   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
+   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
+-  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
++  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index ceb82d60..9bbb80ad 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -25366,5 +25366,67 @@
+   ],
+   "1d39176684bf17b3": "Не удалось вставить инструкции навыка. Выберите полный локальный файл навыка, доступный для чтения.",
+   "215ec8bfe5df602c": "Инструкции навыка ещё вставляются в сообщение.",
+-  "3f03e263cdc77407": "Отправьте снова, когда они появятся в черновике."
++  "3f03e263cdc77407": "Отправьте снова, когда они появятся в черновике.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 753b1321..b03fa864 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -23670,5 +23670,67 @@
+   ],
+   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+-  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
++  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 3c2cbf46..09953761 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -22231,5 +22231,67 @@
+   ],
+   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
+   "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
+-  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。"
++  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
++  "03ad1eab263f7d8a": "Sign-in response",
++  "54d32654b8a0761d": "AI provider",
++  "720b033a7fbbf397": "AI sign-in is not available.",
++  "58e3da2c7ab84fc1": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " sandbox remaining"],
++        "other": [["count"], " sandboxes remaining"]
++      }
++    ]
++  ],
++  "07f60a2bb3fe22b5": [["count"], " ", ["meter"], " remaining"],
++  "fd0a7c2b18ce228b": "Not started",
++  "5fd3e9d8430ef53c": "Queued",
++  "dbd1df6ba1f7b7fa": "Building",
++  "ab574d730f627b93": "Could not build",
++  "28d1133220bf4f83": "Nightshift setup",
++  "f2e6ba4d3e3223f1": "Guided setup",
++  "5b7e5914ef461b1a": "Connect providers and configure remote workspaces.",
++  "78b81182c6afaea2": "Open setup",
++  "efbb6119d73bfc31": [
++    "Nightshift setup · Step ",
++    {
++      "i": 1,
++      "v": "v"
++    },
++    " of 5"
++  ],
++  "fbc93a8764141f6f": "Use local Kubernetes or connect external sandbox accounts. You can connect more than one account from the same provider.",
++  "41572acd01d33582": "Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up an HTTPS ingress or tunnel before entering its address.",
++  "5d11d587b6ff3d5c": "Public HTTPS address",
++  "f0944d5b68c0bdb1": "The operator must configure a runtime archive in Nightshiftd. Local workspaces don't need a runtime archive or a public address.",
++  "3a1473c19f9b59b1": "Installation",
++  "f5533c8249023d26": "AI accounts",
++  "b79b77bc19021b1a": "Signed-in accounts",
++  "a63faabb882e093e": "Public address",
++  "e7cc9baea4eefa46": "You can reopen these steps from General settings. Snapshot builds continue after you finish.",
++  "0dabc21f7ed48f80": "Skip setup",
++  "7db28d4787f932bb": "Continue without an address",
++  "67b6b2def05a0696": "Check and save",
++  "b79a9cab0f956b6d": "Finish setup",
++  "b7897a2581028747": "Connected sandbox providers",
++  "161de9f70b7c19db": "Add sandbox provider",
++  "c1eb8b8391a9500b": "Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift downloads the bundle on first attach.",
++  "9427b377b66b1638": "No InstaBox accounts connected.",
++  "3087f4feb7a026e6": "Snapshot builds require a public address, a configured bundle, and the snapshot builder.",
++  "0e713288456c4edb": "Runtime snapshots",
++  "2f87026f07d80c14": "Nightshift restarted. Retry to check for a completed snapshot or rebuild it.",
++  "4f423b0b9a32b2f1": "Retry snapshot builds",
++  "eb5335502063224c": "Public address",
++  "83d6eb2925a89ae4": "Runtime snapshots",
++  "ca0f352258c7c89f": "You're ready",
++  "e74374cd2e969858": "Could not save setup. Try again.",
++  "dadb5e870252b8db": "Enter the public HTTPS address, or continue without one.",
++  "5b82651431834a13": "Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.",
++  "e8e47aa47f3ed89f": "Not configured",
++  "32f5322933d31c65": "Could not start sign-in. Try again.",
++  "b1876a9777104925": "Sign-in is still waiting for approval.",
++  "4601f93eaa8879ef": "Could not finish sign-in. Check your input or try again.",
++  "905544cf6280d92c": "AI provider"
+ }
+diff --git a/apps/web/src/nightshift/AccountIdentity.tsx b/apps/web/src/nightshift/AccountIdentity.tsx
+index db4c5ed8..77df5aa4 100644
+--- a/apps/web/src/nightshift/AccountIdentity.tsx
++++ b/apps/web/src/nightshift/AccountIdentity.tsx
+@@ -27,6 +27,17 @@ export function SandboxProviderIcon({ provider }: { provider: string }) {
+   return <ServerIcon aria-hidden />;
+ }
+
++export function SandboxAccountTitle({ provider, name }: { provider: string; name: string }) {
++  return (
++    <span className="inline-flex min-w-0 items-center gap-2">
++      <span className="shrink-0 [&_svg]:size-4">
++        <SandboxProviderIcon provider={provider} />
++      </span>
++      <span className="truncate">{name}</span>
++    </span>
++  );
++}
++
+ export function aiAccountLabel(account: AiPoolAccount) {
+   const [local, host] = (account.email ?? "").split("@");
+   if (account.label && !account.label.includes("@")) return account.label;
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index b703f658..14d7def3 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -47,7 +47,7 @@ import {
+   useAiAccountStatus,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
+-import { type AiPoolAccount, type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
++import { type AiPoolAccount, type SandboxPoolAccount, useQuotaHint } from "./WorkspacePool";
+
+ export interface SandboxSize {
+   readonly name: string;
+@@ -245,6 +245,7 @@ export function SessionComposer({
+   const gt = useGT();
+   const m = useMessages();
+   const providerName = useSandboxProviderName();
++  const quotaHint = useQuotaHint();
+   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
+   const richTextEnabled = useClientSettings((settings) => settings.composerRichTextEnabled);
+   const formRef = useRef<HTMLFormElement>(null);
+diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
+new file mode 100644
+index 00000000..0a5b7449
+--- /dev/null
++++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
+@@ -0,0 +1,229 @@
++import { T, useGT } from "gt-react";
++import { useEffect, useState, type FormEvent } from "react";
++import { SettingsRow } from "../components/settings/settingsLayout";
++import { Button } from "../components/ui/button";
++import { Input } from "../components/ui/input";
++import { Label } from "../components/ui/label";
++import {
++  Select,
++  SelectItem,
++  SelectPopup,
++  SelectTrigger,
++  SelectValue,
++} from "../components/ui/select";
++import { AiProviderIcon, aiAccountLabel } from "./AccountIdentity";
++import { nightshiftAPI, type AiPoolAccount } from "./WorkspacePool";
++
++interface Method {
++  readonly id: string;
++  readonly label: string;
++  readonly kind: "browser" | "device" | "paste";
++  readonly hint?: string;
++}
++
++interface Provider {
++  readonly id: string;
++  readonly name: string;
++  readonly methods?: readonly Method[];
++}
++
++interface Login {
++  readonly id: string;
++  readonly provider: string;
++  readonly method: Method;
++  readonly url?: string;
++  readonly userCode?: string;
++}
++
++const loginPath = "accounts/logins";
++
++export function SetupAiAccounts({
++  bearer,
++  accounts,
++  refresh,
++}: {
++  bearer: string;
++  accounts: readonly AiPoolAccount[];
++  refresh: () => Promise<void>;
++}) {
++  const gt = useGT();
++  const [providers, setProviders] = useState<readonly Provider[]>([]);
++  const [providerId, setProviderId] = useState("");
++  const [methodId, setMethodId] = useState("");
++  const [login, setLogin] = useState<Login>();
++  const [busy, setBusy] = useState(false);
++  const [message, setMessage] = useState("");
++  const provider = providers.find((row) => row.id === providerId) ?? providers[0];
++  const method = provider?.methods?.find((row) => row.id === methodId) ?? provider?.methods?.[0];
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load available sign-in methods from the signed-in daemon.
++  useEffect(() => {
++    let active = true;
++    void nightshiftAPI<{ readonly providers: readonly Provider[] }>(bearer, "accounts").then(
++      (data) => {
++        if (active) setProviders(data.providers.filter((item) => item.methods?.length));
++      },
++      () => {
++        if (active) setProviders([]);
++      },
++    );
++    return () => {
++      active = false;
++    };
++  }, [bearer]);
++
++  async function start() {
++    if (!provider || !method) return;
++    setBusy(true);
++    setMessage("");
++    try {
++      setLogin(
++        await nightshiftAPI<Login>(bearer, loginPath, "POST", {
++          provider: provider.id,
++          method: method.id,
++        }),
++      );
++    } catch {
++      setMessage(gt`Could not start sign-in. Try again.`);
++    }
++    setBusy(false);
++  }
++
++  async function complete(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    if (!login) return;
++    const input = new FormData(event.currentTarget).get("input")?.toString();
++    setBusy(true);
++    setMessage("");
++    try {
++      const result = await nightshiftAPI<{ done: boolean }>(
++        bearer,
++        `${loginPath}/${encodeURIComponent(login.id)}/complete`,
++        "POST",
++        { provider: login.provider, input },
++      );
++      if (result.done) {
++        setLogin(undefined);
++        await refresh();
++      } else {
++        setMessage(gt`Sign-in is still waiting for approval.`);
++      }
++    } catch {
++      setMessage(gt`Could not finish sign-in. Check your input or try again.`);
++    }
++    setBusy(false);
++  }
++
++  async function cancel() {
++    if (!login) return;
++    setLogin(undefined);
++    setMessage("");
++    await nightshiftAPI(
++      bearer,
++      `${loginPath}/${encodeURIComponent(login.id)}?provider=${encodeURIComponent(login.provider)}`,
++      "DELETE",
++    ).catch(() => undefined);
++  }
++
++  return (
++    <div className="grid gap-4">
++      {accounts.map((account) => (
++        <SettingsRow
++          key={account.name}
++          title={aiAccountLabel(account)}
++          description={<T>Signed in</T>}
++          status={<AiProviderIcon provider={account.provider} />}
++        />
++      ))}
++      {login ? (
++        <form onSubmit={complete} className="grid gap-3">
++          {login.method.hint && (
++            <p className="text-sm text-muted-foreground">{login.method.hint}</p>
++          )}
++          {login.url && (
++            <a href={login.url} target="_blank" rel="noreferrer" className="text-sm underline">
++              <T>Open sign-in page</T>
++            </a>
++          )}
++          {login.userCode && <code className="text-sm">{login.userCode}</code>}
++          {login.method.kind !== "device" && (
++            <div className="grid gap-2">
++              <Label htmlFor="setup-login-input">
++                <T>Sign-in response</T>
++              </Label>
++              <Input
++                id="setup-login-input"
++                name="input"
++                type="password"
++                required
++                autoComplete="off"
++              />
++            </div>
++          )}
++          <div className="flex gap-2">
++            <Button type="submit" disabled={busy}>
++              <T>Finish sign-in</T>
++            </Button>
++            <Button variant="ghost" disabled={busy} onClick={() => void cancel()}>
++              <T>Cancel</T>
++            </Button>
++          </div>
++        </form>
++      ) : provider ? (
++        <div className="grid gap-3">
++          <Label>
++            <T>AI provider</T>
++          </Label>
++          <Select
++            value={provider.id}
++            onValueChange={(value) => {
++              if (value) {
++                setProviderId(value);
++                setMethodId("");
++              }
++            }}
++          >
++            <SelectTrigger aria-label={gt`AI provider`}>
++              <SelectValue>{provider.name}</SelectValue>
++            </SelectTrigger>
++            <SelectPopup>
++              {providers.map((row) => (
++                <SelectItem key={row.id} value={row.id}>
++                  {row.name}
++                </SelectItem>
++              ))}
++            </SelectPopup>
++          </Select>
++          {method && (provider.methods?.length ?? 0) > 1 && (
++            <Select value={method.id} onValueChange={(value) => setMethodId(value ?? "")}>
++              <SelectTrigger aria-label={gt`Sign-in method`}>
++                <SelectValue>{method.label}</SelectValue>
++              </SelectTrigger>
++              <SelectPopup>
++                {provider.methods?.map((row) => (
++                  <SelectItem key={row.id} value={row.id}>
++                    {row.label}
++                  </SelectItem>
++                ))}
++              </SelectPopup>
++            </Select>
++          )}
++          <div>
++            <Button disabled={busy || !method} onClick={() => void start()}>
++              <T>Sign in</T>
++            </Button>
++          </div>
++        </div>
++      ) : (
++        <p className="text-sm text-muted-foreground">
++          <T>AI sign-in is not available.</T>
++        </p>
++      )}
++      {message && (
++        <p role="status" className="text-sm text-muted-foreground">
++          {message}
++        </p>
++      )}
++    </div>
++  );
++}
+diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/WorkspacePool.tsx
+index 666380d5..cf518647 100644
+--- a/apps/web/src/nightshift/WorkspacePool.tsx
++++ b/apps/web/src/nightshift/WorkspacePool.tsx
+@@ -1,3 +1,4 @@
++import { part, plural, useGT } from "gt-react";
+ import { useEffect, useState } from "react";
+ import { useStableCallback } from "../hooks/useStableCallback";
+
+@@ -63,11 +64,23 @@ export async function nightshiftAPI<A>(
+
+ export const sandboxPath = "sandbox-provider-accounts";
+
+-export function quotaHint(account: SandboxPoolAccount): string | undefined {
+-  const meter = account.usage?.meters.find((item) => item.limit !== undefined);
+-  return meter?.limit === undefined
+-    ? undefined
+-    : `${Math.max(0, meter.limit - meter.used)} ${meter.name} remaining`;
++export function useQuotaHint() {
++  const gt = useGT();
++  return (account: SandboxPoolAccount): string | undefined => {
++    const meter = account.usage?.meters.find((item) => item.limit !== undefined);
++    if (meter?.limit === undefined) return undefined;
++    const count = Math.max(0, meter.limit - meter.used);
++    if (meter.name === "sandboxes") {
++      return gt`${plural(
++        { count },
++        {
++          one: part`${{ count }} sandbox remaining`,
++          other: part`${{ count }} sandboxes remaining`,
++        },
++      )}`;
++    }
++    return gt`${{ count }} ${{ meter: meter.name }} remaining`;
++  };
+ }
+
+ export function useWorkspacePool(bearer: string) {
+diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
+index 8bc0a56d..e859a74c 100644
+--- a/apps/web/src/nightshift/WorkspaceSettings.tsx
++++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
+@@ -29,6 +29,7 @@ import {
+   AiAccountStatus,
+   AiProviderIcon,
+   SandboxProviderIcon,
++  SandboxAccountTitle,
+   aiAccountLabel,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
+@@ -61,12 +62,14 @@ function UsageBar({ name, used, limit }: { name: string; used: number; limit: nu
+   );
+ }
+
+-function ConnectSandbox({
++export function ConnectSandbox({
+   bearer,
+   onConnected,
++  validate = false,
+ }: {
+   bearer: string;
+   onConnected: () => Promise<void>;
++  validate?: boolean;
+ }) {
+   const gt = useGT();
+   const providerName = useSandboxProviderName();
+@@ -94,7 +97,7 @@ function ConnectSandbox({
+     setError(null);
+     setBusy(true);
+     try {
+-      await nightshiftAPI(bearer, sandboxPath, "POST", {
++      await nightshiftAPI(bearer, validate ? `${sandboxPath}?validate=true` : sandboxPath, "POST", {
+         name,
+         credential,
+         provider,
+@@ -302,14 +305,10 @@ export function WorkspaceSettings({
+             <SettingsRow
+               key={account.id}
+               title={
+-                <span className="inline-flex min-w-0 items-center gap-2">
+-                  <span className="shrink-0 [&_svg]:size-4">
+-                    <SandboxProviderIcon provider={account.provider} />
+-                  </span>
+-                  <span className="truncate">
+-                    {local ? providerName(account.provider) : account.name}
+-                  </span>
+-                </span>
++                <SandboxAccountTitle
++                  provider={account.provider}
++                  name={local ? providerName(account.provider) : account.name}
++                />
+               }
+               description={
+                 local
+diff --git a/apps/web/src/nightshift/WorkspaceSetup.tsx b/apps/web/src/nightshift/WorkspaceSetup.tsx
+new file mode 100644
+index 00000000..430d8a51
+--- /dev/null
++++ b/apps/web/src/nightshift/WorkspaceSetup.tsx
+@@ -0,0 +1,493 @@
++import { T, Var, useGT } from "gt-react";
++import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
++import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
++import { Badge } from "../components/ui/badge";
++import { Button } from "../components/ui/button";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogTitle,
++} from "../components/ui/dialog";
++import { Input } from "../components/ui/input";
++import { Label } from "../components/ui/label";
++import { Spinner } from "../components/ui/spinner";
++import { WizardPopup } from "../components/ui/wizard";
++import { useStableCallback } from "../hooks/useStableCallback";
++import { SandboxAccountTitle } from "./AccountIdentity";
++import { SetupAiAccounts } from "./SetupAiAccounts";
++import { nightshiftAPI, useQuotaHint, type useWorkspacePool } from "./WorkspacePool";
++import { ConnectSandbox } from "./WorkspaceSettings";
++
++interface State {
++  readonly complete: boolean;
++  readonly publicOrigin: string;
++  readonly probeId: string;
++  readonly bundleConfigured: boolean;
++  readonly snapshotBuildEnabled: boolean;
++}
++
++interface Snapshot {
++  readonly accountId: string;
++  readonly state:
++    | "unavailable"
++    | "not_started"
++    | "queued"
++    | "building"
++    | "ready"
++    | "failed"
++    | "interrupted";
++  readonly detail?: string;
++}
++
++type Pool = ReturnType<typeof useWorkspacePool>;
++const statePath = "setup";
++const snapshotsPath = "setup/snapshots";
++const SetupContext = createContext<(() => void) | null>(null);
++
++export function SetupSettingsRow() {
++  const open = useContext(SetupContext);
++  if (!open) return null;
++  return (
++    <SettingsSection title={<T>Nightshift setup</T>}>
++      <SettingsRow
++        title={<T>Guided setup</T>}
++        description={<T>Connect providers and configure remote workspaces.</T>}
++        control={
++          <Button variant="outline" size="sm" onClick={open}>
++            <T>Open setup</T>
++          </Button>
++        }
++      />
++    </SettingsSection>
++  );
++}
++
++export function NightshiftSetup({
++  bearer,
++  pool,
++  children,
++}: {
++  bearer: string;
++  pool: Pool;
++  children: ReactNode;
++}) {
++  const [setup, setSetup] = useState<State>();
++  const [open, setOpen] = useState(false);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the wizard with the signed-in daemon's persisted setup state.
++  useEffect(() => {
++    if (!bearer) return;
++    let active = true;
++    void nightshiftAPI<State>(bearer, statePath).then(
++      (out) => {
++        if (!active) return;
++        setSetup(out);
++        setOpen(!out.complete);
++      },
++      () => undefined,
++    );
++    return () => {
++      active = false;
++    };
++  }, [bearer]);
++  const reopen = useStableCallback(() => setOpen(true));
++  return (
++    <SetupContext value={bearer && setup ? reopen : null}>
++      {children}
++      {bearer && setup && open ? (
++        <SetupDialog
++          bearer={bearer}
++          initial={setup}
++          pool={pool}
++          onClose={(out) => {
++            setSetup(out);
++            setOpen(false);
++          }}
++        />
++      ) : null}
++    </SetupContext>
++  );
++}
++
++function SetupDialog({
++  bearer,
++  initial,
++  pool,
++  onClose,
++}: {
++  bearer: string;
++  initial: State;
++  pool: Pool;
++  onClose: (out: State) => void;
++}) {
++  const gt = useGT();
++  const [step, setStep] = useState(0);
++  const [setup, setSetup] = useState(initial);
++  const [origin, setOrigin] = useState(initial.publicOrigin);
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++  const titles = [
++    gt`Sandbox providers`,
++    gt`AI accounts`,
++    gt`Public address`,
++    gt`Runtime snapshots`,
++    gt`You're ready`,
++  ];
++  const remoteAccounts = pool.accounts.filter((row) => row.provider !== "kubernetes");
++
++  async function save(publicOrigin: string, complete: boolean) {
++    return nightshiftAPI<State>(bearer, statePath, "PUT", { publicOrigin, complete });
++  }
++
++  async function finish() {
++    setBusy(true);
++    setError("");
++    try {
++      onClose(await save(setup.publicOrigin, true));
++    } catch {
++      setError(gt`Could not save setup. Try again.`);
++      setBusy(false);
++    }
++  }
++
++  async function saveAddress() {
++    if (!origin.trim()) {
++      setError(gt`Enter the public HTTPS address, or continue without one.`);
++      return;
++    }
++    setBusy(true);
++    setError("");
++    try {
++      const url = await checkPublicOrigin(origin, setup.probeId);
++      setSetup(await save(url, setup.complete));
++      setOrigin(url);
++      setStep(3);
++    } catch {
++      setError(
++        gt`Could not reach this Nightshift instance at that address. Check the HTTPS route and try again.`,
++      );
++    }
++    setBusy(false);
++  }
++
++  function move(next: number) {
++    setError("");
++    setStep(next);
++  }
++
++  return (
++    <Dialog open>
++      <WizardPopup size="wide" showCloseButton={false}>
++        <DialogHeader>
++          <DialogDescription>
++            <T>
++              Nightshift setup · Step <Var>{step + 1}</Var> of 5
++            </T>
++          </DialogDescription>
++          <DialogTitle>{titles[step]}</DialogTitle>
++        </DialogHeader>
++        <DialogPanel>
++          {step === 0 && (
++            <>
++              <p className="text-sm text-muted-foreground">
++                <T>
++                  Use local Kubernetes or connect external sandbox accounts. You can connect more
++                  than one account from the same provider.
++                </T>
++              </p>
++              <SandboxSetupList
++                accounts={remoteAccounts}
++                action={<ConnectSandbox bearer={bearer} onConnected={pool.refresh} validate />}
++              />
++            </>
++          )}
++          {step === 1 && (
++            <SetupAiAccounts bearer={bearer} accounts={pool.aiAccounts} refresh={pool.refresh} />
++          )}
++          {step === 2 && (
++            <>
++              <p className="text-sm text-muted-foreground">
++                <T>
++                  Remote sandboxes connect back to Nightshift through a public HTTPS origin. Set up
++                  an HTTPS ingress or tunnel before entering its address.
++                </T>
++              </p>
++              <div className="grid gap-2">
++                <Label htmlFor="nightshift-setup-origin">
++                  <T>Public HTTPS address</T>
++                </Label>
++                <Input
++                  id="nightshift-setup-origin"
++                  type="url"
++                  value={origin}
++                  placeholder="https://nightshift.example.com"
++                  onChange={(event) => setOrigin(event.currentTarget.value)}
++                  disabled={busy}
++                  aria-invalid={!!error}
++                />
++              </div>
++              {!setup.bundleConfigured && (
++                <p className="text-sm text-muted-foreground">
++                  <T>
++                    The operator must configure a runtime archive in Nightshiftd. Local workspaces
++                    don't need a runtime archive or a public address.
++                  </T>
++                </p>
++              )}
++            </>
++          )}
++          {step === 4 && (
++            <>
++              <SandboxSetupList accounts={remoteAccounts} />
++              <SettingsSection title={<T>Installation</T>} hideTitle>
++                <SettingsRow
++                  title={<T>AI accounts</T>}
++                  description={<T>Signed-in accounts</T>}
++                  control={<Badge variant="secondary">{pool.aiAccounts.length}</Badge>}
++                />
++                <SettingsRow
++                  title={<T>Public address</T>}
++                  description={setup.publicOrigin || gt`Not configured`}
++                />
++              </SettingsSection>
++              <p className="text-sm text-muted-foreground">
++                <T>
++                  You can reopen these steps from General settings. Snapshot builds continue after
++                  you finish.
++                </T>
++              </p>
++            </>
++          )}
++          {step >= 3 && (
++            <SetupSnapshots
++              bearer={bearer}
++              enabled={setup.snapshotBuildEnabled && setup.bundleConfigured && !!setup.publicOrigin}
++              accounts={remoteAccounts}
++              summary={step === 4}
++            />
++          )}
++          {error && (
++            <p role="alert" className="text-sm text-destructive">
++              {error}
++            </p>
++          )}
++        </DialogPanel>
++        <DialogFooter>
++          <Button variant="ghost" disabled={busy} onClick={() => void finish()}>
++            <T>Skip setup</T>
++          </Button>
++          {step > 0 && (
++            <Button variant="outline" disabled={busy} onClick={() => move(step - 1)}>
++              <T>Back</T>
++            </Button>
++          )}
++          {step === 2 ? (
++            <>
++              <Button variant="outline" disabled={busy} onClick={() => move(3)}>
++                <T>Continue without an address</T>
++              </Button>
++              <Button disabled={busy} onClick={() => void saveAddress()}>
++                <T>Check and save</T>
++              </Button>
++            </>
++          ) : step < 4 ? (
++            <Button disabled={busy} onClick={() => move(step + 1)}>
++              <T>Continue</T>
++            </Button>
++          ) : (
++            <Button disabled={busy} onClick={() => void finish()}>
++              <T>Finish setup</T>
++            </Button>
++          )}
++        </DialogFooter>
++      </WizardPopup>
++    </Dialog>
++  );
++}
++
++function SandboxSetupList({
++  accounts,
++  action,
++}: {
++  accounts: Pool["accounts"];
++  action?: ReactNode;
++}) {
++  const quotaHint = useQuotaHint();
++  return (
++    <SettingsSection title={<T>Connected sandbox providers</T>} hideTitle>
++      {accounts.map((account) => (
++        <SettingsRow
++          key={account.id}
++          title={<SandboxAccountTitle provider={account.provider} name={account.name} />}
++          description={quotaHint(account)}
++        />
++      ))}
++      {action ? (
++        <SettingsRow
++          title={<T>Add sandbox provider</T>}
++          control={<div className="ms-auto">{action}</div>}
++        />
++      ) : accounts.length === 0 ? (
++        <SettingsRow title={<T>No external sandbox providers connected</T>} />
++      ) : null}
++    </SettingsSection>
++  );
++}
++
++async function checkPublicOrigin(value: string, probeId: string) {
++  const url = new URL(value.trim());
++  if (
++    url.protocol !== "https:" ||
++    url.username ||
++    url.password ||
++    url.pathname !== "/" ||
++    url.search ||
++    url.hash
++  ) {
++    throw new Error("Expected an HTTPS origin");
++  }
++  const response = await fetch(new URL("/v1/setup/probe", url), {
++    cache: "no-store",
++    credentials: "omit",
++    redirect: "error",
++    signal: AbortSignal.timeout(8000),
++  });
++  const info: { probeId?: string } = response.ok ? await response.json() : {};
++  if (info.probeId !== probeId) throw new Error("Wrong Nightshift instance");
++  return url.origin;
++}
++
++function SetupSnapshots({
++  bearer,
++  enabled,
++  accounts,
++  summary,
++}: {
++  bearer: string;
++  enabled: boolean;
++  accounts: Pool["accounts"];
++  summary: boolean;
++}) {
++  const gt = useGT();
++  const [rows, setRows] = useState<readonly Snapshot[]>([]);
++  const [error, setError] = useState(false);
++  const [attempt, setAttempt] = useState(0);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll live snapshot jobs only while this step is mounted.
++  useEffect(() => {
++    if (!enabled) return;
++    let active = true;
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    async function check(method: string) {
++      try {
++        let result = await nightshiftAPI<readonly Snapshot[]>(bearer, snapshotsPath, method);
++        if (!active) return;
++        if (
++          method === "GET" &&
++          result.some((row) => row.state === "not_started") &&
++          !result.some((row) => row.state === "interrupted" || row.state === "failed")
++        ) {
++          result = await nightshiftAPI<readonly Snapshot[]>(bearer, snapshotsPath, "POST");
++        }
++        if (!active) return;
++        setRows(result);
++        setError(false);
++        if (result.some((row) => row.state === "building" || row.state === "queued")) {
++          timer = setTimeout(() => void check("GET"), 2000);
++        }
++      } catch {
++        if (active) setError(true);
++      }
++    }
++    void check(attempt > 0 ? "POST" : "GET");
++    return () => {
++      active = false;
++      clearTimeout(timer);
++    };
++  }, [bearer, enabled, attempt]);
++  const insta = accounts.filter((row) => row.provider === "instabox");
++  const status = {
++    unavailable: gt`Unavailable`,
++    not_started: gt`Not started`,
++    queued: gt`Queued`,
++    building: gt`Building`,
++    ready: gt`Ready`,
++    failed: gt`Could not build`,
++    interrupted: gt`Interrupted`,
++  };
++  return (
++    <>
++      {!summary && (
++        <p className="text-sm text-muted-foreground">
++          <T>
++            Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift
++            downloads the bundle on first attach.
++          </T>
++        </p>
++      )}
++      {insta.length === 0 ? (
++        <p className="text-sm text-muted-foreground">
++          <T>No InstaBox accounts connected.</T>
++        </p>
++      ) : !enabled ? (
++        <p className="text-sm text-muted-foreground">
++          <T>
++            Snapshot builds require a public address, a configured bundle, and the snapshot builder.
++          </T>
++        </p>
++      ) : (
++        <SettingsSection title={<T>Runtime snapshots</T>} hideTitle>
++          {insta.map((account) => {
++            const row = rows.find((snapshot) => snapshot.accountId === account.id);
++            return (
++              <SettingsRow
++                key={account.id}
++                title={<SandboxAccountTitle provider={account.provider} name={account.name} />}
++                description={
++                  row?.state === "interrupted" ? (
++                    <T>
++                      Nightshift restarted. Retry to check for a completed snapshot or rebuild it.
++                    </T>
++                  ) : (
++                    row?.detail
++                  )
++                }
++                control={
++                  <div className="ms-auto">
++                    {row?.state === "building" ? (
++                      <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
++                        <Spinner size="sm" aria-hidden /> {status.building}
++                      </span>
++                    ) : (
++                      <Badge
++                        variant={
++                          row?.state === "ready"
++                            ? "success"
++                            : row?.state === "failed"
++                              ? "error"
++                              : row?.state === "interrupted"
++                                ? "warning"
++                                : "secondary"
++                        }
++                      >
++                        {row ? status[row.state] : <T>Checking…</T>}
++                      </Badge>
++                    )}
++                  </div>
++                }
++              />
++            );
++          })}
++        </SettingsSection>
++      )}
++      {(error || rows.some((row) => row.state === "failed" || row.state === "interrupted")) && (
++        <div className="flex justify-end">
++          <Button variant="outline" size="sm" onClick={() => setAttempt(attempt + 1)}>
++            <T>Retry snapshot builds</T>
++          </Button>
++        </div>
++      )}
++    </>
++  );
++}
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 1ebacccb..0ebf3c7b 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -82,6 +82,7 @@ import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
+ import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
+ import { WorkspaceLabels } from "./WorkspaceLabels";
+ import { nightshiftAPI, useWorkspacePool } from "./WorkspacePool";
++import { NightshiftSetup, SetupSettingsRow } from "./WorkspaceSetup";
+ import { WorkspaceSettings } from "./WorkspaceSettings";
+
+ interface Workspace {
+@@ -496,7 +497,14 @@ const WorkspaceContext = createContext<ReturnType<typeof useController> | null>(
+ export function NightshiftSettingsSections() {
+   const state = useContext(WorkspaceContext);
+   return state?.bearer ? (
+-    <WorkspaceSettings bearer={state.bearer} pool={state.pool} sessions={state.registry.sessions} />
++    <>
++      <SetupSettingsRow />
++      <WorkspaceSettings
++        bearer={state.bearer}
++        pool={state.pool}
++        sessions={state.registry.sessions}
++      />
++    </>
+   ) : null;
+ }
+
+@@ -529,7 +537,11 @@ function ConnectedWorkspaces({ children }: { readonly children: ReactNode }) {
+   );
+   return (
+     <WorkspaceContext.Provider value={state}>
+-      <WorkspaceLabels.Provider value={labels}>{children}</WorkspaceLabels.Provider>
++      <WorkspaceLabels.Provider value={labels}>
++        <NightshiftSetup bearer={state.bearer} pool={state.pool}>
++          {children}
++        </NightshiftSetup>
++      </WorkspaceLabels.Provider>
+     </WorkspaceContext.Provider>
+   );
+ }

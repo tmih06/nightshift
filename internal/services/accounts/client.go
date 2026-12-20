@@ -140,23 +140,24 @@ func (c *Client) do(ctx context.Context, rq call, out any) error {
 }
 
 type wireAccount struct {
-	Name         string    `json:"name"`
-	Provider     string    `json:"provider"`
-	Email        string    `json:"email"`
-	Plan         string    `json:"plan"`
-	Disabled     bool      `json:"disabled"`
-	NeedsSignIn  bool      `json:"needsSignIn"`
-	Expires      time.Time `json:"expires"`
-	RefreshedAt  time.Time `json:"refreshedAt"`
-	NextRefresh  time.Time `json:"nextRefresh"`
-	RefreshError string    `json:"refreshError"`
-	Refreshes    int       `json:"refreshes"`
-	Failures     int       `json:"failures"`
+	Name          string    `json:"name"`
+	Provider      string    `json:"provider"`
+	Email         string    `json:"email"`
+	Plan          string    `json:"plan"`
+	Disabled      bool      `json:"disabled"`
+	AllowFailover bool      `json:"allowFailover"`
+	NeedsSignIn   bool      `json:"needsSignIn"`
+	Expires       time.Time `json:"expires"`
+	RefreshedAt   time.Time `json:"refreshedAt"`
+	NextRefresh   time.Time `json:"nextRefresh"`
+	RefreshError  string    `json:"refreshError"`
+	Refreshes     int       `json:"refreshes"`
+	Failures      int       `json:"failures"`
 }
 
 func (w *wireAccount) account() Account {
 	return Account{
-		Name: w.Name, Provider: w.Provider, Email: w.Email, Disabled: w.Disabled,
+		Name: w.Name, Provider: w.Provider, Email: w.Email, Disabled: w.Disabled, AllowFailover: w.AllowFailover,
 		Expires: w.Expires, LastRefresh: w.RefreshedAt, NextRefresh: w.NextRefresh,
 		Success: w.Refreshes, Failed: w.Failures, RefreshError: w.RefreshError,
 		NeedsSignIn: w.NeedsSignIn, StatusNote: w.Plan,
@@ -257,7 +258,13 @@ func (c *Client) Cancel(ctx context.Context, l Login) error {
 
 // SetDisabled turns an account off or on without deleting it.
 func (c *Client) SetDisabled(ctx context.Context, name string, disabled bool) error {
-	return c.do(ctx, call{method: http.MethodPatch, path: "/v1/accounts/" + url.PathEscape(name), body: map[string]bool{"disabled": disabled}}, nil)
+	return c.PatchAccount(ctx, name, disabledField(disabled))
+}
+
+func disabledField(disabled bool) map[string]bool { return map[string]bool{"disabled": disabled} }
+
+func (c *Client) PatchAccount(ctx context.Context, name string, fields map[string]bool) error {
+	return c.do(ctx, call{method: http.MethodPatch, path: "/v1/accounts/" + url.PathEscape(name), body: fields}, nil)
 }
 
 // Remove deletes an account and its tokens.

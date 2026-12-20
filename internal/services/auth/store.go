@@ -14,11 +14,12 @@ import (
 
 // Account is one signed-in login and how its renewals have gone.
 type Account struct {
-	Name       string               `json:"name"`
-	Provider   string               `json:"provider"`
-	Credential providers.Credential `json:"credential"`
-	Disabled   bool                 `json:"disabled,omitempty"`
-	AddedAt    time.Time            `json:"addedAt"`
+	Name          string               `json:"name"`
+	Provider      string               `json:"provider"`
+	Credential    providers.Credential `json:"credential"`
+	Disabled      bool                 `json:"disabled,omitempty"`
+	AllowFailover bool                 `json:"allowFailover,omitempty"`
+	AddedAt       time.Time            `json:"addedAt"`
 	// RefreshedAt is the last successful renewal.
 	RefreshedAt  time.Time `json:"refreshedAt,omitzero"`
 	RefreshError string    `json:"refreshError,omitempty"`

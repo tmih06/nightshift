@@ -98,7 +98,7 @@ func (a *Accounts) Accounts(ctx context.Context) (v1.Accounts, error) {
 func accountOf(a *accounts.Account, now time.Time) v1.Account {
 	out := v1.Account{
 		Name: a.Name, Provider: a.Provider, Email: a.Email,
-		State: accountState(a.State(now)), Disabled: a.Disabled, Active: a.Active,
+		State: accountState(a.State(now)), Disabled: a.Disabled, Active: a.Active, AllowFailover: a.AllowFailover,
 		Priority: a.Priority, ActiveNow: a.ActiveNow,
 		CooldownUntil: a.CooldownUntil.UTC(), CooldownReason: a.CooldownReason, Failovers: a.Failovers,
 		ExpiresAt: a.Expires.UTC(), LastRefreshAt: a.LastRefresh.UTC(), NextRefreshAt: a.NextRefresh.UTC(),
@@ -212,6 +212,20 @@ func (a *Accounts) CancelLogin(ctx context.Context, id, provider string) error {
 // SetDisabled turns an account off or on.
 func (a *Accounts) SetDisabled(ctx context.Context, name string, disabled bool) error {
 	return wrapErr("set the account on or off", a.svc.SetDisabled(ctx, name, disabled))
+}
+
+func (a *Accounts) PatchAccount(ctx context.Context, name string, patch v1.AccountPatch) error {
+	svc, ok := a.svc.(interface {
+		PatchAccount(context.Context, string, map[string]bool) error
+	})
+	if !ok {
+		return errors.New("account policy changes are not supported")
+	}
+	fields := map[string]bool{"allowFailover": *patch.AllowFailover}
+	if patch.Disabled != nil {
+		fields["disabled"] = *patch.Disabled
+	}
+	return wrapErr("update account policy", svc.PatchAccount(ctx, name, fields))
 }
 
 // Remove deletes an account.

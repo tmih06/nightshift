@@ -36,7 +36,11 @@ func (c *Client) CancelLogin(ctx context.Context, l v1.Login) error {
 
 // SetDisabled turns an account off or on without deleting it.
 func (c *Client) SetDisabled(ctx context.Context, name string, disabled bool) error {
-	return c.json(ctx, request{method: http.MethodPatch, path: "/v1/accounts/" + esc(name), body: v1.AccountPatch{Disabled: &disabled}}, nil)
+	return c.PatchAccount(ctx, name, v1.AccountPatch{Disabled: &disabled})
+}
+
+func (c *Client) PatchAccount(ctx context.Context, name string, patch v1.AccountPatch) error {
+	return c.json(ctx, request{method: http.MethodPatch, path: "/v1/accounts/" + esc(name), body: patch}, nil)
 }
 
 // RemoveAccount deletes an account and its tokens.

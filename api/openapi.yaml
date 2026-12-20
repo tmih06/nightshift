@@ -12,6 +12,7 @@ info:
     Conventions:
 
     * Every endpoint except `/v1/healthz` needs `Authorization: Bearer <token>`.
+      The outbound workspace tunnel takes a separate workspace-only token.
       The API's own token has full access. A `workers` token minted for one
       parent reaches only the run worker routes and `/v1/mcp`, and only for
       Workers of that parent.
@@ -36,6 +37,7 @@ tags:
   - name: sessions
   - name: terminals
   - name: accounts
+  - name: workspaces
 paths:
   /v1/healthz:
     get:
@@ -474,6 +476,146 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunTranscript"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/setup:
+    get:
+      tags: [workspaces]
+      summary: Read first-boot setup state.
+      operationId: getSetup
+      responses:
+        '200':
+          description: Setup state for this installation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SetupState'}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      tags: [workspaces]
+      summary: Save the public tunnel origin and mark guided setup complete.
+      operationId: saveSetup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetupSettings'}
+      responses:
+        '200':
+          description: Updated setup state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SetupState'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/setup/probe:
+    get:
+      tags: [workspaces]
+      summary: Identify the Nightshift instance reached by a public address.
+      operationId: probeSetup
+      security: []
+      responses:
+        '200':
+          description: Public probe identifier, not an authentication credential.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [probeId]
+                properties:
+                  probeId: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/setup/snapshots:
+    get:
+      tags: [workspaces]
+      summary: Read runtime snapshot build progress by InstaBox account.
+      operationId: getSetupSnapshots
+      responses:
+        '200': {$ref: '#/components/responses/SetupSnapshots'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [workspaces]
+      summary: Queue optional runtime snapshots for connected InstaBox accounts.
+      operationId: buildSetupSnapshots
+      responses:
+        '200': {$ref: '#/components/responses/SetupSnapshots'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/setup/runtime/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-f0-9]{64}$'}}
+    get:
+      tags: [workspaces]
+      summary: Download the public, checksum-addressed runtime bundle.
+      operationId: downloadSetupRuntime
+      security: []
+      responses:
+        '200':
+          description: Runtime bundle, verified by clients using its SHA-256 digest.
+          content:
+            application/gzip:
+              schema: {type: string, format: binary}
+        '206':
+          description: Requested byte range of the runtime bundle.
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/sandbox-provider-accounts:
+    get:
+      tags: [accounts]
+      summary: List sandbox provider accounts.
+      operationId: listSandboxAccounts
+      responses:
+        '200':
+          description: Connected sandbox provider accounts, without credentials.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SandboxAccount'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [accounts]
+      summary: Store a sandbox provider account.
+      operationId: addSandboxAccount
+      parameters:
+        - in: query
+          name: validate
+          description: Verify the credential with read-only provider usage before storing it.
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SandboxAccountRequest'}
+      responses:
+        '201':
+          description: Stored account. Credentials are never returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxAccount'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /v1/sandbox-provider-accounts/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    delete:
+      tags: [accounts]
+      summary: Remove a sandbox provider account.
+      operationId: removeSandboxAccount
+      responses:
+        '204':
+          description: Connection removed.
+        default: {$ref: '#/components/responses/Problem'}
+
+  /v1/sandbox-provider-accounts/{id}/usage:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    get:
+      tags: [accounts]
+      summary: Read sandbox provider account quota and usage.
+      operationId: getSandboxAccountUsage
+      responses:
+        '200':
+          description: Provider quota and usage; unavailable is not zero usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxAccountUsage'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /v1/workspace-sessions:
     get:
       tags: [sessions]
@@ -532,6 +674,51 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Workspace"}
         default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [sessions]
+      operationId: deleteRemoteWorkspace
+      summary: Delete an allocated remote workspace or an unassigned local standby.
+      responses:
+        "204": {description: Workspace deleted.}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/exec:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: execRemoteWorkspace
+      summary: Execute a command in a ready remote workspace.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceExecRequest"}
+      responses:
+        "200":
+          description: Remote command output.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceExecResult"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/resolve:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: resolveWorkspace
+      summary: Adopt a named allocation or abandon an unresolved create without deleting anything at the provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkspaceResolution"}
+      responses:
+        "200":
+          description: Workspace resolution.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workspace"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/workspace-sessions/{id}/stop:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -560,6 +747,36 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Workspace"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/workspace-sessions/{id}/tunnel-token:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    put:
+      tags: [sessions]
+      summary: Enable or rotate a workspace agent's tunnel token.
+      operationId: rotateWorkspaceTunnelToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceTunnelRequest'}
+      responses:
+        '204':
+          description: Token registered; the old tunnel, if any, was closed.
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/workspace-sessions/{id}/tunnel:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+    get:
+      tags: [sessions]
+      summary: Upgrade an outbound workspace agent connection to WebSocket.
+      description: Send the workspace tunnel token as bearer, not the API token.
+      operationId: connectWorkspaceTunnel
+      security:
+        - workspaceTunnelBearer: []
+      responses:
+        '101':
+          description: Authenticated binary WebSocket with multiplexed streams.
+        default: {$ref: '#/components/responses/Problem'}
   /v1/workspace-sessions/{id}/attach:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -993,7 +1210,7 @@ paths:
     patch:
       tags: [accounts]
       operationId: patchAccount
-      summary: Disable or enable an account.
+      summary: Update an account's enabled or failover settings.
       requestBody:
         required: true
         content:
@@ -1024,6 +1241,9 @@ components:
     bearer:
       type: http
       scheme: bearer
+    workspaceTunnelBearer:
+      type: http
+      scheme: bearer
   parameters:
     Include:
       name: include
@@ -1039,6 +1259,13 @@ components:
       style: form
       explode: false
   responses:
+    SetupSnapshots:
+      description: The latest build state for each connected InstaBox account.
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {$ref: '#/components/schemas/SetupSnapshot'}
     Problem:
       description: An error. `code` is stable; `detail` is for people.
       content:
@@ -1402,6 +1629,74 @@ components:
         workers: {type: integer}
         active: {type: integer, description: Workers whose runs have not ended.}
         createdAt: {type: string, format: date-time}
+    WorkspaceTunnelRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, writeOnly: true}
+    SetupSettings:
+      type: object
+      required: [complete, publicOrigin]
+      properties:
+        complete: {type: boolean}
+        publicOrigin: {type: string, description: HTTPS tunnel origin or empty for deployment default.}
+    SetupState:
+      type: object
+      required: [complete, publicOrigin, probeId, bundleConfigured, snapshotBuildEnabled]
+      properties:
+        complete: {type: boolean}
+        publicOrigin: {type: string}
+        probeId: {type: string}
+        bundleConfigured: {type: boolean}
+        snapshotBuildEnabled: {type: boolean}
+    SetupSnapshot:
+      type: object
+      required: [accountId, state]
+      properties:
+        accountId: {type: string}
+        state: {type: string, enum: [unavailable, not_started, queued, building, ready, failed, interrupted]}
+        detail: {type: string}
+    SandboxAccountRequest:
+      type: object
+      required: [provider, name, credential]
+      properties:
+        provider: {type: string}
+        name: {type: string}
+        credential: {type: string, writeOnly: true}
+        policy: {$ref: "#/components/schemas/SandboxAccountPolicy"}
+    SandboxAccount:
+      type: object
+      required: [id, provider, name]
+      properties:
+        id: {type: string}
+        provider: {type: string}
+        name: {type: string}
+        policy: {$ref: "#/components/schemas/SandboxAccountPolicy"}
+    SandboxAccountPolicy:
+      type: object
+      properties:
+        paidFallback: {type: boolean, description: Allow explicit allocation if free capacity cannot be verified.}
+        maxConcurrent: {type: integer, minimum: 0, description: Zero leaves concurrency to the provider.}
+        monthlyBudgetUsd: {type: number, minimum: 0, description: Reject paid launches when observed spend reaches this threshold.}
+    SandboxAccountUsage:
+      type: object
+      required: [available, meters]
+      properties:
+        available: {type: boolean}
+        cost: {type: string, enum: [free, paid], description: Omitted when cost is unknown.}
+        active: {type: integer}
+        monthlyCostUsd: {type: number}
+        meters:
+          type: array
+          items:
+            type: object
+            required: [name, unit, used]
+            properties:
+              name: {type: string}
+              unit: {type: string}
+              used: {type: number}
+              limit: {type: number}
+              resetAt: {type: string, format: date-time}
     WorkspaceRequest:
       type: object
       required: [name, repo, ref, size, agent, model]
@@ -1410,8 +1705,27 @@ components:
         repo: {type: string, description: A GitHub repository as owner/repository.}
         ref: {type: string, description: Empty means the default branch.}
         size: {type: string, enum: [Small, Medium]}
-        agent: {type: string, enum: [opencode]}
-        model: {type: string, enum: [opencode/muse-ember-1.1-free]}
+        agent: {type: string, enum: [opencode, codex]}
+        model: {type: string, enum: [opencode/muse-ember-1.1-free, gpt-6-luna]}
+        sandboxAccountId: {type: string, description: Omit for Auto or choose a connected account. The local account ID is local.}
+        aiAccountId: {type: string, description: Codex account name. Omit to pin the published primary Codex account.}
+        standby: {type: boolean, description: Reserve an unassigned sandbox on the specified account instead of opening a session.}
+    WorkspaceResolution:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [adopt, abandon]}
+        externalId: {type: string, description: Provider allocation ID required for adopt.}
+    WorkspaceExecRequest:
+      type: object
+      required: [argv]
+      properties:
+        argv: {type: array, minItems: 1, items: {type: string}}
+    WorkspaceExecResult:
+      type: object
+      required: [stdout]
+      properties:
+        stdout: {type: string}
     WorkspaceSize:
       type: object
       required: [name, cpu, memory]
@@ -1426,8 +1740,11 @@ components:
         id: {type: string}
         spec: {$ref: "#/components/schemas/WorkspaceRequest"}
         resources: {$ref: "#/components/schemas/WorkspaceSize"}
-        status: {type: string, enum: [starting, ready, stopping, stopped, failed]}
+        status: {type: string}
         createdAt: {type: string, format: date-time}
+        sandboxProvider: {type: string}
+        sandboxAccountId: {type: string}
+        sandboxDecision: {type: string}
     Workspaces:
       type: object
       required: [sessions, sizes]
@@ -1711,6 +2028,7 @@ components:
         email: {type: string}
         state: {type: string, enum: [ok, expiring, failing, sign_in, disabled]}
         disabled: {type: boolean}
+        allowFailover: {type: boolean}
         active: {type: boolean}
         priority: {type: integer}
         activeNow: {type: boolean}
@@ -1882,6 +2200,7 @@ components:
       type: object
       properties:
         disabled: {type: boolean}
+        allowFailover: {type: boolean}
     ActiveAccount:
       type: object
       required: [account]

@@ -2,12 +2,66 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	v1 "github.com/tmih06/nightshift/api/v1"
 )
+
+func TestWorkspaceCodexLoginResolvesAccountBeforeBuildingLogin(t *testing.T) {
+	const workspace = "workspace-000000000000000000000001"
+	const placeholder = "nightshift:workspace:codex:fixture"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/workspace-codex" {
+			t.Errorf("unexpected proxy request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, `{"account":"primary","placeholder":"`+placeholder+`"}`); err != nil {
+			t.Errorf("write proxy reply: %v", err)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+	calls := 0
+	login := workspaceCodexLogin(proxy.URL, func(_ context.Context, pin string) ([]byte, error) {
+		calls++
+		if pin != placeholder {
+			t.Errorf("login builder did not receive the issued placeholder")
+		}
+		return []byte("fixture-login"), nil
+	})
+	if account, raw, err := login(t.Context(), workspace, ""); err != nil || account != "primary" || string(raw) != "fixture-login" {
+		t.Errorf("auto login: account=%q, err=%v", account, err)
+	}
+	if _, _, err := login(t.Context(), workspace, "another"); !errors.Is(err, v1.ErrSandboxCapacity) {
+		t.Errorf("mismatched account accepted: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("login builder called %d times, want 1", calls)
+	}
+}
+
+func TestWorkspaceCodexLoginReportsProxyUnavailable(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	login := workspaceCodexLogin(proxy.URL, func(context.Context, string) ([]byte, error) {
+		t.Error("login builder called without an issued placeholder")
+		return nil, nil
+	})
+	const workspace = "workspace-000000000000000000000001"
+	if _, _, err := login(t.Context(), workspace, ""); !errors.Is(err, v1.ErrSandboxCapacity) {
+		t.Errorf("proxy HTTP failure: %v", err)
+	}
+	proxy.Close()
+	if _, _, err := login(t.Context(), workspace, ""); !errors.Is(err, v1.ErrSandboxCapacity) {
+		t.Errorf("proxy connection failure: %v", err)
+	}
+}
 
 // The API can open a shell in a sandbox. Serving it in the clear on an address
 // anyone can reach must be something a person says, not something that
@@ -52,7 +106,7 @@ func TestATokenIsMadeWhenNoneIsGiven(t *testing.T) {
 // The daemon answers only to its token, and says nothing of the cluster on
 // the liveness check.
 func TestADaemonServesOnlyWithItsToken(t *testing.T) {
-	d, err := Start(Config{Listen: "127.0.0.1:0", NoAccounts: true, Version: "test"})
+	d, err := Start(Config{Listen: "127.0.0.1:0", NoAccounts: true, Version: "test", WorkspaceDB: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
 	}

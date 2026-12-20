@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -38,18 +39,19 @@ func methodJSON(m providers.Method) MethodJSON {
 
 // AccountJSON is one account, without its tokens.
 type AccountJSON struct {
-	Name         string    `json:"name"`
-	Provider     string    `json:"provider"`
-	Email        string    `json:"email,omitempty"`
-	Plan         string    `json:"plan,omitempty"`
-	Disabled     bool      `json:"disabled,omitempty"`
-	NeedsSignIn  bool      `json:"needsSignIn,omitempty"`
-	Expires      time.Time `json:"expires,omitzero"`
-	RefreshedAt  time.Time `json:"refreshedAt,omitzero"`
-	NextRefresh  time.Time `json:"nextRefresh,omitzero"`
-	RefreshError string    `json:"refreshError,omitempty"`
-	Refreshes    int       `json:"refreshes,omitempty"`
-	Failures     int       `json:"failures,omitempty"`
+	Name          string    `json:"name"`
+	Provider      string    `json:"provider"`
+	Email         string    `json:"email,omitempty"`
+	Plan          string    `json:"plan,omitempty"`
+	Disabled      bool      `json:"disabled,omitempty"`
+	AllowFailover bool      `json:"allowFailover,omitempty"`
+	NeedsSignIn   bool      `json:"needsSignIn,omitempty"`
+	Expires       time.Time `json:"expires,omitzero"`
+	RefreshedAt   time.Time `json:"refreshedAt,omitzero"`
+	NextRefresh   time.Time `json:"nextRefresh,omitzero"`
+	RefreshError  string    `json:"refreshError,omitempty"`
+	Refreshes     int       `json:"refreshes,omitempty"`
+	Failures      int       `json:"failures,omitempty"`
 }
 
 // MappingJSON is one custom credential mapping, without its value.
@@ -85,10 +87,11 @@ func (s *Service) Handler(key string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/providers", s.handleProviders)
 	mux.HandleFunc("GET /v1/accounts", s.handleAccounts)
+	mux.HandleFunc("POST /v1/codex-workspace-login", s.handleCodexWorkspaceLogin)
 	mux.HandleFunc("POST /v1/logins", s.handleStartLogin)
 	mux.HandleFunc("POST /v1/logins/{id}", s.handleCompleteLogin)
 	mux.HandleFunc("DELETE /v1/logins/{id}", s.handleCancelLogin)
-	mux.HandleFunc("PATCH /v1/accounts/{name}", s.handleSetDisabled)
+	mux.HandleFunc("PATCH /v1/accounts/{name}", s.handlePatchAccount)
 	mux.HandleFunc("DELETE /v1/accounts/{name}", s.handleRemove)
 	mux.HandleFunc("POST /v1/accounts/{name}/refresh", s.handleRefresh)
 	mux.HandleFunc("PUT /v1/chains/{provider}", s.handleSetChain)
@@ -107,6 +110,35 @@ func (s *Service) Handler(key string) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (s *Service) handleCodexWorkspaceLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Placeholder string `json:"placeholder"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if !strings.HasPrefix(req.Placeholder, "nightshift:workspace:codex:") || len(req.Placeholder) > 8192 {
+		writeError(w, http.StatusBadRequest, errors.New("invalid Codex workspace placeholder"))
+		return
+	}
+	codex, ok := providers.ByID(s.providers, "codex")
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, errors.New("codex provider is unavailable"))
+		return
+	}
+	raw, err := codex.SandboxLogin(providers.Credential{AccountID: "placeholder"}, req.Placeholder)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	var login bytes.Buffer
+	if err := json.Compact(&login, raw); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]json.RawMessage{"login": login.Bytes()})
 }
 
 func (s *Service) handleProviders(w http.ResponseWriter, _ *http.Request) {
@@ -130,7 +162,7 @@ func (s *Service) handleAccounts(w http.ResponseWriter, _ *http.Request) {
 		a := &v.Accounts[i]
 		out.Accounts = append(out.Accounts, AccountJSON{
 			Name: a.Name, Provider: a.Provider, Email: a.Credential.Email, Plan: a.Credential.Plan,
-			Disabled: a.Disabled, NeedsSignIn: a.NeedsSignIn, Expires: a.Credential.Expires,
+			Disabled: a.Disabled, AllowFailover: a.AllowFailover, NeedsSignIn: a.NeedsSignIn, Expires: a.Credential.Expires,
 			RefreshedAt: a.RefreshedAt, NextRefresh: s.nextRefresh(a), RefreshError: a.RefreshError,
 			Refreshes: a.Refreshes, Failures: a.Failures,
 		})
@@ -192,14 +224,16 @@ func (s *Service) handleCancelLogin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) handleSetDisabled(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Disabled bool `json:"disabled"`
-	}
+func (s *Service) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
+	var req accountPatch
 	if !readJSON(w, r, &req) {
 		return
 	}
-	done(w, s.SetDisabled(r.Context(), r.PathValue("name"), req.Disabled))
+	if req.Disabled == nil && req.AllowFailover == nil {
+		writeError(w, http.StatusBadRequest, errors.New("no account changes supplied"))
+		return
+	}
+	done(w, s.patchAccount(r.Context(), r.PathValue("name"), req))
 }
 
 func (s *Service) handleRemove(w http.ResponseWriter, r *http.Request) {

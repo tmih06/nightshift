@@ -36,7 +36,9 @@ func services() map[string][]string {
 		// nightshift-auth: its own program, a leaf like the egress proxy.
 		"internal/services/auth":           {"internal/services/auth/providers"},
 		"internal/services/auth/providers": {},
-		"internal/services/cluster":        {},
+		"internal/services/cluster":        {"internal/services/sandbox"},
+		"internal/services/sandbox":        {},
+		"internal/services/tunnel":         {},
 		"internal/services/egress":         {},
 		"internal/services/manifest":       {},
 		"internal/services/session":        {"internal/services/cluster"},
@@ -51,7 +53,7 @@ func services() map[string][]string {
 			"internal/services/runs", "internal/services/server", "internal/services/session",
 		},
 		"internal/services/daemon": {
-			"internal/services/accounts", "internal/services/cluster", "internal/services/live", "internal/services/server",
+			"internal/services/accounts", "internal/services/cluster", "internal/services/live", "internal/services/sandbox", "internal/services/server", "internal/services/tunnel",
 		},
 	}
 }

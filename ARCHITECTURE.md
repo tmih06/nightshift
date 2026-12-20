@@ -59,6 +59,13 @@ imports nothing of the cluster, so the contract is the only thing they share.
 External sandbox providers may use their own local CLIs, but no frontend may
 import the services.
 
+T3 workspace leases can use the local Kubernetes provider or a connected
+InstaBox or GitHub Codespaces account. The registry saves provisioning
+intents before contacting providers. Codespaces reconciliation only adopts
+a unique account/repository marker match; it never repeats a possibly
+accepted create. Remote workspaces use the outbound tunnel for T3 and
+policy-proxy egress. See [T3 sessions](docs/t3code-session.md#remote-provider-sessions).
+
 ## Sandbox fleet
 
 The agent-sandbox controller reconciles four resource types: a
@@ -164,6 +171,28 @@ and both image workflows list their matrix from it.
 fail until the three agree.
 
 ## Provider-aware sandbox lifecycle
+
+Browser workspace identity and names live in a Nightshiftd SQLite registry,
+not on sandbox PVCs. The deployment mounts a dedicated registry volume; an
+out-of-cluster daemon can set `--workspace-db` to a persistent SQLite path.
+On first use, Nightshift transactionally imports existing workspace PVC
+records, retaining the URL IDs and allocation references. Do not delete the
+registry volume when replacing the daemon.
+
+Before asking the provider to allocate, the registry saves the workspace ID,
+account, and idempotency key. On daemon startup an unfinished create is
+replayed with that key, adopting the existing allocation if the provider
+already created it. Pending creates are not attachable. Retryable errors
+retain the record for the next startup.
+
+`internal/services/sandbox` defines the provider contract and stores a lease
+separately from each workspace. The Kubernetes adapter still owns cold PVC
+creation, warm-pool adoption, pod checks, and the sandbox volume. The server
+resolves its attach endpoint by registered lease, not from a request target.
+Provider accounts are distinct from AI sign-ins. Their credentials are in a
+dedicated Kubernetes Secret scoped to Nightshiftd; the account API returns
+metadata only. Until a provider adapter can measure quota and usage, the
+account reports those metrics as unavailable, not zero.
 
 `nsh sbx` is the provider-aware lifecycle entrypoint. The contract lives in
 `internal/sandbox/provider`: each provider reports a picker descriptor,

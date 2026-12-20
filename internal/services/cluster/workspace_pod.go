@@ -38,7 +38,7 @@ const workspaceStartup = `
 mkdir -p "$T3CODE_HOME/userdata" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
 settings="$T3CODE_HOME/userdata/settings.json"
 if [ ! -f "$settings" ]; then
-  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}}}}' > "$settings"
+  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}},"codex":{"driver":"codex","enabled":true,"config":{}}}}' > "$settings"
 fi
 ` + workspaceCheckout + `
 cd /home/node/workspace/project
@@ -55,6 +55,7 @@ func workspaceSandboxManifest(id string, spec v1.WorkspaceRequest) map[string]an
 		"envFrom":    []any{map[string]any{"configMapRef": map[string]string{wsName: "sandbox-egress-env"}}},
 		"env": []map[string]string{
 			{wsName: "T3CODE_HOME", wsValue: "/home/node/workspace/.t3"},
+			{wsName: "CODEX_HOME", wsValue: "/home/node/workspace/.codex"},
 			{wsName: "XDG_DATA_HOME", wsValue: "/home/node/workspace/.local/share"},
 			{wsName: "XDG_CONFIG_HOME", wsValue: "/home/node/workspace/.config"},
 			{wsName: "OPENCODE_DISABLE_AUTOUPDATE", wsValue: "true"},

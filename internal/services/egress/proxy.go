@@ -74,6 +74,7 @@ type Proxy struct {
 	workers           *workerTokens
 	usage             *usageStore
 	pool              *poolState
+	workspaceKey      []byte
 	quota             *quotaStore
 	maxRetryBodyBytes int64
 	tr                *http.Transport
@@ -152,6 +153,10 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 	if opts.Now != nil {
 		usage.now = opts.Now
 	}
+	workspaceKey, err := usage.workspaceSigningKey()
+	if err != nil {
+		return nil, errors.Join(err, usage.close())
+	}
 
 	p := &Proxy{
 		cfg:               cfg,
@@ -161,6 +166,7 @@ func NewProxy(cfg Config, opts Options) (*Proxy, error) {
 		secretSource:      opts.SecretSource,
 		usage:             usage,
 		pool:              newPoolState(opts.Now, opts.DefaultCooldown),
+		workspaceKey:      workspaceKey,
 		quota:             newQuotaStore(opts.Now, tr, opts.QuotaEndpoints),
 		maxRetryBodyBytes: maxBody,
 		tr:                tr,
@@ -284,6 +290,7 @@ func (p *Proxy) AdminHandler() http.Handler {
 	mux.HandleFunc("/events", func(w http.ResponseWriter, _ *http.Request) {
 		writeAdminJSON(w, p.Events(), "encode events")
 	})
+	mux.HandleFunc("POST /workspace-codex", p.issueWorkspaceCodex)
 	return mux
 }
 
@@ -750,20 +757,27 @@ func (p *Proxy) protoLimit(rule *Rule) int64 {
 }
 
 func (p *Proxy) roundTripWithFailover(fr forwardReq) (*http.Response, []injectedBinding, error) {
+	if strings.HasPrefix(fr.req.Header.Get("Authorization"), "Bearer "+workspaceCodexPrefix) {
+		return p.roundTripWorkspaceCodex(fr)
+	}
 	engine := fr.snap.engine
 	pooled, isPooled := engine.PooledSecretFor(fr.req, fr.secrets)
 	if !isPooled {
 		return p.roundTripSingle(fr, engine)
 	}
 	candidates := p.pool.candidates(pooled.name, pooled.accounts)
+	return p.roundTripCandidates(fr, pooled.name, candidates)
+}
+
+func (p *Proxy) roundTripCandidates(fr forwardReq, secret string, candidates []resolvedAccount) (*http.Response, []injectedBinding, error) {
 	bodyBytes, overflow, rest, err := readBoundedBody(fr.req.Body, p.maxRetryBodyBytes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read request body: %w", err)
 	}
 	if overflow {
-		return p.roundTripOverflow(fr, engine, pooled.name, candidates[0], io.MultiReader(bytes.NewReader(bodyBytes), rest))
+		return p.roundTripOverflow(fr, fr.snap.engine, secret, candidates[0], io.MultiReader(bytes.NewReader(bodyBytes), rest))
 	}
-	return p.roundTripPool(fr, engine, pooled.name, candidates, bodyBytes)
+	return p.roundTripPool(fr, fr.snap.engine, secret, candidates, bodyBytes)
 }
 
 func (p *Proxy) roundTripSingle(fr forwardReq, engine *SecretEngine) (*http.Response, []injectedBinding, error) {

@@ -52,7 +52,8 @@ items:
               if [ ! -f "$settings" ]; then
                 printf '%s%s\n' \
                   '{"providerInstances":{"opencode":{' \
-                  '"driver":"opencode","enabled":true,"config":{}}}}' \
+                  '"driver":"opencode","enabled":true,"config":{}},' \
+                  '"codex":{"driver":"codex","enabled":true,"config":{}}}}' \
                   > "$settings"
               fi
               exec node /opt/t3code/apps/server/dist/bin.mjs serve \
@@ -63,6 +64,8 @@ items:
             env:
             - name: T3CODE_HOME
               value: /home/node/workspace/.t3
+            - name: CODEX_HOME
+              value: /home/node/workspace/.codex
             - name: XDG_DATA_HOME
               value: /home/node/workspace/.local/share
             - name: XDG_CONFIG_HOME

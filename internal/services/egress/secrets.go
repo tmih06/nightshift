@@ -20,18 +20,20 @@ import (
 const redactedMarker = "[REDACTED]"
 
 type poolEntry struct {
-	Name      string            `json:"name"`
-	Label     string            `json:"label"`
-	Token     string            `json:"token"`
-	Companion map[string]string `json:"companion,omitempty"`
+	AllowFailover bool              `json:"allowFailover,omitempty"`
+	Name          string            `json:"name"`
+	Label         string            `json:"label"`
+	Token         string            `json:"token"`
+	Companion     map[string]string `json:"companion,omitempty"`
 }
 
 type resolvedAccount struct {
-	name       string
-	label      string
-	value      string
-	tokenHash  string
-	companions map[string]string // placeholder -> real value
+	allowFailover bool
+	name          string
+	label         string
+	value         string
+	tokenHash     string
+	companions    map[string]string // placeholder -> real value
 }
 
 type resolvedSecret struct {
@@ -66,6 +68,11 @@ func (e *SecretEngine) signature() string {
 }
 
 func hashAccount(h hash.Hash, acct resolvedAccount) {
+	if acct.allowFailover {
+		h.Write([]byte{1})
+	} else {
+		h.Write([]byte{0})
+	}
 	h.Write([]byte(acct.name))
 	h.Write([]byte{0})
 	h.Write([]byte(acct.value))
@@ -233,11 +240,12 @@ func parsePoolEntry(secretName string, e poolEntry) (resolvedAccount, bool) {
 		label = strings.TrimSuffix(acctName, ".json")
 	}
 	return resolvedAccount{
-		name:       acctName,
-		label:      label,
-		value:      tok,
-		tokenHash:  hashToken(tok),
-		companions: parseCompanions(e.Companion),
+		allowFailover: e.AllowFailover,
+		name:          acctName,
+		label:         label,
+		value:         tok,
+		tokenHash:     hashToken(tok),
+		companions:    parseCompanions(e.Companion),
 	}, true
 }
 

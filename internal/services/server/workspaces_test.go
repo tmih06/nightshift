@@ -4,11 +4,71 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tmih06/nightshift/api/client"
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
+
+type remoteWorkspacesFixture struct {
+	testWorkspaces
+	deleted atomic.Bool
+}
+
+func (f *remoteWorkspacesFixture) ResolveWorkspace(ctx context.Context, id string, in v1.WorkspaceResolution) (v1.Workspace, error) {
+	if in.Action != "adopt" || in.ExternalID != "codespace-1" {
+		return v1.Workspace{}, v1.ErrInvalidWorkspace
+	}
+	f.session.Status = "ready"
+	return f.Workspace(ctx, id)
+}
+
+func (f *remoteWorkspacesFixture) ExecRemoteWorkspace(ctx context.Context, id string, argv []string) (v1.WorkspaceExecResult, error) {
+	if _, err := f.Workspace(ctx, id); err != nil {
+		return v1.WorkspaceExecResult{}, err
+	}
+	if !slices.Equal(argv, []string{"printf", "hello"}) {
+		return v1.WorkspaceExecResult{}, v1.ErrInvalidWorkspace
+	}
+	return v1.WorkspaceExecResult{Stdout: "hello"}, nil
+}
+
+func (f *remoteWorkspacesFixture) DeleteRemoteWorkspace(ctx context.Context, id string) error {
+	if _, err := f.Workspace(ctx, id); err != nil {
+		return err
+	}
+	f.deleted.Store(true)
+	return nil
+}
+
+func TestRemoteWorkspaceClientActions(t *testing.T) {
+	ws := &remoteWorkspacesFixture{testWorkspaces: testWorkspaces{session: v1.Workspace{ID: "remote", Status: "create_unresolved"}}}
+	s, err := New(Config{Token: token, Workspaces: ws})
+	if err != nil {
+		t.Errorf("server: %v", err)
+		return
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	c, err := client.New(ts.URL, token)
+	if err != nil {
+		t.Errorf("client: %v", err)
+		return
+	}
+	ctx := t.Context()
+	out, err := c.ResolveWorkspace(ctx, "remote", v1.WorkspaceResolution{Action: "adopt", ExternalID: "codespace-1"})
+	if err != nil || out.Status != "ready" {
+		t.Errorf("resolve: %+v, %v", out, err)
+	}
+	if result, err := c.ExecRemoteWorkspace(ctx, "remote", []string{"printf", "hello"}); err != nil || result.Stdout != "hello" {
+		t.Errorf("exec: %+v, %v", result, err)
+	}
+	if err := c.DeleteRemoteWorkspace(ctx, "remote"); err != nil || !ws.deleted.Load() {
+		t.Errorf("delete: %v, recorded: %t", err, ws.deleted.Load())
+	}
+}
 
 type testWorkspaces struct {
 	session v1.Workspace
