@@ -1,185 +1,20 @@
-diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
---- a/apps/web/src/nightshift/SessionComposer.tsx
-+++ b/apps/web/src/nightshift/SessionComposer.tsx
-@@ -1,7 +1,14 @@
- import { ProviderDriverKind } from "@t3tools/contracts";
- import * as Schema from "effect/Schema";
- import { T, useGT, useMessages } from "gt-react";
--import { ChevronDownIcon, CpuIcon, FolderGit2Icon, GitBranchIcon, ServerIcon } from "lucide-react";
-+import {
-+  ChevronDownIcon,
-+  CpuIcon,
-+  FolderGit2Icon,
-+  GitBranchIcon,
-+  ServerIcon,
-+  UserRoundIcon,
-+} from "lucide-react";
- import { type ReactNode, useRef, useState } from "react";
+From df53389860f0132ef49ab10027722d22fcfb4423 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:14:05 +0000
+Subject: [PATCH 04/16] feat(t3): select codex accounts
 
- import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
-@@ -24,7 +31,7 @@
- import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
- import { useClientSettings } from "../hooks/useSettings";
- import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
--import { type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
-+import { type AiPoolAccount, type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
+---
+ .../SessionComposer.browser.test.tsx          | 43 ++++++++++
+ apps/web/src/nightshift/SessionComposer.tsx   | 85 ++++++++++++++++---
+ apps/web/src/nightshift/WorkspacePool.tsx     | 82 +++++++++++++-----
+ apps/web/src/nightshift/Workspaces.tsx        | 10 ++-
+ 4 files changed, 186 insertions(+), 34 deletions(-)
 
- export interface SandboxSize {
-   readonly name: string;
-@@ -40,6 +47,7 @@
-   readonly agent: string;
-   readonly model: string;
-   readonly sandboxAccountId?: string;
-+  readonly aiAccountId?: string;
- }
-
- function Picker({
-@@ -81,16 +89,18 @@
- }
-
- const noop = () => {};
--const agent = ProviderDriverKind.make("opencode");
-+const agent = "opencode";
- const defaultModel = "opencode/muse-ember-1.1-free";
-+const codexModel = "gpt-6-luna";
- const preferencesKey = "nightshift.composer.preferences";
- const preferencesSchema = Schema.Struct({
--  agent: Schema.Literal(agent),
--  model: Schema.Literal(defaultModel),
-+  agent: Schema.Literals([agent, "codex"]),
-+  model: Schema.Literals([defaultModel, codexModel]),
-   size: Schema.String,
-   repo: Schema.String,
-   ref: Schema.String,
-   sandboxAccountId: Schema.optionalKey(Schema.String),
-+  aiAccountId: Schema.optionalKey(Schema.String),
- });
- const defaultPreferences: typeof preferencesSchema.Type = {
-   agent,
-@@ -110,11 +120,13 @@
- export function SessionComposer({
-   sizes,
-   sandboxAccounts = [],
-+  aiAccounts = [],
-   busy,
-   onSend,
- }: {
-   readonly sizes: readonly SandboxSize[];
-   readonly sandboxAccounts?: readonly SandboxPoolAccount[];
-+  readonly aiAccounts?: readonly AiPoolAccount[];
-   readonly busy: boolean;
-   readonly onSend: (session: SessionPrompt) => void;
- }) {
-@@ -132,6 +144,10 @@
-   const [repositoryOpen, setRepositoryOpen] = useState(false);
-   const selectedSize = sizes.some((item) => item.name === size) ? size : (sizes[0]?.name ?? "");
-   const sandboxAccountId = preferences.sandboxAccountId;
-+  const aiAccountId = preferences.aiAccountId;
-+  const codexAccounts = aiAccounts.filter(
-+    (account) => account.provider === "codex" && !["disabled", "sign_in"].includes(account.state),
-+  );
-   const prompt = message.prompt.trim();
-   const repository = repo.trim();
-   const gitRef = ref.trim();
-@@ -144,8 +160,24 @@
-     gitRef && !/^[A-Za-z0-9][A-Za-z0-9_./-]{0,254}$/.test(gitRef)
-       ? gt`Enter a valid Git ref, or leave it blank for the default branch.`
-       : null;
-+  const aiAccountError =
-+    selectedAgent === "codex" && !codexAccounts.length
-+      ? gt`Connect a Codex account`
-+      : selectedAgent === "codex" &&
-+          aiAccountId &&
-+          !codexAccounts.some((a) => a.name === aiAccountId)
-+        ? gt`Choose an available Codex account`
-+        : null;
-   const disabledReason =
--    repositoryError ?? refError ?? (!selectedSize ? gt`Choose a sandbox size` : null);
-+    repositoryError ??
-+    refError ??
-+    aiAccountError ??
-+    (!selectedSize ? gt`Choose a sandbox size` : null);
-+
-+  function savePreferences(next: typeof preferencesSchema.Type) {
-+    setPreferences(next);
-+    writeLocalStorageValue(preferencesKey, next, defaultPreferences, preferencesSchema);
-+  }
-
-   return (
-     <form
-@@ -162,6 +194,7 @@
-             repo: repository,
-             ref: gitRef,
-             ...(sandboxAccountId && sandboxAccountId !== "auto" ? { sandboxAccountId } : {}),
-+            ...(selectedAgent === "codex" && aiAccountId ? { aiAccountId } : {}),
-           };
-           writeLocalStorageValue(preferencesKey, selected, defaultPreferences, preferencesSchema);
-           onSend({ ...selected, prompt });
-@@ -208,15 +241,19 @@
-                   label={gt`Agent and model`}
-                   icon={
-                     <ProviderInstanceIcon
--                      driverKind={selectedAgent}
--                      displayName="OpenCode"
-+                      driverKind={ProviderDriverKind.make(selectedAgent)}
-+                      displayName={selectedAgent === "codex" ? "Codex" : "OpenCode"}
-                       size="compact"
-                     />
-                   }
-                   value={model}
-                   onChange={(value) => {
--                    if (value === defaultModel)
--                      setPreferences((old) => ({ ...old, agent, model: value }));
-+                    if (value === defaultModel || value === codexModel)
-+                      savePreferences({
-+                        ...preferences,
-+                        agent: value === codexModel ? "codex" : agent,
-+                        model: value,
-+                      });
-                   }}
-                   choices={[
-                     {
-@@ -224,8 +261,36 @@
-                       label: gt`OpenCode · Ember 1.1 Free`,
-                       detail: gt`Agent and model`,
-                     },
-+                    {
-+                      value: codexModel,
-+                      label: gt`Codex · GPT-6 Luna`,
-+                      detail: gt`Agent and model`,
-+                    },
-                   ]}
-                 />
-+                {selectedAgent === "codex" && (
-+                  <Picker
-+                    label={gt`AI account`}
-+                    icon={<UserRoundIcon aria-hidden="true" />}
-+                    value={aiAccountId ?? "auto"}
-+                    onChange={(value) => {
-+                      if (value === "auto") {
-+                        const { aiAccountId: _account, ...rest } = preferences;
-+                        savePreferences(rest);
-+                      } else {
-+                        savePreferences({ ...preferences, aiAccountId: value });
-+                      }
-+                    }}
-+                    choices={[
-+                      { value: "auto", label: gt`Auto`, detail: gt`Pin the primary Codex account` },
-+                      ...codexAccounts.map((account) => ({
-+                        value: account.name,
-+                        label: account.email || account.name,
-+                        detail: account.state,
-+                      })),
-+                    ]}
-+                  />
-+                )}
-                 <Picker
-                   label={gt`Sandbox`}
-                   icon={<ServerIcon aria-hidden="true" />}
 diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+index 7867e46b4c..c044dc4ff1 100644
 --- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
-@@ -82,3 +82,46 @@
+@@ -82,3 +82,46 @@ it("remembers the selected sandbox account across composers", async () => {
      .element(reloaded.getByRole("combobox", { name: "Sandbox", exact: true }))
      .toHaveTextContent("Local Kubernetes");
  });
@@ -226,54 +61,193 @@ diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web
 +    }),
 +  );
 +});
-diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
---- a/apps/web/src/nightshift/Workspaces.tsx
-+++ b/apps/web/src/nightshift/Workspaces.tsx
-@@ -86,7 +86,12 @@
- interface Workspace {
-   readonly id: string;
-   readonly createdAt: string;
--  readonly spec: { readonly name: string; readonly repo: string; readonly standby?: boolean };
-+  readonly spec: {
-+    readonly name: string;
-+    readonly repo: string;
-+    readonly standby?: boolean;
-+    readonly aiAccountId?: string;
-+  };
-   readonly status:
-     | "starting"
-     | "ready"
-@@ -353,6 +358,7 @@
-     agent,
-     model,
-     sandboxAccountId,
-+    aiAccountId,
-   }: SessionPrompt) => {
-     setBusy(true);
-     try {
-@@ -366,6 +372,7 @@
-         agent,
-         model,
-         sandboxAccountId,
-+        aiAccountId,
-       });
-       setRegistry((value) => ({
-         ...value,
-@@ -787,6 +794,7 @@
-             <SessionComposer
-               sizes={state.registry.sizes}
-               sandboxAccounts={state.pool.accounts}
-+              aiAccounts={state.pool.aiAccounts}
-               busy={state.busy}
-               onSend={state.create}
-             />
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index 43caeb55b6..e554aa9899 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -1,7 +1,14 @@
+ import { ProviderDriverKind } from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ import { T, useGT, useMessages } from "gt-react";
+-import { ChevronDownIcon, CpuIcon, FolderGit2Icon, GitBranchIcon, ServerIcon } from "lucide-react";
++import {
++  ChevronDownIcon,
++  CpuIcon,
++  FolderGit2Icon,
++  GitBranchIcon,
++  ServerIcon,
++  UserRoundIcon,
++} from "lucide-react";
+ import { type ReactNode, useRef, useState } from "react";
+ 
+ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
+@@ -24,7 +31,7 @@ import { composerRequiresModifier } from "../composer-logic";
+ import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
+ import { useClientSettings } from "../hooks/useSettings";
+ import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
+-import { type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
++import { type AiPoolAccount, type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
+ 
+ export interface SandboxSize {
+   readonly name: string;
+@@ -40,6 +47,7 @@ export interface SessionPrompt {
+   readonly agent: string;
+   readonly model: string;
+   readonly sandboxAccountId?: string;
++  readonly aiAccountId?: string;
+ }
+ 
+ function Picker({
+@@ -81,16 +89,18 @@ function Picker({
+ }
+ 
+ const noop = () => {};
+-const agent = ProviderDriverKind.make("opencode");
++const agent = "opencode";
+ const defaultModel = "opencode/muse-ember-1.1-free";
++const codexModel = "gpt-6-luna";
+ const preferencesKey = "nightshift.composer.preferences";
+ const preferencesSchema = Schema.Struct({
+-  agent: Schema.Literal(agent),
+-  model: Schema.Literal(defaultModel),
++  agent: Schema.Literals([agent, "codex"]),
++  model: Schema.Literals([defaultModel, codexModel]),
+   size: Schema.String,
+   repo: Schema.String,
+   ref: Schema.String,
+   sandboxAccountId: Schema.optionalKey(Schema.String),
++  aiAccountId: Schema.optionalKey(Schema.String),
+ });
+ const defaultPreferences: typeof preferencesSchema.Type = {
+   agent,
+@@ -110,11 +120,13 @@ function isRepository(value: string) {
+ export function SessionComposer({
+   sizes,
+   sandboxAccounts = [],
++  aiAccounts = [],
+   busy,
+   onSend,
+ }: {
+   readonly sizes: readonly SandboxSize[];
+   readonly sandboxAccounts?: readonly SandboxPoolAccount[];
++  readonly aiAccounts?: readonly AiPoolAccount[];
+   readonly busy: boolean;
+   readonly onSend: (session: SessionPrompt) => void;
+ }) {
+@@ -132,6 +144,10 @@ export function SessionComposer({
+   const [repositoryOpen, setRepositoryOpen] = useState(false);
+   const selectedSize = sizes.some((item) => item.name === size) ? size : (sizes[0]?.name ?? "");
+   const sandboxAccountId = preferences.sandboxAccountId;
++  const aiAccountId = preferences.aiAccountId;
++  const codexAccounts = aiAccounts.filter(
++    (account) => account.provider === "codex" && !["disabled", "sign_in"].includes(account.state),
++  );
+   const prompt = message.prompt.trim();
+   const repository = repo.trim();
+   const gitRef = ref.trim();
+@@ -144,8 +160,24 @@ export function SessionComposer({
+     gitRef && !/^[A-Za-z0-9][A-Za-z0-9_./-]{0,254}$/.test(gitRef)
+       ? gt`Enter a valid Git ref, or leave it blank for the default branch.`
+       : null;
++  const aiAccountError =
++    selectedAgent === "codex" && !codexAccounts.length
++      ? gt`Connect a Codex account`
++      : selectedAgent === "codex" &&
++          aiAccountId &&
++          !codexAccounts.some((a) => a.name === aiAccountId)
++        ? gt`Choose an available Codex account`
++        : null;
+   const disabledReason =
+-    repositoryError ?? refError ?? (!selectedSize ? gt`Choose a sandbox size` : null);
++    repositoryError ??
++    refError ??
++    aiAccountError ??
++    (!selectedSize ? gt`Choose a sandbox size` : null);
++
++  function savePreferences(next: typeof preferencesSchema.Type) {
++    setPreferences(next);
++    writeLocalStorageValue(preferencesKey, next, defaultPreferences, preferencesSchema);
++  }
+ 
+   return (
+     <form
+@@ -162,6 +194,7 @@ export function SessionComposer({
+             repo: repository,
+             ref: gitRef,
+             ...(sandboxAccountId && sandboxAccountId !== "auto" ? { sandboxAccountId } : {}),
++            ...(selectedAgent === "codex" && aiAccountId ? { aiAccountId } : {}),
+           };
+           writeLocalStorageValue(preferencesKey, selected, defaultPreferences, preferencesSchema);
+           onSend({ ...selected, prompt });
+@@ -208,15 +241,19 @@ export function SessionComposer({
+                   label={gt`Agent and model`}
+                   icon={
+                     <ProviderInstanceIcon
+-                      driverKind={selectedAgent}
+-                      displayName="OpenCode"
++                      driverKind={ProviderDriverKind.make(selectedAgent)}
++                      displayName={selectedAgent === "codex" ? "Codex" : "OpenCode"}
+                       size="compact"
+                     />
+                   }
+                   value={model}
+                   onChange={(value) => {
+-                    if (value === defaultModel)
+-                      setPreferences((old) => ({ ...old, agent, model: value }));
++                    if (value === defaultModel || value === codexModel)
++                      savePreferences({
++                        ...preferences,
++                        agent: value === codexModel ? "codex" : agent,
++                        model: value,
++                      });
+                   }}
+                   choices={[
+                     {
+@@ -224,8 +261,36 @@ export function SessionComposer({
+                       label: gt`OpenCode · Ember 1.1 Free`,
+                       detail: gt`Agent and model`,
+                     },
++                    {
++                      value: codexModel,
++                      label: gt`Codex · GPT-6 Luna`,
++                      detail: gt`Agent and model`,
++                    },
+                   ]}
+                 />
++                {selectedAgent === "codex" && (
++                  <Picker
++                    label={gt`AI account`}
++                    icon={<UserRoundIcon aria-hidden="true" />}
++                    value={aiAccountId ?? "auto"}
++                    onChange={(value) => {
++                      if (value === "auto") {
++                        const { aiAccountId: _account, ...rest } = preferences;
++                        savePreferences(rest);
++                      } else {
++                        savePreferences({ ...preferences, aiAccountId: value });
++                      }
++                    }}
++                    choices={[
++                      { value: "auto", label: gt`Auto`, detail: gt`Pin the primary Codex account` },
++                      ...codexAccounts.map((account) => ({
++                        value: account.name,
++                        label: account.email || account.name,
++                        detail: account.state,
++                      })),
++                    ]}
++                  />
++                )}
+                 <Picker
+                   label={gt`Sandbox`}
+                   icon={<ServerIcon aria-hidden="true" />}
 diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/WorkspacePool.tsx
+index 7ba9a832ea..564ed8fe22 100644
 --- a/apps/web/src/nightshift/WorkspacePool.tsx
 +++ b/apps/web/src/nightshift/WorkspacePool.tsx
-@@ -38,11 +38,15 @@
+@@ -38,11 +38,15 @@ export interface SandboxPoolAccount {
    readonly usage?: { readonly meters: readonly Meter[]; readonly cost?: string };
  }
-
+ 
 -interface AiPoolAccount {
 +export interface AiPoolAccount {
    readonly provider: string;
@@ -287,15 +261,15 @@ diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift
    readonly usage?: { readonly requests: number; readonly rateLimited: number };
    readonly quota?: {
      readonly nextResetAt?: string;
-@@ -129,6 +133,7 @@
-
+@@ -129,6 +133,7 @@ export function useWorkspacePool(bearer: string) {
+ 
  interface PoolSession {
    readonly sandboxAccountId?: string;
 +  readonly spec: { readonly aiAccountId?: string };
    readonly status: string;
  }
-
-@@ -298,30 +303,61 @@
+ 
+@@ -298,30 +303,61 @@ export function WorkspacePool({
                  <T>No AI accounts reported</T>
                </p>
              )}
@@ -379,3 +353,48 @@ diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift
            </section>
            {(error || pool.error) && (
              <p role="alert" className="text-sm text-destructive">
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 209f65aa19..210e7c14a9 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -86,7 +86,12 @@ import { nightshiftAPI, useWorkspacePool, WorkspacePool } from "./WorkspacePool"
+ interface Workspace {
+   readonly id: string;
+   readonly createdAt: string;
+-  readonly spec: { readonly name: string; readonly repo: string; readonly standby?: boolean };
++  readonly spec: {
++    readonly name: string;
++    readonly repo: string;
++    readonly standby?: boolean;
++    readonly aiAccountId?: string;
++  };
+   readonly status:
+     | "starting"
+     | "ready"
+@@ -353,6 +358,7 @@ function useController() {
+     agent,
+     model,
+     sandboxAccountId,
++    aiAccountId,
+   }: SessionPrompt) => {
+     setBusy(true);
+     try {
+@@ -366,6 +372,7 @@ function useController() {
+         agent,
+         model,
+         sandboxAccountId,
++        aiAccountId,
+       });
+       setRegistry((value) => ({
+         ...value,
+@@ -787,6 +794,7 @@ export function NightshiftHome() {
+             <SessionComposer
+               sizes={state.registry.sizes}
+               sandboxAccounts={state.pool.accounts}
++              aiAccounts={state.pool.aiAccounts}
+               busy={state.busy}
+               onSend={state.create}
+             />
+-- 
+2.53.0
+

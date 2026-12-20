@@ -1,0 +1,605 @@
+From f70b4b070cf1927e009a2f7ab560cdc31eddfab3 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 13:44:59 +0000
+Subject: [PATCH 16/16] feat(t3): adapt providers screen to nightshift
+ accounts, drop ai section from environments
+
+---
+ apps/web/src/nightshift/ProvidersPanel.tsx    | 275 ++++++++++++++++++
+ apps/web/src/nightshift/SetupAiAccounts.tsx   |  20 +-
+ apps/web/src/nightshift/WorkspaceSettings.tsx | 127 +-------
+ apps/web/src/nightshift/Workspaces.tsx        |  19 +-
+ .../src/routes/_chat.settings.providers.tsx   |  31 +-
+ 5 files changed, 312 insertions(+), 160 deletions(-)
+ create mode 100644 apps/web/src/nightshift/ProvidersPanel.tsx
+
+diff --git a/apps/web/src/nightshift/ProvidersPanel.tsx b/apps/web/src/nightshift/ProvidersPanel.tsx
+new file mode 100644
+index 0000000000..0f20b18ffb
+--- /dev/null
++++ b/apps/web/src/nightshift/ProvidersPanel.tsx
+@@ -0,0 +1,275 @@
++import { ProviderDriverKind } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { ChevronRightIcon } from "lucide-react";
++import { useEffect, useState } from "react";
++
++import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
++import { SettingsPageContainer, SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
++import { Button } from "../components/ui/button";
++import { Label } from "../components/ui/label";
++import { Switch } from "../components/ui/switch";
++import { cn } from "../lib/utils";
++import {
++  AiAccountStatus,
++  aiAccountLabel,
++  aiProviderName,
++  useAiAccountStatus,
++} from "./AccountIdentity";
++import { SetupAiAccounts } from "./SetupAiAccounts";
++import { UsageBar } from "./WorkspaceSettings";
++import {
++  nightshiftAPI,
++  type AiPoolAccount,
++  type useWorkspacePool,
++} from "./workspacePool";
++import { useNightshiftWorkspace } from "./Workspaces";
++
++interface ProviderInfo {
++  readonly id: string;
++  readonly name: string;
++  readonly methods?: readonly { readonly id: string; readonly label: string; readonly kind: string; readonly hint?: string }[];
++}
++
++function driverKindFor(providerId: string) {
++  return ProviderDriverKind.make(providerId === "claude" ? "claudeAgent" : providerId);
++}
++
++function ProviderCard({
++  provider,
++  accounts,
++  bearer,
++  refresh,
++  open,
++  onToggle,
++}: {
++  readonly provider: ProviderInfo;
++  readonly accounts: readonly AiPoolAccount[];
++  readonly bearer: string;
++  readonly refresh: () => Promise<void>;
++  readonly open: boolean;
++  readonly onToggle: () => void;
++}) {
++  const gt = useGT();
++  const statusFor = useAiAccountStatus();
++  const [busy, setBusy] = useState("");
++  const [error, setError] = useState(false);
++  const primary = accounts[0];
++  const summary = primary ? statusFor(primary).label : gt`No accounts`;
++
++  async function setFailover(account: AiPoolAccount, allowFailover: boolean) {
++    setBusy(account.name);
++    setError(false);
++    try {
++      await nightshiftAPI(bearer, `accounts/${encodeURIComponent(account.name)}`, "PATCH", {
++        allowFailover,
++      });
++      await refresh();
++    } catch {
++      setError(true);
++    }
++    setBusy("");
++  }
++
++  return (
++    <div className="overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5">
++      <button
++        type="button"
++        onClick={onToggle}
++        aria-expanded={open}
++        className="flex min-h-18 w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/25 sm:px-4"
++      >
++        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center">
++          <ProviderInstanceIcon
++            driverKind={driverKindFor(provider.id)}
++            displayName={provider.name}
++            size="compact"
++            className="h-5 min-w-5"
++            iconClassName="size-4 text-foreground/80"
++          />
++        </span>
++        <span className="grid min-w-0 flex-1 gap-0.5">
++          <span className="text-sm font-semibold leading-tight text-foreground">
++            {provider.name}
++          </span>
++          <span className="truncate text-xs text-muted-foreground">{summary}</span>
++        </span>
++        {primary ? <AiAccountStatus account={primary} /> : null}
++        <ChevronRightIcon
++          aria-hidden
++          className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-90")}
++        />
++      </button>
++      {open ? (
++        <div className="space-y-4 border-t border-border/50 px-3 py-3 sm:px-4">
++          {accounts.length > 0 ? (
++            <div className="grid gap-3">
++              {accounts.map((account) => (
++                <div key={account.name} className="grid gap-1.5">
++                  <div className="flex min-w-0 items-center justify-between gap-3">
++                    <span className="min-w-0 truncate text-sm">{aiAccountLabel(account)}</span>
++                    <span className="flex shrink-0 items-center gap-2">
++                      <AiAccountStatus account={account} />
++                      {account.provider === "codex" ? (
++                        <>
++                          <Label htmlFor={`nightshift-failover-${account.name}`}>
++                            <T>Allow failover</T>
++                          </Label>
++                          <Switch
++                            id={`nightshift-failover-${account.name}`}
++                            checked={account.allowFailover ?? false}
++                            disabled={!!busy}
++                            onCheckedChange={(next) => void setFailover(account, next)}
++                          />
++                        </>
++                      ) : null}
++                    </span>
++                  </div>
++                  {account.usage ? (
++                    <p className="text-xs text-muted-foreground tabular-nums">
++                      {gt`${{ requests: account.usage.requests }} requests · ${{ limited: account.usage.rateLimited }} rate limited`}
++                    </p>
++                  ) : null}
++                  {account.quota?.windows?.length ? (
++                    <div className="grid w-full max-w-sm gap-3">
++                      {account.quota.windows.map((window) => (
++                        <div key={window.name}>
++                          <div className="flex items-baseline justify-between gap-4 text-xs">
++                            <span className="truncate text-muted-foreground">
++                              {window.label || window.name}
++                            </span>
++                            <span className="shrink-0 tabular-nums">
++                              {gt`${{ used: Math.round(window.usedPercent) }}% used`}
++                            </span>
++                          </div>
++                          <UsageBar
++                            name={window.label || window.name}
++                            used={window.usedPercent}
++                            limit={100}
++                          />
++                        </div>
++                      ))}
++                    </div>
++                  ) : null}
++                  {error && busy === account.name ? (
++                    <p role="alert" className="text-sm text-destructive-foreground">
++                      <T>Could not update failover. Try again.</T>
++                    </p>
++                  ) : null}
++                </div>
++              ))}
++            </div>
++          ) : null}
++          {provider.methods?.length ? (
++            <div className="grid gap-2">
++              <h4 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
++                <T>Authentication</T>
++              </h4>
++              <SetupAiAccounts
++                bearer={bearer}
++                accounts={accounts}
++                refresh={refresh}
++                showAccounts={false}
++                fixedProviderId={provider.id}
++              />
++            </div>
++          ) : null}
++        </div>
++      ) : null}
++    </div>
++  );
++}
++
++export function NightshiftProvidersPanel() {
++  const state = useNightshiftWorkspace();
++  const gt = useGT();
++  const [providers, setProviders] = useState<readonly ProviderInfo[] | null>(null);
++  const [openId, setOpenId] = useState<string | null>(null);
++  const bearer = state?.bearer ?? "";
++  const pool: ReturnType<typeof useWorkspacePool> | null = state?.pool ?? null;
++
++  useEffect(() => {
++    if (!bearer) return;
++    let active = true;
++    void nightshiftAPI<{ readonly providers: readonly ProviderInfo[] }>(bearer, "accounts").then(
++      (data) => {
++        if (!active) return;
++        setProviders(data.providers);
++        setOpenId((current) => current ?? data.providers[0]?.id ?? null);
++      },
++      () => {
++        if (active) setProviders([]);
++      },
++    );
++    return () => {
++      active = false;
++    };
++  }, [bearer]);
++
++  if (!state) return null;
++  if (!bearer || !pool) {
++    return (
++      <SettingsPageContainer className="@container/providers gap-8">
++        <SettingsSection title={gt`Providers`} hideTitle>
++          <SettingsRow
++            title={<T>Connect to Nightshift</T>}
++            description={<T>Enter your Nightshift API bearer to open your workspace sessions.</T>}
++          />
++        </SettingsSection>
++      </SettingsPageContainer>
++    );
++  }
++
++  const knownIds = new Set((providers ?? []).map((provider) => provider.id));
++  const extraIds = [...new Set(pool.aiAccounts.map((account) => account.provider))].filter(
++    (id) => !knownIds.has(id),
++  );
++  const allProviders: ProviderInfo[] = [
++    ...(providers ?? []),
++    ...extraIds.map((id) => ({ id, name: aiProviderName(id) })),
++  ];
++
++  return (
++    <SettingsPageContainer className="@container/providers gap-8">
++      {providers === null ? (
++        <SettingsRow title={gt`Loading AI accounts…`} />
++      ) : allProviders.length === 0 ? (
++        <SettingsRow
++          title={gt`AI accounts could not be loaded`}
++          control={
++            <Button
++              variant="outline"
++              size="sm"
++              onClick={() => {
++                setProviders(null);
++                void pool.refresh();
++                void nightshiftAPI<{ readonly providers: readonly ProviderInfo[] }>(
++                  bearer,
++                  "accounts",
++                ).then(
++                  (data) => setProviders(data.providers),
++                  () => setProviders([]),
++                );
++              }}
++            >
++              <T>Retry</T>
++            </Button>
++          }
++        />
++      ) : (
++        <div className="grid gap-3">
++          {allProviders.map((provider) => (
++            <ProviderCard
++              key={provider.id}
++              provider={provider}
++              accounts={pool.aiAccounts.filter((account) => account.provider === provider.id)}
++              bearer={bearer}
++              refresh={pool.refresh}
++              open={openId === provider.id}
++              onToggle={() => setOpenId(openId === provider.id ? null : provider.id)}
++            />
++          ))}
++        </div>
++      )}
++    </SettingsPageContainer>
++  );
++}
+diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
+index 4c8fec3b1a..1294ae4b76 100644
+--- a/apps/web/src/nightshift/SetupAiAccounts.tsx
++++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
+@@ -42,11 +42,13 @@ export function SetupAiAccounts({
+   accounts,
+   refresh,
+   showAccounts = true,
++  fixedProviderId,
+ }: {
+   bearer: string;
+   accounts: readonly AiPoolAccount[];
+   refresh: () => Promise<void>;
+   showAccounts?: boolean;
++  fixedProviderId?: string;
+ }) {
+   const gt = useGT();
+   const [providers, setProviders] = useState<readonly Provider[]>([]);
+@@ -55,7 +57,9 @@ export function SetupAiAccounts({
+   const [login, setLogin] = useState<Login>();
+   const [busy, setBusy] = useState(false);
+   const [message, setMessage] = useState<{ readonly tone: "error" | "status"; readonly text: string } | null>(null);
+-  const provider = providers.find((row) => row.id === providerId) ?? providers[0];
++  const provider = fixedProviderId
++    ? providers.find((row) => row.id === fixedProviderId)
++    : (providers.find((row) => row.id === providerId) ?? providers[0]);
+   const method = provider?.methods?.find((row) => row.id === methodId) ?? provider?.methods?.[0];
+ 
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load available sign-in methods from the signed-in daemon.
+@@ -192,10 +196,12 @@ export function SetupAiAccounts({
+         </form>
+       ) : provider ? (
+         <div className="grid gap-3">
+-          <Label>
+-            <T>AI provider</T>
+-          </Label>
+-          <Select
++          {fixedProviderId ? null : (
++            <>
++              <Label>
++                <T>AI provider</T>
++              </Label>
++              <Select
+             value={provider.id}
+             onValueChange={(value) => {
+               if (value) {
+@@ -214,7 +220,9 @@ export function SetupAiAccounts({
+                 </SelectItem>
+               ))}
+             </SelectPopup>
+-          </Select>
++              </Select>
++            </>
++          )}
+           {method && (provider.methods?.length ?? 0) > 1 && (
+             <Select value={method.id} onValueChange={(value) => setMethodId(value ?? "")}>
+               <SelectTrigger aria-label={gt`Sign-in method`}>
+diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
+index 74e0f9f0d2..663f3354cc 100644
+--- a/apps/web/src/nightshift/WorkspaceSettings.tsx
++++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
+@@ -28,7 +28,6 @@ import {
+   aiProviderName,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
+-import { SetupAiAccounts } from "./SetupAiAccounts";
+ import { nightshiftAPI, sandboxPath, type useWorkspacePool } from "./workspacePool";
+ 
+ interface PoolSession {
+@@ -41,7 +40,7 @@ const isActive = (session: PoolSession) =>
+   ["starting", "ready", "stopping"].includes(session.status);
+ const connectedProviders = ["instabox", "github-codespaces"] as const;
+ 
+-function UsageBar({ name, used, limit }: { name: string; used: number; limit: number }) {
++export function UsageBar({ name, used, limit }: { name: string; used: number; limit: number }) {
+   const percent = Math.max(0, Math.min(100, (used / limit) * 100));
+   return (
+     <div
+@@ -392,127 +391,3 @@ export function SandboxProvidersSection({
+   );
+ }
+ 
+-export function WorkspaceSettings({
+-  bearer,
+-  pool,
+-  sessions,
+-  signIn = false,
+-}: {
+-  bearer: string;
+-  pool: ReturnType<typeof useWorkspacePool>;
+-  sessions: readonly PoolSession[];
+-  signIn?: boolean;
+-}) {
+-  const gt = useGT();
+-  const { busy, error, mutate } = useRowMutate(pool.refresh);
+-  return (
+-    <>
+-      <SettingsSection id="nightshift-ai-accounts" title={gt`AI accounts`}>
+-        {pool.aiStatus === "unavailable" ? (
+-          <SettingsRow
+-            title={gt`AI accounts could not be loaded`}
+-            control={
+-              <Button variant="outline" size="sm" onClick={() => void pool.refresh()}>
+-                <T>Retry</T>
+-              </Button>
+-            }
+-          />
+-        ) : null}
+-        {pool.aiStatus === "loading" ? <SettingsRow title={gt`Loading AI accounts…`} /> : null}
+-        {pool.aiStatus === "ready" && !pool.aiAccounts.length ? (
+-          <SettingsRow title={<T>No AI accounts connected</T>} />
+-        ) : null}
+-        {pool.aiAccounts.map((account) => {
+-          const active = sessions.filter(
+-            (session) => session.spec.aiAccountId === account.name && isActive(session),
+-          ).length;
+-          return (
+-            <SettingsRow
+-              key={account.name}
+-              title={
+-                <span className="inline-flex min-w-0 items-center gap-2">
+-                  <AiProviderIcon provider={account.provider} />
+-                  <span className="truncate">{aiAccountLabel(account)}</span>
+-                </span>
+-              }
+-              description={gt`${{ provider: aiProviderName(account.provider) }} · ${{ active }} active sessions`}
+-              status={<AiAccountStatus account={account} />}
+-              control={
+-                account.provider === "codex" ? (
+-                  <div className="flex items-center gap-2">
+-                    <Label htmlFor={`nightshift-failover-${account.name}`}>
+-                      <T>Allow failover</T>
+-                    </Label>
+-                    <Switch
+-                      id={`nightshift-failover-${account.name}`}
+-                      checked={account.allowFailover ?? false}
+-                      disabled={!!busy}
+-                      onCheckedChange={(allowFailover) =>
+-                        void mutate(
+-                          account.name,
+-                          () =>
+-                            nightshiftAPI(
+-                              bearer,
+-                              `accounts/${encodeURIComponent(account.name)}`,
+-                              "PATCH",
+-                              { allowFailover },
+-                            ),
+-                          gt`Could not update failover. Try again.`,
+-                        )
+-                      }
+-                    />
+-                  </div>
+-                ) : null
+-              }
+-            >
+-              {account.usage ? (
+-                <p className="text-xs text-muted-foreground tabular-nums">{gt`${{ requests: account.usage.requests }} requests · ${{ limited: account.usage.rateLimited }} rate limited`}</p>
+-              ) : null}
+-              {account.quota?.windows?.length ? (
+-                <div className="grid w-full max-w-sm gap-3">
+-                  {account.quota.windows.map((window) => (
+-                    <div key={window.name}>
+-                      <div className="flex items-baseline justify-between gap-4 text-xs">
+-                        <span className="truncate text-muted-foreground">
+-                          {window.label || window.name}
+-                        </span>
+-                        <span className="shrink-0 tabular-nums">
+-                          {gt`${{ used: Math.round(window.usedPercent) }}% used`}
+-                          {window.resetsAt
+-                            ? gt` · resets ${{ time: new Date(window.resetsAt).toLocaleString() }}`
+-                            : null}
+-                        </span>
+-                      </div>
+-                      <UsageBar
+-                        name={window.label || window.name}
+-                        used={window.usedPercent}
+-                        limit={100}
+-                      />
+-                    </div>
+-                  ))}
+-                </div>
+-              ) : null}
+-              {error?.id === account.name ? (
+-                <p role="alert" className="text-sm text-destructive-foreground">
+-                  {error.message}
+-                </p>
+-              ) : null}
+-            </SettingsRow>
+-          );
+-        })}
+-      </SettingsSection>
+-      {signIn ? (
+-        <SettingsSection title={gt`Connect AI account`}>
+-          <div className="px-3 py-3 sm:px-4">
+-            <SetupAiAccounts
+-              bearer={bearer}
+-              accounts={pool.aiAccounts}
+-              refresh={pool.refresh}
+-              showAccounts={false}
+-            />
+-          </div>
+-        </SettingsSection>
+-      ) : null}
+-    </>
+-  );
+-}
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 0bca562399..72527abd98 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -87,7 +87,7 @@ import { WorkspaceLabels } from "./WorkspaceLabels";
+ import { nightshiftAPI, useWorkspacePool } from "./workspacePool";
+ import { NightshiftSetup, SetupSettingsRow } from "./WorkspaceSetup";
+ import { NightshiftSandboxesTable } from "./SandboxInventory";
+-import { SandboxProvidersSection, WorkspaceSettings } from "./WorkspaceSettings";
++import { SandboxProvidersSection } from "./WorkspaceSettings";
+ 
+ interface Workspace {
+   readonly id: string;
+@@ -508,16 +508,7 @@ export function useNightshiftWorkspace() {
+ 
+ export function NightshiftSettingsSections() {
+   const state = useContext(WorkspaceContext);
+-  return state?.bearer ? (
+-    <>
+-      <SetupSettingsRow />
+-      <WorkspaceSettings
+-        bearer={state.bearer}
+-        pool={state.pool}
+-        sessions={state.registry.sessions}
+-      />
+-    </>
+-  ) : null;
++  return state?.bearer ? <SetupSettingsRow /> : null;
+ }
+ 
+ // Nightshift is this app's only backend, registered on the Environments
+@@ -549,12 +540,6 @@ export function NightshiftBackendSections() {
+         pool={state.pool}
+         sessions={state.registry.sessions}
+       />
+-      <WorkspaceSettings
+-        bearer={state.bearer}
+-        pool={state.pool}
+-        sessions={state.registry.sessions}
+-        signIn
+-      />
+     </>
+   );
+ }
+diff --git a/apps/web/src/routes/_chat.settings.providers.tsx b/apps/web/src/routes/_chat.settings.providers.tsx
+index a831edfa68..0d6af3ef1d 100644
+--- a/apps/web/src/routes/_chat.settings.providers.tsx
++++ b/apps/web/src/routes/_chat.settings.providers.tsx
+@@ -6,6 +6,8 @@ import { useGT } from "gt-react";
+ 
+ import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
+ import { useSettingsScope } from "../components/settings/SettingsScopeContext";
++import { isNightshiftWeb } from "../nightshift/mode";
++import { NightshiftProvidersPanel } from "../nightshift/ProvidersPanel";
+ 
+ const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+ const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
+@@ -14,16 +16,7 @@ function SettingsProvidersRoute() {
+   const target = Route.useSearch();
+   const { environment, scope } = useSettingsScope();
+   const gt = useGT();
+-  if (!environment) {
+-    return (
+-      <p className="p-8 text-sm text-muted-foreground">
+-        {scope.kind === "environment"
+-          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`
+-          : gt`Connect an environment to set up its providers.`}
+-      </p>
+-    );
+-  }
+-  return (
++  const panel = environment ? (
+     <ProviderSettingsPanel
+       environmentId={environment.environmentId}
+       {...(target.instanceId ? { instanceId: target.instanceId } : {})}
+@@ -36,7 +29,23 @@ function SettingsProvidersRoute() {
+       }
+       scoped
+     />
+-  );
++  ) : null;
++  // With a workspace environment in scope this is T3's own providers
++  // screen. Without one, Nightshift's daemon providers take its place:
++  // the same screen shape, fed by nightshift-auth accounts.
++  if (isNightshiftWeb()) {
++    return panel ?? <NightshiftProvidersPanel />;
++  }
++  if (!environment) {
++    return (
++      <p className="p-8 text-sm text-muted-foreground">
++        {scope.kind === "environment"
++          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`
++          : gt`Connect an environment to set up its providers.`}
++      </p>
++    );
++  }
++  return panel;
+ }
+ 
+ export const Route = createFileRoute("/_chat/settings/providers")({
+-- 
+2.53.0
+

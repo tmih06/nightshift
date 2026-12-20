@@ -1,0 +1,248 @@
+From 7b1ffa58ab7e383729ad23951f533cc7a2e903c7 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 12:45:38 +0000
+Subject: [PATCH 12/16] feat(t3): connect providers from settings providers
+ page
+
+---
+ apps/web/src/nightshift/SetupAiAccounts.tsx   | 14 ++++---
+ apps/web/src/nightshift/WorkspaceSettings.tsx | 13 ++++++
+ apps/web/src/nightshift/Workspaces.tsx        | 41 +++++++++++++++++++
+ .../src/routes/_chat.settings.providers.tsx   | 35 +++++++++++-----
+ apps/web/src/routes/_chat.settings.tsx        |  6 ++-
+ 5 files changed, 92 insertions(+), 17 deletions(-)
+
+diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
+index 1766974ea3..4c8fec3b1a 100644
+--- a/apps/web/src/nightshift/SetupAiAccounts.tsx
++++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
+@@ -41,10 +41,12 @@ export function SetupAiAccounts({
+   bearer,
+   accounts,
+   refresh,
++  showAccounts = true,
+ }: {
+   bearer: string;
+   accounts: readonly AiPoolAccount[];
+   refresh: () => Promise<void>;
++  showAccounts?: boolean;
+ }) {
+   const gt = useGT();
+   const [providers, setProviders] = useState<readonly Provider[]>([]);
+@@ -127,8 +129,9 @@ export function SetupAiAccounts({
+ 
+   return (
+     <div className="grid gap-4">
+-      <SettingsSection title={<T>AI accounts</T>} hideTitle variant="plain">
+-        {accounts.map((account) => (
++      {showAccounts ? (
++        <SettingsSection title={<T>AI accounts</T>} hideTitle variant="plain">
++          {accounts.map((account) => (
+           <SettingsRow
+             key={account.name}
+             title={
+@@ -139,9 +142,10 @@ export function SetupAiAccounts({
+             }
+             description={aiProviderName(account.provider)}
+             status={<AiAccountStatus account={account} />}
+-          />
+-        ))}
+-      </SettingsSection>
++            />
++          ))}
++        </SettingsSection>
++      ) : null}
+       {login ? (
+         <form onSubmit={complete} className="grid gap-3">
+           {login.method.hint && (
+diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
+index bbb0f7a0b7..6ea8b18d11 100644
+--- a/apps/web/src/nightshift/WorkspaceSettings.tsx
++++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
+@@ -28,6 +28,7 @@ import {
+   aiProviderName,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
++import { SetupAiAccounts } from "./SetupAiAccounts";
+ import { nightshiftAPI, sandboxPath, type useWorkspacePool } from "./workspacePool";
+ 
+ interface PoolSession {
+@@ -250,10 +251,12 @@ export function WorkspaceSettings({
+   bearer,
+   pool,
+   sessions,
++  signIn = false,
+ }: {
+   bearer: string;
+   pool: ReturnType<typeof useWorkspacePool>;
+   sessions: readonly PoolSession[];
++  signIn?: boolean;
+ }) {
+   const gt = useGT();
+   const providerName = useSandboxProviderName();
+@@ -477,6 +480,16 @@ export function WorkspaceSettings({
+           );
+         })}
+       </SettingsSection>
++      {signIn ? (
++        <SettingsSection title={gt`Connect AI account`}>
++          <SetupAiAccounts
++            bearer={bearer}
++            accounts={pool.aiAccounts}
++            refresh={pool.refresh}
++            showAccounts={false}
++          />
++        </SettingsSection>
++      ) : null}
+     </>
+   );
+ }
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 15ac4bb12a..3082ae3758 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -29,6 +29,11 @@ import {
+ } from "react";
+ 
+ import { RelativeTime } from "../components/RelativeTime";
++import {
++  SettingsPageContainer,
++  SettingsRow,
++  SettingsSection,
++} from "../components/settings/settingsLayout";
+ import { Button } from "../components/ui/button";
+ import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
+ import {
+@@ -518,6 +523,42 @@ export function NightshiftSettingsSections() {
+   ) : null;
+ }
+ 
++// The providers settings page: Nightshift's daemon-level sandbox providers
++// and AI accounts, with working connect/sign-in controls. Rendered below
++// the upstream per-environment panel when one is in scope.
++export function NightshiftProvidersSections() {
++  const state = useContext(WorkspaceContext);
++  const gt = useGT();
++  if (!state) return null;
++  if (!state.bearer) {
++    return (
++      <SettingsPageContainer>
++        <SettingsSection title={gt`Sandbox providers`} hideTitle>
++          <SettingsRow
++            title={<T>Connect to Nightshift</T>}
++            description={<T>Enter your Nightshift API bearer to open your workspace sessions.</T>}
++            control={
++              <Button size="sm" variant="outline" render={<Link to="/" />}>
++                <T>Connect</T>
++              </Button>
++            }
++          />
++        </SettingsSection>
++      </SettingsPageContainer>
++    );
++  }
++  return (
++    <SettingsPageContainer>
++      <WorkspaceSettings
++        bearer={state.bearer}
++        pool={state.pool}
++        sessions={state.registry.sessions}
++        signIn
++      />
++    </SettingsPageContainer>
++  );
++}
++
+ export function useNightshiftNewSession() {
+   const state = useContext(WorkspaceContext);
+   return state ? () => state.select(null) : undefined;
+diff --git a/apps/web/src/routes/_chat.settings.providers.tsx b/apps/web/src/routes/_chat.settings.providers.tsx
+index a831edfa68..17eb2dbce9 100644
+--- a/apps/web/src/routes/_chat.settings.providers.tsx
++++ b/apps/web/src/routes/_chat.settings.providers.tsx
+@@ -6,6 +6,8 @@ import { useGT } from "gt-react";
+ 
+ import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
+ import { useSettingsScope } from "../components/settings/SettingsScopeContext";
++import { isNightshiftWeb } from "../nightshift/mode";
++import { NightshiftProvidersSections } from "../nightshift/Workspaces";
+ 
+ const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+ const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
+@@ -14,16 +16,7 @@ function SettingsProvidersRoute() {
+   const target = Route.useSearch();
+   const { environment, scope } = useSettingsScope();
+   const gt = useGT();
+-  if (!environment) {
+-    return (
+-      <p className="p-8 text-sm text-muted-foreground">
+-        {scope.kind === "environment"
+-          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`
+-          : gt`Connect an environment to set up its providers.`}
+-      </p>
+-    );
+-  }
+-  return (
++  const panel = environment ? (
+     <ProviderSettingsPanel
+       environmentId={environment.environmentId}
+       {...(target.instanceId ? { instanceId: target.instanceId } : {})}
+@@ -36,7 +29,27 @@ function SettingsProvidersRoute() {
+       }
+       scoped
+     />
+-  );
++  ) : null;
++  // Nightshift providers live on the daemon, not on a T3 environment, so
++  // they stay connectable here even with no environment in scope.
++  if (isNightshiftWeb()) {
++    return (
++      <>
++        {panel}
++        <NightshiftProvidersSections />
++      </>
++    );
++  }
++  if (!environment) {
++    return (
++      <p className="p-8 text-sm text-muted-foreground">
++        {scope.kind === "environment"
++          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`
++          : gt`Connect an environment to set up its providers.`}
++      </p>
++    );
++  }
++  return panel;
+ }
+ 
+ export const Route = createFileRoute("/_chat/settings/providers")({
+diff --git a/apps/web/src/routes/_chat.settings.tsx b/apps/web/src/routes/_chat.settings.tsx
+index 210ff1cc22..405e7ac268 100644
+--- a/apps/web/src/routes/_chat.settings.tsx
++++ b/apps/web/src/routes/_chat.settings.tsx
+@@ -5,6 +5,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
+ import { RotateCcwIcon } from "lucide-react";
+ import { Button } from "../components/ui/button";
+ import { useSettingsRestore } from "../components/settings/SettingsPanels";
++import { isNightshiftWeb } from "../nightshift/mode";
+ 
+ import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+ import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
+@@ -114,10 +115,13 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
+     );
+   }
+   // Scheduled tasks shows disconnected machines itself and must keep an open editor's draft.
++  // Nightshift providers are daemon-level: its providers page renders with no
++  // environment in scope, so the reconnect gate must not replace it.
+   if (
+     SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
+     pathname === "/settings/projects" ||
+-    pathname === "/settings/scheduled-tasks"
++    pathname === "/settings/scheduled-tasks" ||
++    (pathname === "/settings/providers" && isNightshiftWeb())
+   ) {
+     return children;
+   }
+-- 
+2.53.0
+

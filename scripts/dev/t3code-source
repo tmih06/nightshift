@@ -65,7 +65,9 @@ case "$1" in
     ;;
   archive)
     cp "$root/images/t3code/Dockerfile" "$source_dir/Dockerfile"
-    cp "$root/images/t3code/nightshift-web.conf" "$source_dir/nightshift-web.conf"
+    # Keep the full workspace so Bun can migrate the pinned pnpm lockfile; the
+    # Dockerfile installs and builds only the web app and T3 server, never
+    # apps/desktop.
     tar -C "$source_dir" -cf - .
     ;;
 esac

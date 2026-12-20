@@ -1,5 +1,38 @@
+From a96c0cabfe43b2cdbfa6c005f10340cd6ec5aaab Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:14:06 +0000
+Subject: [PATCH 05/16] feat(t3): polish workspace ui
+
+---
+ apps/web/src/components/Sidebar.tsx           |  15 +-
+ apps/web/src/components/chat/ModelListRow.tsx |  46 +-
+ .../components/chat/ModelPickerContent.tsx    |  23 +-
+ .../components/settings/SettingsPanels.tsx    |   3 +-
+ .../components/sidebar/SidebarThreadRow.tsx   |   5 +-
+ apps/web/src/i18n/translations/de.json        | 158 +++++-
+ apps/web/src/i18n/translations/en.json        | 172 ++++++-
+ apps/web/src/i18n/translations/es.json        | 170 ++++++-
+ apps/web/src/i18n/translations/fr.json        | 170 ++++++-
+ apps/web/src/i18n/translations/ja.json        | 190 ++++++-
+ apps/web/src/i18n/translations/ko.json        | 207 +++++++-
+ apps/web/src/i18n/translations/pl.json        | 160 +++++-
+ apps/web/src/i18n/translations/pt-BR.json     | 170 ++++++-
+ apps/web/src/i18n/translations/ru.json        | 160 +++++-
+ apps/web/src/i18n/translations/sv.json        | 170 ++++++-
+ apps/web/src/i18n/translations/zh.json        | 206 +++++++-
+ apps/web/src/nightshift/AccountIdentity.tsx   | 111 ++++
+ .../SessionComposer.browser.test.tsx          |  19 +-
+ apps/web/src/nightshift/SessionComposer.tsx   | 205 ++++++--
+ apps/web/src/nightshift/WorkspacePool.tsx     | 279 +---------
+ apps/web/src/nightshift/WorkspaceSettings.tsx | 475 ++++++++++++++++++
+ apps/web/src/nightshift/Workspaces.tsx        | 157 +++---
+ .../web/src/routes/_chat.settings.general.tsx |   7 +-
+ 23 files changed, 2756 insertions(+), 522 deletions(-)
+ create mode 100644 apps/web/src/nightshift/AccountIdentity.tsx
+ create mode 100644 apps/web/src/nightshift/WorkspaceSettings.tsx
+
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 522710c808397abdef612aad8a975c031e4fb30c..7f9e0fec33c7d65027afe7535c91222c7e54d637 100644
+index 522710c808..7f9e0fec33 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -251,7 +251,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
@@ -42,7 +75,7 @@ index 522710c808397abdef612aad8a975c031e4fb30c..7f9e0fec33c7d65027afe7535c91222c
                    false,
                    scopeGroups.length,
 diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
-index b73b3430977f50f8743801194cd5ff836e5a3a8b..2e602ddcf1295edc56de656fe48135de4e37446b 100644
+index b73b343097..2e602ddcf1 100644
 --- a/apps/web/src/components/chat/ModelListRow.tsx
 +++ b/apps/web/src/components/chat/ModelListRow.tsx
 @@ -1,6 +1,6 @@
@@ -56,7 +89,7 @@ index b73b3430977f50f8743801194cd5ff836e5a3a8b..2e602ddcf1295edc56de656fe48135de
 @@ -12,6 +12,32 @@ import { modelPickerModelKey } from "./modelPickerKeys";
  import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
+ 
 +export function ModelPickerRowLabel({
 +  name,
 +  selected,
@@ -115,11 +148,11 @@ index b73b3430977f50f8743801194cd5ff836e5a3a8b..2e602ddcf1295edc56de656fe48135de
          ) : null}
 -      </div>
 +      </ModelPickerRowLabel>
-
+ 
        <div className="flex shrink-0 items-center gap-1.5">
          <SharedTooltipTrigger
 diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
-index 47709ea80a6f1124497d9e97b26ef3ad2e0d9581..03ba561fb54f20560c536e1eb9cc06d6d71301c2 100644
+index 47709ea80a..03ba561fb5 100644
 --- a/apps/web/src/components/chat/ModelPickerContent.tsx
 +++ b/apps/web/src/components/chat/ModelPickerContent.tsx
 @@ -1058,12 +1058,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
@@ -162,20 +195,20 @@ index 47709ea80a6f1124497d9e97b26ef3ad2e0d9581..03ba561fb54f20560c536e1eb9cc06d6
 +  );
 +}
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index dde04f0f8740fe080a45524a419d6d30617e06cc..142dacea883c7a67b4bae2707c97f0e1fd7d8135 100644
+index dde04f0f87..142dacea88 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -858,7 +858,7 @@ function AutoSettleDaysInput({
    );
  }
-
+ 
 -export function GeneralSettingsPanel() {
 +export function GeneralSettingsPanel({ children }: { children?: React.ReactNode }) {
    const gt = useGT();
    const m = useMessages();
    const setting = useSearchableSetting();
 @@ -873,6 +873,7 @@ export function GeneralSettingsPanel() {
-
+ 
    return (
      <SettingsPageContainer>
 +      {children}
@@ -183,12 +216,12 @@ index dde04f0f8740fe080a45524a419d6d30617e06cc..142dacea883c7a67b4bae2707c97f0e1
          <NotificationSettings />
          <SettingsRow
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 87be1acc8deae68f6a6f5f4223e672c1c02a0cf2..c73d7eb62fb27e12c6fb58be0ba8261adf757b6e 100644
+index 87be1acc8d..c73d7eb62f 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -956,11 +956,12 @@ type SidebarThreadRowProps = {
  };
-
+ 
  // Mounted only while renaming, so each rename starts uncommitted.
 -function ThreadRenameInput(props: {
 +export function ThreadRenameInput(props: {
@@ -210,7 +243,7 @@ index 87be1acc8deae68f6a6f5f4223e672c1c02a0cf2..c73d7eb62fb27e12c6fb58be0ba8261a
        onFocus={(event) => event.currentTarget.select()}
        onKeyDown={handleKeyDown}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 091ca4ad5db9dfb589d9d02ebe582efb20c9ec53..57dfb1606999814a8d77f91444c3feafabc3cb21 100644
+index 091ca4ad5d..57dfb16069 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -9204,6 +9204,10 @@
@@ -493,7 +526,7 @@ index 091ca4ad5db9dfb589d9d02ebe582efb20c9ec53..57dfb1606999814a8d77f91444c3feaf
    "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
    "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 1fd34bbe895b12bdaaf3b771fed047dd95c69d01..5b949ca448da723724e397530c6ceda4d0b739dc 100644
+index 1fd34bbe89..5b949ca448 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -8261,7 +8261,11 @@
@@ -804,7 +837,7 @@ index 1fd34bbe895b12bdaaf3b771fed047dd95c69d01..5b949ca448da723724e397530c6ceda4
    "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
    "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 6b9731207914d066021ad476dcb340fe421f4a4c..e51da6929f02666982ba0d369ec2859492deaa9a 100644
+index 6b97312079..e51da6929f 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -8400,7 +8400,11 @@
@@ -1113,7 +1146,7 @@ index 6b9731207914d066021ad476dcb340fe421f4a4c..e51da6929f02666982ba0d369ec28594
    "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
    "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 999d7cb5b51519e57933f5c66c5988a42ea31e13..6853581e67cc948ea90c6b37f9305cd1312b8460 100644
+index 999d7cb5b5..6853581e67 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -8447,7 +8447,11 @@
@@ -1422,7 +1455,7 @@ index 999d7cb5b51519e57933f5c66c5988a42ea31e13..6853581e67cc948ea90c6b37f9305cd1
    "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
    "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 8f7e171f89f98e7a383631131d0c9f02169fb61f..d1eddd8cf6dd3459d2d714cdbdb034734796328e 100644
+index 8f7e171f89..d1eddd8cf6 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -8619,6 +8619,10 @@
@@ -1754,7 +1787,7 @@ index 8f7e171f89f98e7a383631131d0c9f02169fb61f..d1eddd8cf6dd3459d2d714cdbdb03473
    "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
    "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index b9ffcc827e2edc6798b71fc4e646bfcba141c99b..d6e1b81daab8499a213489aba5394f3dfbb2c34d 100644
+index b9ffcc827e..d6e1b81daa 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -7836,7 +7836,15 @@
@@ -2106,7 +2139,7 @@ index b9ffcc827e2edc6798b71fc4e646bfcba141c99b..d6e1b81daab8499a213489aba5394f3d
    "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
    "215ec8bfe5df602c": "스킬 지침을 아직 이 메시지에 삽입하는 중입니다.",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 5fdc32c617dca6a534b6bed7282740210f4725a3..9e65c02f35b7175d3c985f42256628a6818adb04 100644
+index 5fdc32c617..9e65c02f35 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -9298,7 +9298,11 @@
@@ -2410,7 +2443,7 @@ index 5fdc32c617dca6a534b6bed7282740210f4725a3..9e65c02f35b7175d3c985f42256628a6
    "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
    "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 83e4a42160859e503fecdd8db08615ac73772533..841a8b2d7b9e4043fbd899de73f72817d3e83444 100644
+index 83e4a42160..841a8b2d7b 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -8432,7 +8432,11 @@
@@ -2719,7 +2752,7 @@ index 83e4a42160859e503fecdd8db08615ac73772533..841a8b2d7b9e4043fbd899de73f72817
    "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
    "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index e99bc9f7d3f9c2e21dcbe316c90f616a44b6d33a..ceb82d608e16b7d19e67efd989a0c570dd6de6fc 100644
+index e99bc9f7d3..ceb82d608e 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -9227,7 +9227,11 @@
@@ -3023,7 +3056,7 @@ index e99bc9f7d3f9c2e21dcbe316c90f616a44b6d33a..ceb82d608e16b7d19e67efd989a0c570
    "1d39176684bf17b3": "Не удалось вставить инструкции навыка. Выберите полный локальный файл навыка, доступный для чтения.",
    "215ec8bfe5df602c": "Инструкции навыка ещё вставляются в сообщение.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 13fac5663b787d7475b5d7b6100a0042f1492660..753b1321b0e664af71a163691269520e266d6687 100644
+index 13fac5663b..753b1321b0 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -8338,7 +8338,11 @@
@@ -3332,7 +3365,7 @@ index 13fac5663b787d7475b5d7b6100a0042f1492660..753b1321b0e664af71a163691269520e
    "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
    "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 57c66034d0f84f39d7055eee9d92a6bbd18b9145..3c2cbf46c2a281a1d3470e7bdcd8b412d7ced433 100644
+index 57c66034d0..3c2cbf46c2 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -7667,7 +7667,11 @@
@@ -3683,7 +3716,7 @@ index 57c66034d0f84f39d7055eee9d92a6bbd18b9145..3c2cbf46c2a281a1d3470e7bdcd8b412
    "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
 diff --git a/apps/web/src/nightshift/AccountIdentity.tsx b/apps/web/src/nightshift/AccountIdentity.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..db4c5ed870d3eed34acf822bbbe4c8a73eb4e56c
+index 0000000000..db4c5ed870
 --- /dev/null
 +++ b/apps/web/src/nightshift/AccountIdentity.tsx
 @@ -0,0 +1,111 @@
@@ -3799,7 +3832,7 @@ index 0000000000000000000000000000000000000000..db4c5ed870d3eed34acf822bbbe4c8a7
 +  );
 +}
 diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
-index c044dc4ff1aff21c9f2a47f09e104293f4b137f3..6e76d4474e0e7683ed81f3d3ea8817915abfba82 100644
+index c044dc4ff1..6e76d4474e 100644
 --- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 @@ -57,6 +57,12 @@ it("sends the T3 message with the workspace options selected in the composer", a
@@ -3813,7 +3846,7 @@ index c044dc4ff1aff21c9f2a47f09e104293f4b137f3..6e76d4474e0e7683ed81f3d3ea881791
 +    .element(reloaded.getByRole("button", { name: "Repository and ref" }))
 +    .toHaveTextContent("octocat/Hello-World@master");
  });
-
+ 
  it("remembers the selected sandbox account across composers", async () => {
 @@ -75,12 +81,12 @@ it("remembers the selected sandbox account across composers", async () => {
    const picker = screen.getByRole("combobox", { name: "Sandbox", exact: true });
@@ -3828,7 +3861,7 @@ index c044dc4ff1aff21c9f2a47f09e104293f4b137f3..6e76d4474e0e7683ed81f3d3ea881791
 -    .toHaveTextContent("Local Kubernetes");
 +    .toHaveTextContent("Kubernetes (local)");
  });
-
+ 
  it("persists a named Codex account and submits it with the workspace", async () => {
 @@ -102,16 +108,17 @@ it("persists a named Codex account and submits it with the workspace", async ()
    await using screen = await render(composer);
@@ -3853,7 +3886,7 @@ index c044dc4ff1aff21c9f2a47f09e104293f4b137f3..6e76d4474e0e7683ed81f3d3ea881791
    await page.getByRole("textbox", { name: "Repository", exact: true }).fill("octocat/Hello-World");
    await userEvent.keyboard("{Enter}");
 diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
-index e554aa98996d2a52b016f09044759d9207c3af3a..b703f658cfb6c27e96b85441f6a26dab3aa9eb8f 100644
+index e554aa9899..b703f658cf 100644
 --- a/apps/web/src/nightshift/SessionComposer.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.tsx
 @@ -23,7 +23,16 @@ import {
@@ -3885,7 +3918,7 @@ index e554aa98996d2a52b016f09044759d9207c3af3a..b703f658cfb6c27e96b85441f6a26dab
 +  useSandboxProviderName,
 +} from "./AccountIdentity";
  import { type AiPoolAccount, type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
-
+ 
  export interface SandboxSize {
 @@ -65,22 +81,30 @@ function Picker({
      readonly value: string;
@@ -3926,7 +3959,7 @@ index e554aa98996d2a52b016f09044759d9207c3af3a..b703f658cfb6c27e96b85441f6a26dab
 @@ -88,6 +112,94 @@ function Picker({
    );
  }
-
+ 
 +function AccountPicker({
 +  value,
 +  onChange,
@@ -4064,7 +4097,7 @@ index e554aa98996d2a52b016f09044759d9207c3af3a..b703f658cfb6c27e96b85441f6a26dab
 @@ -179,6 +300,15 @@ export function SessionComposer({
      writeLocalStorageValue(preferencesKey, next, defaultPreferences, preferencesSchema);
    }
-
+ 
 +  function changeRepositoryOpen(open: boolean) {
 +    if (open) {
 +      setRepositoryDraft({ repo, ref });
@@ -4215,7 +4248,7 @@ index e554aa98996d2a52b016f09044759d9207c3af3a..b703f658cfb6c27e96b85441f6a26dab
                              Use a public GitHub repository. Leave the ref blank to use its default
                              branch.
 diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/WorkspacePool.tsx
-index 564ed8fe2282ea48911b0a64d5d85ccbd18ac045..666380d51a1523a68e398115c351dac4677cc160 100644
+index 564ed8fe22..666380d51a 100644
 --- a/apps/web/src/nightshift/WorkspacePool.tsx
 +++ b/apps/web/src/nightshift/WorkspacePool.tsx
 @@ -1,26 +1,4 @@
@@ -4244,7 +4277,7 @@ index 564ed8fe2282ea48911b0a64d5d85ccbd18ac045..666380d51a1523a68e398115c351dac4
 -import { SidebarMenuButton } from "../components/ui/sidebar";
 +import { useEffect, useState } from "react";
  import { useStableCallback } from "../hooks/useStableCallback";
-
+ 
  interface Meter {
 @@ -47,6 +25,7 @@ export interface AiPoolAccount {
    readonly allowFailover?: boolean;
@@ -4257,10 +4290,10 @@ index 564ed8fe2282ea48911b0a64d5d85ccbd18ac045..666380d51a1523a68e398115c351dac4
 @@ -82,7 +61,7 @@ export async function nightshiftAPI<A>(
    return (response.status === 204 ? undefined : await response.json()) as A;
  }
-
+ 
 -const sandboxPath = "sandbox-provider-accounts";
 +export const sandboxPath = "sandbox-provider-accounts";
-
+ 
  export function quotaHint(account: SandboxPoolAccount): string | undefined {
    const meter = account.usage?.meters.find((item) => item.limit !== undefined);
 @@ -94,7 +73,10 @@ export function quotaHint(account: SandboxPoolAccount): string | undefined {
@@ -4544,7 +4577,7 @@ index 564ed8fe2282ea48911b0a64d5d85ccbd18ac045..666380d51a1523a68e398115c351dac4
  }
 diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8bc0a56d66265d2e064705fbf4d3be60a2f78442
+index 0000000000..8bc0a56d66
 --- /dev/null
 +++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
 @@ -0,0 +1,475 @@
@@ -5024,12 +5057,12 @@ index 0000000000000000000000000000000000000000..8bc0a56d66265d2e064705fbf4d3be60
 +  );
 +}
 diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
-index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea949ad1e65c 100644
+index 210e7c14a9..1ebacccb36 100644
 --- a/apps/web/src/nightshift/Workspaces.tsx
 +++ b/apps/web/src/nightshift/Workspaces.tsx
 @@ -29,6 +29,7 @@ import {
  } from "react";
-
+ 
  import { Button } from "../components/ui/button";
 +import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
  import {
@@ -5050,7 +5083,7 @@ index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea94
 -import { nightshiftAPI, useWorkspacePool, WorkspacePool } from "./WorkspacePool";
 +import { nightshiftAPI, useWorkspacePool } from "./WorkspacePool";
 +import { WorkspaceSettings } from "./WorkspaceSettings";
-
+ 
  interface Workspace {
    readonly id: string;
 @@ -193,9 +194,7 @@ function useController() {
@@ -5061,7 +5094,7 @@ index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea94
 -    null,
 -  );
 +  const [editor, setEditor] = useState<Workspace | null>(null);
-
+ 
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the external Nightshift registry while signed in
    useEffect(() => {
 @@ -276,7 +275,8 @@ function useController() {
@@ -5097,7 +5130,7 @@ index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea94
      }
 +    setBusy(false);
    };
-
+ 
    const lifecycle = async (item: Workspace, action: "stop" | "reopen") => {
 @@ -416,24 +420,30 @@ function useController() {
      const value = String(data.get("value") ?? "").trim();
@@ -5124,7 +5157,7 @@ index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea94
        setError(String(failure));
      }
    };
-
+ 
 +  const rename = async (item: Workspace, title: string) => {
 +    const name = title.trim();
 +    if (!name || name === item.spec.name) return;
@@ -5151,9 +5184,9 @@ index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea94
      copyLink: (id: string) => {
        const url = new URL("/", window.location.origin);
 @@ -482,6 +493,18 @@ function useController() {
-
+ 
  const WorkspaceContext = createContext<ReturnType<typeof useController> | null>(null);
-
+ 
 +export function NightshiftSettingsSections() {
 +  const state = useContext(WorkspaceContext);
 +  return state?.bearer ? (
@@ -5319,15 +5352,15 @@ index 210e7c14a90b1e70521c8f950c35c3f8a483c2c5..1ebacccb36876a4538ea7b1a261aea94
                </DialogFooter>
              </form>
 diff --git a/apps/web/src/routes/_chat.settings.general.tsx b/apps/web/src/routes/_chat.settings.general.tsx
-index 31411c8af631a35d25d5681323c29703354ed5a9..c15f4bd159da0398f79d542e5e853837f6dfaff7 100644
+index 31411c8af6..c15f4bd159 100644
 --- a/apps/web/src/routes/_chat.settings.general.tsx
 +++ b/apps/web/src/routes/_chat.settings.general.tsx
 @@ -1,9 +1,14 @@
  import { createFileRoute } from "@tanstack/react-router";
-
+ 
  import { GeneralSettingsPanel } from "../components/settings/SettingsPanels";
 +import { NightshiftSettingsSections } from "../nightshift/Workspaces";
-
+ 
  function SettingsGeneralRoute() {
 -  return <GeneralSettingsPanel />;
 +  return (
@@ -5336,5 +5369,8 @@ index 31411c8af631a35d25d5681323c29703354ed5a9..c15f4bd159da0398f79d542e5e853837
 +    </GeneralSettingsPanel>
 +  );
  }
-
+ 
  export const Route = createFileRoute("/_chat/settings/general")({
+-- 
+2.53.0
+

@@ -1,0 +1,665 @@
+From 9bd8f133db944206128fd1916431273c0e7f782d Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 12:29:16 +0000
+Subject: [PATCH 11/16] feat(t3): rebuild composer pickers on upstream model
+ picker
+
+---
+ apps/web/src/components/chat/ModelListRow.tsx |  47 ++--
+ .../components/chat/ModelPickerContent.tsx    |  23 +-
+ .../SessionComposer.browser.test.tsx          |  16 +-
+ apps/web/src/nightshift/SessionComposer.tsx   | 223 +++++++++++++-----
+ apps/web/src/nightshift/SetupAiAccounts.tsx   |  30 +--
+ apps/web/src/nightshift/WorkspaceSetup.tsx    |   6 +-
+ apps/web/src/nightshift/Workspaces.tsx        |  21 +-
+ 7 files changed, 244 insertions(+), 122 deletions(-)
+
+diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
+index b73b343097..33161c2b2b 100644
+--- a/apps/web/src/components/chat/ModelListRow.tsx
++++ b/apps/web/src/components/chat/ModelListRow.tsx
+@@ -1,6 +1,6 @@
+ import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+ import { T, useGT } from "gt-react";
+-import { memo } from "react";
++import { memo, type ReactNode } from "react";
+ import { CheckIcon, StarIcon } from "lucide-react";
+ import { getDisplayModelName } from "./providerIconUtils";
+ import { ComboboxItem } from "../ui/combobox";
+@@ -70,20 +70,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
+         iconClassName="size-4"
+         indicatorBackground="var(--popover)"
+       />
+-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
+-        <div
+-          className="min-w-0 truncate text-sm font-normal leading-snug"
+-          // Names the row in full on hover only when it is cut off.
+-          onPointerEnter={(event) => {
+-            const name = event.currentTarget;
+-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
+-          }}
+-        >
+-          {getDisplayModelName(model)}
+-          {/* The logo is decorative, so name the provider for screen readers. */}
+-          <span className="sr-only">, {props.providerDisplayName}</span>
+-        </div>
+-        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
++      <ModelPickerRowLabel name={getDisplayModelName(model)} selected={props.isSelected}>
++        {/* The logo is decorative, so name the provider for screen readers. */}
++        <span className="sr-only">, {props.providerDisplayName}</span>
+         {props.subProvider ? (
+           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+             {props.subProvider}
+@@ -102,7 +91,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
+             <T context="badge on a model that cannot be selected">Unavailable</T>
+           </Badge>
+         ) : null}
+-      </div>
++      </ModelPickerRowLabel>
+ 
+       <div className="flex shrink-0 items-center gap-1.5">
+         <SharedTooltipTrigger
+@@ -152,3 +141,29 @@ export const ModelListRow = memo(function ModelListRow(props: {
+     />
+   );
+ });
++
++export function ModelPickerRowLabel({
++  name,
++  selected,
++  children,
++}: {
++  name: ReactNode;
++  selected: boolean;
++  children?: ReactNode;
++}) {
++  return (
++    <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
++      <div
++        className="min-w-0 truncate text-sm font-normal leading-snug"
++        onPointerEnter={(event) => {
++          const label = event.currentTarget;
++          label.title = label.scrollWidth > label.clientWidth ? label.innerText : "";
++        }}
++      >
++        {name}
++      </div>
++      {selected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
++      {children}
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
+index 47709ea80a..03ba561fb5 100644
+--- a/apps/web/src/components/chat/ModelPickerContent.tsx
++++ b/apps/web/src/components/chat/ModelPickerContent.tsx
+@@ -1058,12 +1058,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+             }
+           }}
+         >
+-          <div
+-            className={cn(
+-              "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
+-              showSidebar && "border-l border-border/70",
+-            )}
+-          >
++          <ModelPickerListPane className={showSidebar ? "border-l border-border/70" : undefined}>
+             <ComboboxSearchInput
+               ref={searchInputRef}
+               placeholder={gt`Search models...`}
+@@ -1274,9 +1269,23 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+               onOpenProviderSetup={onOpenProviderSetup}
+             />
+             {props.listFooter}
+-          </div>
++          </ModelPickerListPane>
+         </Combobox>
+       </div>
+     </TooltipProvider>
+   );
+ });
++
++export function ModelPickerListPane({
++  children,
++  className,
++}: {
++  children: ReactNode;
++  className?: string | undefined;
++}) {
++  return (
++    <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40", className)}>
++      {children}
++    </div>
++  );
++}
+diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+index 6e76d4474e..8ed23185bf 100644
+--- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
++++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+@@ -24,7 +24,7 @@ it("sends the T3 message with the workspace options selected in the composer", a
+   await editor.fill("Inspect the repository");
+   await expect.element(screen.getByRole("button", { name: "Choose a repository" })).toBeDisabled();
+ 
+-  await screen.getByRole("combobox", { name: "Sandbox size" }).click();
++  await screen.getByRole("button", { name: "Sandbox size" }).click();
+   await page.getByRole("option", { name: /Medium.*2 CPU.*12Gi RAM/ }).click();
+   await screen.getByRole("button", { name: "Repository and ref" }).click();
+   const repository = page.getByRole("textbox", { name: "Repository", exact: true });
+@@ -49,10 +49,10 @@ it("sends the T3 message with the workspace options selected in the composer", a
+   await screen.unmount();
+   await using reloaded = await render(composer);
+   await expect
+-    .element(reloaded.getByRole("combobox", { name: "Sandbox size" }))
++    .element(reloaded.getByRole("button", { name: "Sandbox size" }))
+     .toHaveTextContent("Medium");
+   await expect
+-    .element(reloaded.getByRole("combobox", { name: "Agent and model" }))
++    .element(reloaded.getByRole("button", { name: "Agent and model" }))
+     .toHaveTextContent("OpenCode · Ember 1.1 Free");
+   await expect
+     .element(reloaded.getByRole("button", { name: "Repository and ref" }))
+@@ -78,14 +78,14 @@ it("remembers the selected sandbox account across composers", async () => {
+     />
+   );
+   await using screen = await render(composer);
+-  const picker = screen.getByRole("combobox", { name: "Sandbox", exact: true });
++  const picker = screen.getByRole("button", { name: "Sandbox provider" });
+   await expect.element(picker).toHaveTextContent("Auto");
+   await picker.click();
+   await page.getByRole("option", { name: /Kubernetes \(local\)/ }).click();
+   await screen.unmount();
+   await using reloaded = await render(composer);
+   await expect
+-    .element(reloaded.getByRole("combobox", { name: "Sandbox", exact: true }))
++    .element(reloaded.getByRole("button", { name: "Sandbox provider" }))
+     .toHaveTextContent("Kubernetes (local)");
+ });
+ 
+@@ -106,19 +106,19 @@ it("persists a named Codex account and submits it with the workspace", async ()
+     />
+   );
+   await using screen = await render(composer);
+-  await screen.getByRole("combobox", { name: "Agent and model" }).click();
++  await screen.getByRole("button", { name: "Agent and model" }).click();
+   await page.getByRole("option", { name: /Codex.*Luna/ }).click();
+   const picker = screen.getByRole("button", { name: "AI account" });
+   await expect.element(picker).toHaveTextContent("Auto");
+   await picker.click();
+   await expect.element(page.getByRole("option", { name: /claude-work/ })).not.toBeInTheDocument();
+   await page.getByPlaceholder("Search accounts...").fill("example");
+-  await page.getByRole("option", { name: /w…@example.com.*Ready/ }).click();
++  await page.getByRole("option", { name: /work@example\.com/ }).click();
+   await screen.unmount();
+   await using reloaded = await render(composer);
+   await expect
+     .element(reloaded.getByRole("button", { name: "AI account" }))
+-    .toHaveTextContent("w…@example.com");
++    .toHaveTextContent("work@example.com");
+   await reloaded.getByRole("button", { name: "Repository and ref" }).click();
+   await page.getByRole("textbox", { name: "Repository", exact: true }).fill("octocat/Hello-World");
+   await userEvent.keyboard("{Enter}");
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index 03b59e91d9..1a62830acd 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -1,14 +1,7 @@
+ import { ProviderDriverKind } from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ import { T, useGT, useMessages } from "gt-react";
+-import {
+-  ChevronDownIcon,
+-  CpuIcon,
+-  FolderGit2Icon,
+-  GitBranchIcon,
+-  ServerIcon,
+-  UserRoundIcon,
+-} from "lucide-react";
++import { CpuIcon, FolderGit2Icon, GitBranchIcon, UserRoundIcon } from "lucide-react";
+ import { type ReactNode, useRef, useState } from "react";
+ 
+ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
+@@ -16,17 +9,21 @@ import {
+   type ComposerPromptEditorHandle,
+   ComposerPromptEditorTiptap,
+ } from "../components/ComposerPromptEditorTiptap";
+-import {
+-  ComposerControl,
+-  ComposerControlIcon,
+-  ComposerSelectControl,
+-} from "../components/chat/ComposerControl";
++import { ComposerControl, ComposerControlIcon } from "../components/chat/ComposerControl";
+ import { ComposerPrimaryActions } from "../components/chat/ComposerPrimaryActions";
+ import { ComposerSurface, composerMainSurfaceClassName } from "../components/chat/ComposerSurface";
++import { ModelPickerRowLabel } from "../components/chat/ModelListRow";
++import { ModelPickerListPane } from "../components/chat/ModelPickerContent";
+ import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
++import {
++  Combobox,
++  ComboboxEmpty,
++  ComboboxItem,
++  ComboboxList,
++  ComboboxSearchInput,
++} from "../components/ui/combobox";
+ import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
+ import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+-import { Select, SelectItem, SelectPopup } from "../components/ui/select";
+ import { composerRequiresModifier } from "../composer-logic";
+ import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
+ import { useClientSettings } from "../hooks/useSettings";
+@@ -57,51 +54,123 @@ export interface SessionPrompt {
+   readonly aiAccountId?: string;
+ }
+ 
++interface PickerChoice {
++  readonly value: string;
++  readonly label: string;
++  readonly detail?: string;
++  readonly icon?: ReactNode;
++}
++
++// Mirrors upstream's ProviderModelPicker: a plain composer trigger (provider
++// icon + name, no chevron) opening a searchable combobox pane.
+ function Picker({
+   label,
+   icon,
+   value,
+   onChange,
+   choices,
++  searchPlaceholder,
++  emptyLabel,
++  popupAlign = "start",
+ }: {
+   readonly label: string;
+   readonly icon: ReactNode;
+   readonly value: string;
+   readonly onChange: (value: string) => void;
+-  readonly choices: readonly {
+-    readonly value: string;
+-    readonly label: string;
+-    readonly detail?: string;
+-    readonly icon?: ReactNode;
+-  }[];
++  readonly choices: readonly PickerChoice[];
++  readonly searchPlaceholder?: string;
++  readonly emptyLabel?: string;
++  readonly popupAlign?: "start" | "end";
+ }) {
++  const [open, setOpen] = useState(false);
++  const searchRef = useRef<HTMLInputElement>(null);
++  const selected = choices.find((choice) => choice.value === value);
+   return (
+-    <Select value={value} onValueChange={(next) => next && onChange(next)}>
+-      <ComposerSelectControl aria-label={label} size="xs" className="min-w-0 shrink">
+-        {icon}
+-        <span className="min-w-0 truncate" data-composer-control-label>
+-          {choices.find((choice) => choice.value === value)?.label ?? label}
++    <Popover open={open} onOpenChange={setOpen}>
++      <PopoverTrigger
++        render={
++          <ComposerControl
++            size="sm"
++            className="min-w-0 shrink justify-between whitespace-nowrap data-popup-open:bg-accent data-popup-open:text-foreground"
++            aria-label={label}
++          />
++        }
++      >
++        <span className="flex min-w-0 flex-1 items-center gap-1.5">
++          {icon}
++          <span className="min-w-0 flex-1 truncate" data-chat-provider-model-picker-label>
++            {selected?.label ?? label}
++          </span>
+         </span>
+-        <ChevronDownIcon data-composer-control-chevron aria-hidden="true" />
+-      </ComposerSelectControl>
+-      <SelectPopup side="top">
+-        {choices.map((choice) => (
+-          <SelectItem key={choice.value} value={choice.value}>
+-            <span className="flex min-w-0 items-center gap-2">
+-              {choice.icon}
+-              <span className="min-w-0">
+-                <span className="block truncate">{choice.label}</span>
+-                {choice.detail ? (
+-                  <span className="block truncate text-xs text-muted-foreground">
+-                    {choice.detail}
+-                  </span>
+-                ) : null}
+-              </span>
+-            </span>
+-          </SelectItem>
+-        ))}
+-      </SelectPopup>
+-    </Select>
++      </PopoverTrigger>
++      <PopoverPopup
++        aria-label={label}
++        initialFocus={searchPlaceholder ? searchRef : undefined}
++        side="top"
++        align={popupAlign}
++        className="before:hidden"
++        padding="none"
++        touchBackdrop
++      >
++        <div className="relative flex w-screen max-w-90 flex-row overflow-hidden">
++          <ModelPickerListPane>
++            <Combobox
++              inline
++              autoHighlight
++              open
++              items={choices}
++              itemToStringLabel={(item) => item.label}
++              itemToStringValue={(item) => item.value}
++              isItemEqualToValue={(a, b) => a.value === b.value}
++              value={selected ?? null}
++              onValueChange={(choice) => {
++                if (!choice) return;
++                onChange(choice.value);
++                setOpen(false);
++              }}
++            >
++              {searchPlaceholder ? (
++                <ComboboxSearchInput ref={searchRef} placeholder={searchPlaceholder} />
++              ) : null}
++              {emptyLabel ? <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty> : null}
++              <ComboboxList scrollAreaClassName="max-h-64">
++                {(choice: PickerChoice, index: number) => (
++                  <ComboboxItem
++                    key={choice.value}
++                    value={choice}
++                    index={index}
++                    hideIndicator
++                    selectedFill={false}
++                  >
++                    {choice.icon}
++                    <ModelPickerRowLabel name={choice.label} selected={choice.value === value}>
++                      {choice.detail ? (
++                        <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
++                          {choice.detail}
++                        </span>
++                      ) : null}
++                    </ModelPickerRowLabel>
++                  </ComboboxItem>
++                )}
++              </ComboboxList>
++            </Combobox>
++          </ModelPickerListPane>
++        </div>
++      </PopoverPopup>
++    </Popover>
++  );
++}
++
++function providerIcon(driverKind: string, displayName: string) {
++  return (
++    <ProviderInstanceIcon
++      driverKind={ProviderDriverKind.make(driverKind)}
++      displayName={displayName}
++      size="compact"
++      className="h-4"
++      iconClassName="size-4"
++      indicatorBackground="var(--popover)"
++    />
+   );
+ }
+ 
+@@ -116,7 +185,7 @@ function AccountPicker({
+ }) {
+   const gt = useGT();
+   const statusFor = useAiAccountStatus();
+-  const choices = [
++  const choices: PickerChoice[] = [
+     { value: "auto", label: gt`Auto`, detail: gt`Nightshift picks an available account` },
+     ...accounts.map((account) => {
+       const status = statusFor(account);
+@@ -135,6 +204,8 @@ function AccountPicker({
+       value={value}
+       onChange={onChange}
+       choices={choices}
++      searchPlaceholder={gt`Search accounts...`}
++      emptyLabel={gt`No matching accounts`}
+     />
+   );
+ }
+@@ -305,15 +376,24 @@ export function SessionComposer({
+                 }}
+               />
+             </div>
+-            <div className="flex min-w-0 items-end gap-2 px-2 pb-2">
+-              <div className="flex min-w-0 flex-1 items-center gap-0.5">
++            <div
++              data-chat-composer-footer="true"
++              className="flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2"
++            >
++              <div className="relative flex min-w-0 flex-1 items-center justify-end gap-2">
++                <div className="relative flex min-w-0 flex-1 items-center justify-end gap-0.5">
+                 <Picker
+                   label={gt`Agent and model`}
++                  searchPlaceholder={gt`Search models...`}
++                  emptyLabel={gt`No models found`}
+                   icon={
+                     <ProviderInstanceIcon
+                       driverKind={ProviderDriverKind.make(selectedAgent)}
+                       displayName={selectedAgent === "codex" ? "Codex" : "OpenCode"}
+                       size="compact"
++                      className="h-4"
++                      iconClassName="size-4 mx-0!"
++                      indicatorBackground="var(--contrast-input)"
+                     />
+                   }
+                   value={model}
+@@ -329,10 +409,12 @@ export function SessionComposer({
+                     {
+                       value: defaultModel,
+                       label: gt`OpenCode · Ember 1.1 Free`,
++                      icon: providerIcon("opencode", "OpenCode"),
+                     },
+                     {
+                       value: codexModel,
+                       label: gt`Codex · GPT-6 Luna`,
++                      icon: providerIcon("codex", "Codex"),
+                     },
+                   ]}
+                 />
+@@ -352,7 +434,15 @@ export function SessionComposer({
+                 )}
+                 <Picker
+                   label={gt`Sandbox provider`}
+-                  icon={<ServerIcon aria-hidden="true" />}
++                  popupAlign="end"
++                  icon={
++                    <SandboxProviderIcon
++                      provider={
++                        sandboxAccounts.find((account) => account.id === sandboxAccountId)
++                          ?.provider ?? "kubernetes"
++                      }
++                    />
++                  }
+                   value={sandboxAccountId ?? "auto"}
+                   onChange={(value) =>
+                     savePreferences({ ...preferences, sandboxAccountId: value })
+@@ -372,6 +462,7 @@ export function SessionComposer({
+                 />
+                 <Picker
+                   label={gt`Sandbox size`}
++                  popupAlign="end"
+                   icon={<ComposerControlIcon icon={CpuIcon} />}
+                   value={selectedSize}
+                   onChange={(size) => savePreferences({ ...preferences, size })}
+@@ -383,22 +474,31 @@ export function SessionComposer({
+                 />
+                 <Popover open={repositoryOpen} onOpenChange={changeRepositoryOpen}>
+                   <PopoverTrigger
+-                    render={<ComposerControl size="xs" className="min-w-0 shrink" />}
++                    render={
++                      <ComposerControl
++                        size="sm"
++                        className="min-w-0 shrink justify-between whitespace-nowrap data-popup-open:bg-accent data-popup-open:text-foreground"
++                      />
++                    }
+                     aria-label={gt`Repository and ref`}
+                   >
+-                    <ComposerControlIcon icon={FolderGit2Icon} />
+-                    <span className="min-w-0 truncate" data-composer-control-label>
+-                      {repository ? (
+-                        ref.trim() ? (
+-                          `${repository}@${ref.trim()}`
++                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
++                      <ComposerControlIcon icon={FolderGit2Icon} />
++                      <span
++                        className="min-w-0 flex-1 truncate"
++                        data-chat-provider-model-picker-label
++                      >
++                        {repository ? (
++                          ref.trim() ? (
++                            `${repository}@${ref.trim()}`
++                          ) : (
++                            repository
++                          )
+                         ) : (
+-                          repository
+-                        )
+-                      ) : (
+-                        <T>Repository</T>
+-                      )}
++                          <T>Repository</T>
++                        )}
++                      </span>
+                     </span>
+-                    <ChevronDownIcon data-composer-control-chevron aria-hidden="true" />
+                   </PopoverTrigger>
+                   <PopoverPopup
+                     side="top"
+@@ -460,6 +560,7 @@ export function SessionComposer({
+                     </div>
+                   </PopoverPopup>
+                 </Popover>
++                </div>
+               </div>
+               <ComposerPrimaryActions
+                 compact={false}
+diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
+index 866510917c..1766974ea3 100644
+--- a/apps/web/src/nightshift/SetupAiAccounts.tsx
++++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
+@@ -1,6 +1,6 @@
+ import { T, useGT } from "gt-react";
+ import { useEffect, useState, type FormEvent } from "react";
+-import { SettingsRow } from "../components/settings/settingsLayout";
++import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+ import { Button } from "../components/ui/button";
+ import { Input } from "../components/ui/input";
+ import { Label } from "../components/ui/label";
+@@ -127,19 +127,21 @@ export function SetupAiAccounts({
+ 
+   return (
+     <div className="grid gap-4">
+-      {accounts.map((account) => (
+-        <SettingsRow
+-          key={account.name}
+-          title={
+-            <span className="inline-flex min-w-0 items-center gap-2">
+-              <AiProviderIcon provider={account.provider} />
+-              <span className="truncate">{aiAccountLabel(account)}</span>
+-            </span>
+-          }
+-          description={aiProviderName(account.provider)}
+-          status={<AiAccountStatus account={account} />}
+-        />
+-      ))}
++      <SettingsSection title={<T>AI accounts</T>} hideTitle variant="plain">
++        {accounts.map((account) => (
++          <SettingsRow
++            key={account.name}
++            title={
++              <span className="inline-flex min-w-0 items-center gap-2">
++                <AiProviderIcon provider={account.provider} />
++                <span className="truncate">{aiAccountLabel(account)}</span>
++              </span>
++            }
++            description={aiProviderName(account.provider)}
++            status={<AiAccountStatus account={account} />}
++          />
++        ))}
++      </SettingsSection>
+       {login ? (
+         <form onSubmit={complete} className="grid gap-3">
+           {login.method.hint && (
+diff --git a/apps/web/src/nightshift/WorkspaceSetup.tsx b/apps/web/src/nightshift/WorkspaceSetup.tsx
+index d1f3071893..f83a444c16 100644
+--- a/apps/web/src/nightshift/WorkspaceSetup.tsx
++++ b/apps/web/src/nightshift/WorkspaceSetup.tsx
+@@ -236,7 +236,7 @@ function SetupDialog({
+           {step === 4 && (
+             <>
+               <SandboxSetupList accounts={remoteAccounts} />
+-              <SettingsSection title={<T>Installation</T>} hideTitle>
++              <SettingsSection title={<T>Installation</T>} hideTitle variant="plain">
+                 <SettingsRow
+                   title={<T>AI accounts</T>}
+                   description={<T>Signed-in accounts</T>}
+@@ -313,7 +313,7 @@ function SandboxSetupList({
+ }) {
+   const quotaHint = useQuotaHint();
+   return (
+-    <SettingsSection title={<T>Connected sandbox providers</T>} hideTitle>
++    <SettingsSection title={<T>Connected sandbox providers</T>} hideTitle variant="plain">
+       {accounts.map((account) => (
+         <SettingsRow
+           key={account.id}
+@@ -430,7 +430,7 @@ function SetupSnapshots({
+           </T>
+         </p>
+       ) : (
+-        <SettingsSection title={<T>Runtime snapshots</T>} hideTitle>
++        <SettingsSection title={<T>Runtime snapshots</T>} hideTitle variant="plain">
+           {insta.map((account) => {
+             const row = rows.find((snapshot) => snapshot.accountId === account.id);
+             return (
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 3315744686..15ac4bb12a 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -663,10 +663,7 @@ export function NightshiftSessions() {
+                     onClick={() => state.select(item.id)}
+                   >
+                     <SessionStatus status={item.status} />
+-                    <span className="min-w-0 flex-1 truncate">
+-                      {item.spec.name}
+-                      <span className="text-muted-foreground/70"> · {repositoryName(item.spec.repo)}</span>
+-                    </span>
++                    <span className="min-w-0 flex-1 truncate">{item.spec.name}</span>
+                   </SidebarMenuButton>
+                 )}
+                 <div className="shrink-0 pointer-fine:opacity-0 group-hover/session-row:opacity-100 focus-within:opacity-100 has-data-popup-open:opacity-100">
+@@ -856,14 +853,12 @@ export function NightshiftHome() {
+   return (
+     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+-        <Empty size="hero" className="flex-1">
+-          <div className="w-full max-w-3xl px-6 py-12">
+-            <EmptyHeader className="max-w-none">
+-              <EmptyTitle>
+-                <T>What should we build?</T>
+-              </EmptyTitle>
+-            </EmptyHeader>
+-            <div className="mt-8 text-left">
++        <div className="my-auto w-full px-6 py-12">
++          <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
++            <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
++              <T>What should we build?</T>
++            </h1>
++            <div className="mt-8 w-full max-w-(--chat-content-max-width)">
+               <SessionComposer
+                 sizes={state.registry.sizes}
+                 sandboxAccounts={state.pool.accounts}
+@@ -878,7 +873,7 @@ export function NightshiftHome() {
+               </p>
+             ) : null}
+           </div>
+-        </Empty>
++        </div>
+       </div>
+     </SidebarInset>
+   );
+-- 
+2.53.0
+

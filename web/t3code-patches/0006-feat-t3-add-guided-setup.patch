@@ -1,5 +1,33 @@
+From 7ba6b52ef08bee1339163aad67c40a1f0e2f937b Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:14:06 +0000
+Subject: [PATCH 06/16] feat(t3): add guided setup
+
+---
+ apps/web/src/i18n/translations/de.json        |  64 ++-
+ apps/web/src/i18n/translations/en.json        |  64 ++-
+ apps/web/src/i18n/translations/es.json        |  64 ++-
+ apps/web/src/i18n/translations/fr.json        |  64 ++-
+ apps/web/src/i18n/translations/ja.json        |  64 ++-
+ apps/web/src/i18n/translations/ko.json        |  64 ++-
+ apps/web/src/i18n/translations/pl.json        |  64 ++-
+ apps/web/src/i18n/translations/pt-BR.json     |  64 ++-
+ apps/web/src/i18n/translations/ru.json        |  64 ++-
+ apps/web/src/i18n/translations/sv.json        |  64 ++-
+ apps/web/src/i18n/translations/zh.json        |  64 ++-
+ apps/web/src/nightshift/AccountIdentity.tsx   |  11 +
+ apps/web/src/nightshift/SessionComposer.tsx   |   3 +-
+ apps/web/src/nightshift/SetupAiAccounts.tsx   | 229 ++++++++
+ apps/web/src/nightshift/WorkspacePool.tsx     |  23 +-
+ apps/web/src/nightshift/WorkspaceSettings.tsx |  19 +-
+ apps/web/src/nightshift/WorkspaceSetup.tsx    | 493 ++++++++++++++++++
+ apps/web/src/nightshift/Workspaces.tsx        |  16 +-
+ 18 files changed, 1469 insertions(+), 29 deletions(-)
+ create mode 100644 apps/web/src/nightshift/SetupAiAccounts.tsx
+ create mode 100644 apps/web/src/nightshift/WorkspaceSetup.tsx
+
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 57dfb160..6d8ca3b6 100644
+index 57dfb16069..6d8ca3b63f 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -23896,5 +23896,67 @@
@@ -72,7 +100,7 @@ index 57dfb160..6d8ca3b6 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 5b949ca4..88b299f9 100644
+index 5b949ca448..88b299f97c 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -23531,5 +23531,67 @@
@@ -145,7 +173,7 @@ index 5b949ca4..88b299f9 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index e51da692..30d2274a 100644
+index e51da6929f..30d2274a9f 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -23833,5 +23833,67 @@
@@ -218,7 +246,7 @@ index e51da692..30d2274a 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 6853581e..657b811e 100644
+index 6853581e67..657b811e5d 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -23941,5 +23941,67 @@
@@ -291,7 +319,7 @@ index 6853581e..657b811e 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index d1eddd8c..c9aaaeff 100644
+index d1eddd8cf6..c9aaaeff01 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -22773,5 +22773,67 @@
@@ -364,7 +392,7 @@ index d1eddd8c..c9aaaeff 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index d6e1b81d..fa0408b0 100644
+index d6e1b81daa..fa0408b070 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -22607,5 +22607,67 @@
@@ -437,7 +465,7 @@ index d6e1b81d..fa0408b0 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 9e65c02f..82e5184f 100644
+index 9e65c02f35..82e5184ff1 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -25526,5 +25526,67 @@
@@ -510,7 +538,7 @@ index 9e65c02f..82e5184f 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 841a8b2d..59eabe27 100644
+index 841a8b2d7b..59eabe27b8 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -23842,5 +23842,67 @@
@@ -583,7 +611,7 @@ index 841a8b2d..59eabe27 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index ceb82d60..9bbb80ad 100644
+index ceb82d608e..9bbb80ad38 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -25366,5 +25366,67 @@
@@ -656,7 +684,7 @@ index ceb82d60..9bbb80ad 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 753b1321..b03fa864 100644
+index 753b1321b0..b03fa86496 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -23670,5 +23670,67 @@
@@ -729,7 +757,7 @@ index 753b1321..b03fa864 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 3c2cbf46..09953761 100644
+index 3c2cbf46c2..0995376192 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -22231,5 +22231,67 @@
@@ -802,13 +830,13 @@ index 3c2cbf46..09953761 100644
 +  "905544cf6280d92c": "AI provider"
  }
 diff --git a/apps/web/src/nightshift/AccountIdentity.tsx b/apps/web/src/nightshift/AccountIdentity.tsx
-index db4c5ed8..77df5aa4 100644
+index db4c5ed870..77df5aa448 100644
 --- a/apps/web/src/nightshift/AccountIdentity.tsx
 +++ b/apps/web/src/nightshift/AccountIdentity.tsx
 @@ -27,6 +27,17 @@ export function SandboxProviderIcon({ provider }: { provider: string }) {
    return <ServerIcon aria-hidden />;
  }
-
+ 
 +export function SandboxAccountTitle({ provider, name }: { provider: string; name: string }) {
 +  return (
 +    <span className="inline-flex min-w-0 items-center gap-2">
@@ -824,7 +852,7 @@ index db4c5ed8..77df5aa4 100644
    const [local, host] = (account.email ?? "").split("@");
    if (account.label && !account.label.includes("@")) return account.label;
 diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
-index b703f658..14d7def3 100644
+index b703f658cf..14d7def327 100644
 --- a/apps/web/src/nightshift/SessionComposer.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.tsx
 @@ -47,7 +47,7 @@ import {
@@ -833,7 +861,7 @@ index b703f658..14d7def3 100644
  } from "./AccountIdentity";
 -import { type AiPoolAccount, type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
 +import { type AiPoolAccount, type SandboxPoolAccount, useQuotaHint } from "./WorkspacePool";
-
+ 
  export interface SandboxSize {
    readonly name: string;
 @@ -245,6 +245,7 @@ export function SessionComposer({
@@ -846,7 +874,7 @@ index b703f658..14d7def3 100644
    const formRef = useRef<HTMLFormElement>(null);
 diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
 new file mode 100644
-index 00000000..0a5b7449
+index 0000000000..0a5b744975
 --- /dev/null
 +++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
 @@ -0,0 +1,229 @@
@@ -1080,18 +1108,18 @@ index 00000000..0a5b7449
 +  );
 +}
 diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/WorkspacePool.tsx
-index 666380d5..cf518647 100644
+index 666380d51a..cf5186470f 100644
 --- a/apps/web/src/nightshift/WorkspacePool.tsx
 +++ b/apps/web/src/nightshift/WorkspacePool.tsx
 @@ -1,3 +1,4 @@
 +import { part, plural, useGT } from "gt-react";
  import { useEffect, useState } from "react";
  import { useStableCallback } from "../hooks/useStableCallback";
-
+ 
 @@ -63,11 +64,23 @@ export async function nightshiftAPI<A>(
-
+ 
  export const sandboxPath = "sandbox-provider-accounts";
-
+ 
 -export function quotaHint(account: SandboxPoolAccount): string | undefined {
 -  const meter = account.usage?.meters.find((item) => item.limit !== undefined);
 -  return meter?.limit === undefined
@@ -1115,10 +1143,10 @@ index 666380d5..cf518647 100644
 +    return gt`${{ count }} ${{ meter: meter.name }} remaining`;
 +  };
  }
-
+ 
  export function useWorkspacePool(bearer: string) {
 diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
-index 8bc0a56d..e859a74c 100644
+index 8bc0a56d66..e859a74c3e 100644
 --- a/apps/web/src/nightshift/WorkspaceSettings.tsx
 +++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
 @@ -29,6 +29,7 @@ import {
@@ -1132,7 +1160,7 @@ index 8bc0a56d..e859a74c 100644
 @@ -61,12 +62,14 @@ function UsageBar({ name, used, limit }: { name: string; used: number; limit: nu
    );
  }
-
+ 
 -function ConnectSandbox({
 +export function ConnectSandbox({
    bearer,
@@ -1175,7 +1203,7 @@ index 8bc0a56d..e859a74c 100644
                  local
 diff --git a/apps/web/src/nightshift/WorkspaceSetup.tsx b/apps/web/src/nightshift/WorkspaceSetup.tsx
 new file mode 100644
-index 00000000..430d8a51
+index 0000000000..430d8a510b
 --- /dev/null
 +++ b/apps/web/src/nightshift/WorkspaceSetup.tsx
 @@ -0,0 +1,493 @@
@@ -1673,7 +1701,7 @@ index 00000000..430d8a51
 +  );
 +}
 diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
-index 1ebacccb..0ebf3c7b 100644
+index 1ebacccb36..0ebf3c7b16 100644
 --- a/apps/web/src/nightshift/Workspaces.tsx
 +++ b/apps/web/src/nightshift/Workspaces.tsx
 @@ -82,6 +82,7 @@ import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
@@ -1682,7 +1710,7 @@ index 1ebacccb..0ebf3c7b 100644
  import { nightshiftAPI, useWorkspacePool } from "./WorkspacePool";
 +import { NightshiftSetup, SetupSettingsRow } from "./WorkspaceSetup";
  import { WorkspaceSettings } from "./WorkspaceSettings";
-
+ 
  interface Workspace {
 @@ -496,7 +497,14 @@ const WorkspaceContext = createContext<ReturnType<typeof useController> | null>(
  export function NightshiftSettingsSections() {
@@ -1699,7 +1727,7 @@ index 1ebacccb..0ebf3c7b 100644
 +    </>
    ) : null;
  }
-
+ 
 @@ -529,7 +537,11 @@ function ConnectedWorkspaces({ children }: { readonly children: ReactNode }) {
    );
    return (
@@ -1713,3 +1741,6 @@ index 1ebacccb..0ebf3c7b 100644
      </WorkspaceContext.Provider>
    );
  }
+-- 
+2.53.0
+

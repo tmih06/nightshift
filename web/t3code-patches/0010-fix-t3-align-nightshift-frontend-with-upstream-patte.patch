@@ -1,0 +1,1510 @@
+From cfa5b46bec8888c29368179738484fba60a07f7d Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 12:07:01 +0000
+Subject: [PATCH 10/16] fix(t3): align nightshift frontend with upstream
+ patterns
+
+---
+ apps/web/src/components/chat/ModelListRow.tsx |  46 +--
+ .../components/chat/ModelPickerContent.tsx    |  23 +-
+ .../components/settings/SettingsPanels.tsx    |   2 +-
+ apps/web/src/nightshift/AccountIdentity.tsx   |  41 +--
+ apps/web/src/nightshift/SessionComposer.tsx   | 108 ++-----
+ apps/web/src/nightshift/SetupAiAccounts.tsx   |  58 ++--
+ apps/web/src/nightshift/WorkspaceSettings.tsx | 290 +++++++++---------
+ apps/web/src/nightshift/WorkspaceSetup.tsx    |  71 ++---
+ apps/web/src/nightshift/Workspaces.tsx        | 274 ++++++++++-------
+ apps/web/src/nightshift/mode.ts               |  12 +-
+ .../{WorkspacePool.tsx => workspacePool.ts}   |   0
+ 11 files changed, 459 insertions(+), 466 deletions(-)
+ rename apps/web/src/nightshift/{WorkspacePool.tsx => workspacePool.ts} (100%)
+
+diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
+index 2e602ddcf1..b73b343097 100644
+--- a/apps/web/src/components/chat/ModelListRow.tsx
++++ b/apps/web/src/components/chat/ModelListRow.tsx
+@@ -1,6 +1,6 @@
+ import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+ import { T, useGT } from "gt-react";
+-import { memo, type ReactNode } from "react";
++import { memo } from "react";
+ import { CheckIcon, StarIcon } from "lucide-react";
+ import { getDisplayModelName } from "./providerIconUtils";
+ import { ComboboxItem } from "../ui/combobox";
+@@ -12,32 +12,6 @@ import { modelPickerModelKey } from "./modelPickerKeys";
+ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ 
+-export function ModelPickerRowLabel({
+-  name,
+-  selected,
+-  children,
+-}: {
+-  name: ReactNode;
+-  selected: boolean;
+-  children?: ReactNode;
+-}) {
+-  return (
+-    <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
+-      <div
+-        className="min-w-0 truncate text-sm font-normal leading-snug"
+-        onPointerEnter={(event) => {
+-          const label = event.currentTarget;
+-          label.title = label.scrollWidth > label.clientWidth ? label.innerText : "";
+-        }}
+-      >
+-        {name}
+-      </div>
+-      {selected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+-      {children}
+-    </div>
+-  );
+-}
+-
+ export const ModelListRow = memo(function ModelListRow(props: {
+   index: number;
+   slug: string;
+@@ -96,8 +70,20 @@ export const ModelListRow = memo(function ModelListRow(props: {
+         iconClassName="size-4"
+         indicatorBackground="var(--popover)"
+       />
+-      <ModelPickerRowLabel name={getDisplayModelName(model)} selected={props.isSelected}>
+-        <span className="sr-only">, {props.providerDisplayName}</span>
++      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
++        <div
++          className="min-w-0 truncate text-sm font-normal leading-snug"
++          // Names the row in full on hover only when it is cut off.
++          onPointerEnter={(event) => {
++            const name = event.currentTarget;
++            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
++          }}
++        >
++          {getDisplayModelName(model)}
++          {/* The logo is decorative, so name the provider for screen readers. */}
++          <span className="sr-only">, {props.providerDisplayName}</span>
++        </div>
++        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+         {props.subProvider ? (
+           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+             {props.subProvider}
+@@ -116,7 +102,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
+             <T context="badge on a model that cannot be selected">Unavailable</T>
+           </Badge>
+         ) : null}
+-      </ModelPickerRowLabel>
++      </div>
+ 
+       <div className="flex shrink-0 items-center gap-1.5">
+         <SharedTooltipTrigger
+diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
+index 03ba561fb5..47709ea80a 100644
+--- a/apps/web/src/components/chat/ModelPickerContent.tsx
++++ b/apps/web/src/components/chat/ModelPickerContent.tsx
+@@ -1058,7 +1058,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+             }
+           }}
+         >
+-          <ModelPickerListPane className={showSidebar ? "border-l border-border/70" : undefined}>
++          <div
++            className={cn(
++              "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
++              showSidebar && "border-l border-border/70",
++            )}
++          >
+             <ComboboxSearchInput
+               ref={searchInputRef}
+               placeholder={gt`Search models...`}
+@@ -1269,23 +1274,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+               onOpenProviderSetup={onOpenProviderSetup}
+             />
+             {props.listFooter}
+-          </ModelPickerListPane>
++          </div>
+         </Combobox>
+       </div>
+     </TooltipProvider>
+   );
+ });
+-
+-export function ModelPickerListPane({
+-  children,
+-  className,
+-}: {
+-  children: ReactNode;
+-  className?: string | undefined;
+-}) {
+-  return (
+-    <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40", className)}>
+-      {children}
+-    </div>
+-  );
+-}
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index 142dacea88..c7fbf1fc5b 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -873,7 +873,6 @@ export function GeneralSettingsPanel({ children }: { children?: React.ReactNode
+ 
+   return (
+     <SettingsPageContainer>
+-      {children}
+       <SettingsSection id="notifications" title={gt`Notifications`}>
+         <NotificationSettings />
+         <SettingsRow
+@@ -1273,6 +1272,7 @@ export function GeneralSettingsPanel({ children }: { children?: React.ReactNode
+           }
+         />
+       </SettingsSection>
++      {children}
+     </SettingsPageContainer>
+   );
+ }
+diff --git a/apps/web/src/nightshift/AccountIdentity.tsx b/apps/web/src/nightshift/AccountIdentity.tsx
+index 77df5aa448..3abfe7ca7f 100644
+--- a/apps/web/src/nightshift/AccountIdentity.tsx
++++ b/apps/web/src/nightshift/AccountIdentity.tsx
+@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
+ import { BoxIcon, GithubIcon, ServerIcon } from "lucide-react";
+ import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
+ import { Badge } from "../components/ui/badge";
+-import type { AiPoolAccount } from "./WorkspacePool";
++import type { AiPoolAccount } from "./workspacePool";
+ 
+ export function useSandboxProviderName() {
+   const gt = useGT();
+@@ -22,26 +22,38 @@ export function useSandboxProviderName() {
+ }
+ 
+ export function SandboxProviderIcon({ provider }: { provider: string }) {
+-  if (provider === "github-codespaces") return <GithubIcon aria-hidden />;
+-  if (provider === "instabox") return <BoxIcon aria-hidden />;
+-  return <ServerIcon aria-hidden />;
++  const Icon =
++    provider === "github-codespaces" ? GithubIcon : provider === "instabox" ? BoxIcon : ServerIcon;
++  return (
++    <span className="inline-flex shrink-0 [&_svg]:size-4">
++      <Icon aria-hidden />
++    </span>
++  );
+ }
+ 
+ export function SandboxAccountTitle({ provider, name }: { provider: string; name: string }) {
+   return (
+     <span className="inline-flex min-w-0 items-center gap-2">
+-      <span className="shrink-0 [&_svg]:size-4">
+-        <SandboxProviderIcon provider={provider} />
+-      </span>
++      <SandboxProviderIcon provider={provider} />
+       <span className="truncate">{name}</span>
+     </span>
+   );
+ }
+ 
+ export function aiAccountLabel(account: AiPoolAccount) {
+-  const [local, host] = (account.email ?? "").split("@");
+   if (account.label && !account.label.includes("@")) return account.label;
+-  return local && host ? `${Array.from(local)[0]}…@${host}` : account.name;
++  return account.email ?? account.name;
++}
++
++const AI_PROVIDER_NAMES: Record<string, string> = {
++  codex: "Codex",
++  claude: "Claude",
++  antigravity: "Antigravity",
++  devin: "Devin",
++};
++
++export function aiProviderName(provider: string) {
++  return AI_PROVIDER_NAMES[provider] ?? "AI";
+ }
+ 
+ export function useAiAccountStatus() {
+@@ -102,21 +114,14 @@ export function AccountStatusDot({
+ }
+ 
+ export function AiProviderIcon({ provider }: { provider: string }) {
+-  const names: Record<string, string> = {
+-    codex: "Codex",
+-    claude: "Claude",
+-    antigravity: "Antigravity",
+-    devin: "Devin",
+-  };
+-  const name = names[provider] ?? "AI";
++  const name = aiProviderName(provider);
+   return (
+-    <span className="inline-flex shrink-0 items-center gap-2">
++    <span className="inline-flex shrink-0 items-center">
+       <ProviderInstanceIcon
+         driverKind={ProviderDriverKind.make(provider === "claude" ? "claudeAgent" : provider)}
+         displayName={name}
+         size="compact"
+       />
+-      {name}
+     </span>
+   );
+ }
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index 14d7def327..03b59e91d9 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -23,16 +23,7 @@ import {
+ } from "../components/chat/ComposerControl";
+ import { ComposerPrimaryActions } from "../components/chat/ComposerPrimaryActions";
+ import { ComposerSurface, composerMainSurfaceClassName } from "../components/chat/ComposerSurface";
+-import { ModelPickerRowLabel } from "../components/chat/ModelListRow";
+-import { ModelPickerListPane } from "../components/chat/ModelPickerContent";
+ import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
+-import {
+-  Combobox,
+-  ComboboxEmpty,
+-  ComboboxItem,
+-  ComboboxList,
+-  ComboboxSearchInput,
+-} from "../components/ui/combobox";
+ import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
+ import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+ import { Select, SelectItem, SelectPopup } from "../components/ui/select";
+@@ -47,7 +38,7 @@ import {
+   useAiAccountStatus,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
+-import { type AiPoolAccount, type SandboxPoolAccount, useQuotaHint } from "./WorkspacePool";
++import { type AiPoolAccount, type SandboxPoolAccount, useQuotaHint } from "./workspacePool";
+ 
+ export interface SandboxSize {
+   readonly name: string;
+@@ -80,7 +71,7 @@ function Picker({
+   readonly choices: readonly {
+     readonly value: string;
+     readonly label: string;
+-    readonly detail: string;
++    readonly detail?: string;
+     readonly icon?: ReactNode;
+   }[];
+ }) {
+@@ -100,9 +91,11 @@ function Picker({
+               {choice.icon}
+               <span className="min-w-0">
+                 <span className="block truncate">{choice.label}</span>
+-                <span className="block truncate text-xs text-muted-foreground">
+-                  {choice.detail}
+-                </span>
++                {choice.detail ? (
++                  <span className="block truncate text-xs text-muted-foreground">
++                    {choice.detail}
++                  </span>
++                ) : null}
+               </span>
+             </span>
+           </SelectItem>
+@@ -123,9 +116,7 @@ function AccountPicker({
+ }) {
+   const gt = useGT();
+   const statusFor = useAiAccountStatus();
+-  const [open, setOpen] = useState(false);
+-  const inputRef = useRef<HTMLInputElement>(null);
+-  const choices: { value: string; label: string; detail: string; icon?: ReactNode }[] = [
++  const choices = [
+     { value: "auto", label: gt`Auto`, detail: gt`Nightshift picks an available account` },
+     ...accounts.map((account) => {
+       const status = statusFor(account);
+@@ -138,65 +129,13 @@ function AccountPicker({
+     }),
+   ];
+   return (
+-    <Popover open={open} onOpenChange={setOpen}>
+-      <PopoverTrigger
+-        render={
+-          <ComposerControl size="xs" className="min-w-0 shrink" aria-label={gt`AI account`} />
+-        }
+-      >
+-        <ComposerControlIcon icon={UserRoundIcon} />
+-        <span className="min-w-0 truncate" data-composer-control-label>
+-          {choices.find((choice) => choice.value === value)?.label ?? gt`Auto`}
+-        </span>
+-        <ChevronDownIcon data-composer-control-chevron aria-hidden="true" />
+-      </PopoverTrigger>
+-      <PopoverPopup
+-        aria-label={gt`Choose AI account`}
+-        initialFocus={inputRef}
+-        side="top"
+-        align="start"
+-        className="before:hidden"
+-        padding="none"
+-        touchBackdrop
+-      >
+-        <Combobox
+-          inline
+-          items={choices}
+-          itemToStringLabel={(item) => item.label}
+-          itemToStringValue={(item) => item.value}
+-          isItemEqualToValue={(a, b) => a.value === b.value}
+-          value={choices.find((choice) => choice.value === value) ?? null}
+-          onValueChange={(choice) => {
+-            if (!choice) return;
+-            onChange(choice.value);
+-            setOpen(false);
+-          }}
+-        >
+-          <ModelPickerListPane className="w-screen max-w-90">
+-            <ComboboxSearchInput ref={inputRef} placeholder={gt`Search accounts...`} />
+-            <ComboboxEmpty>{gt`No matching accounts`}</ComboboxEmpty>
+-            <ComboboxList scrollAreaClassName="max-h-64">
+-              {(choice: (typeof choices)[number], index: number) => (
+-                <ComboboxItem
+-                  key={choice.value}
+-                  value={choice}
+-                  index={index}
+-                  hideIndicator
+-                  selectedFill={false}
+-                >
+-                  {choice.icon ?? <UserRoundIcon aria-hidden />}
+-                  <ModelPickerRowLabel name={choice.label} selected={choice.value === value}>
+-                    <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+-                      {choice.detail}
+-                    </span>
+-                  </ModelPickerRowLabel>
+-                </ComboboxItem>
+-              )}
+-            </ComboboxList>
+-          </ModelPickerListPane>
+-        </Combobox>
+-      </PopoverPopup>
+-    </Popover>
++    <Picker
++      label={gt`AI account`}
++      icon={<ComposerControlIcon icon={UserRoundIcon} />}
++      value={value}
++      onChange={onChange}
++      choices={choices}
++    />
+   );
+ }
+ 
+@@ -390,12 +329,10 @@ export function SessionComposer({
+                     {
+                       value: defaultModel,
+                       label: gt`OpenCode · Ember 1.1 Free`,
+-                      detail: gt`Agent and model`,
+                     },
+                     {
+                       value: codexModel,
+                       label: gt`Codex · GPT-6 Luna`,
+-                      detail: gt`Agent and model`,
+                     },
+                   ]}
+                 />
+@@ -414,19 +351,12 @@ export function SessionComposer({
+                   />
+                 )}
+                 <Picker
+-                  label={gt`Sandbox`}
++                  label={gt`Sandbox provider`}
+                   icon={<ServerIcon aria-hidden="true" />}
+                   value={sandboxAccountId ?? "auto"}
+-                  onChange={(value) => {
+-                    const next = { ...preferences, sandboxAccountId: value };
+-                    setPreferences(next);
+-                    writeLocalStorageValue(
+-                      preferencesKey,
+-                      next,
+-                      defaultPreferences,
+-                      preferencesSchema,
+-                    );
+-                  }}
++                  onChange={(value) =>
++                    savePreferences({ ...preferences, sandboxAccountId: value })
++                  }
+                   choices={[
+                     { value: "auto", label: gt`Auto`, detail: gt`Choose eligible capacity` },
+                     ...sandboxAccounts.map((account) => ({
+diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
+index 0a5b744975..866510917c 100644
+--- a/apps/web/src/nightshift/SetupAiAccounts.tsx
++++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
+@@ -11,8 +11,8 @@ import {
+   SelectTrigger,
+   SelectValue,
+ } from "../components/ui/select";
+-import { AiProviderIcon, aiAccountLabel } from "./AccountIdentity";
+-import { nightshiftAPI, type AiPoolAccount } from "./WorkspacePool";
++import { AiAccountStatus, AiProviderIcon, aiAccountLabel, aiProviderName } from "./AccountIdentity";
++import { nightshiftAPI, type AiPoolAccount } from "./workspacePool";
+ 
+ interface Method {
+   readonly id: string;
+@@ -52,7 +52,7 @@ export function SetupAiAccounts({
+   const [methodId, setMethodId] = useState("");
+   const [login, setLogin] = useState<Login>();
+   const [busy, setBusy] = useState(false);
+-  const [message, setMessage] = useState("");
++  const [message, setMessage] = useState<{ readonly tone: "error" | "status"; readonly text: string } | null>(null);
+   const provider = providers.find((row) => row.id === providerId) ?? providers[0];
+   const method = provider?.methods?.find((row) => row.id === methodId) ?? provider?.methods?.[0];
+ 
+@@ -75,7 +75,7 @@ export function SetupAiAccounts({
+   async function start() {
+     if (!provider || !method) return;
+     setBusy(true);
+-    setMessage("");
++    setMessage(null);
+     try {
+       setLogin(
+         await nightshiftAPI<Login>(bearer, loginPath, "POST", {
+@@ -84,7 +84,7 @@ export function SetupAiAccounts({
+         }),
+       );
+     } catch {
+-      setMessage(gt`Could not start sign-in. Try again.`);
++      setMessage({ tone: "error", text: gt`Could not start sign-in. Try again.` });
+     }
+     setBusy(false);
+   }
+@@ -94,7 +94,7 @@ export function SetupAiAccounts({
+     if (!login) return;
+     const input = new FormData(event.currentTarget).get("input")?.toString();
+     setBusy(true);
+-    setMessage("");
++    setMessage(null);
+     try {
+       const result = await nightshiftAPI<{ done: boolean }>(
+         bearer,
+@@ -106,10 +106,10 @@ export function SetupAiAccounts({
+         setLogin(undefined);
+         await refresh();
+       } else {
+-        setMessage(gt`Sign-in is still waiting for approval.`);
++        setMessage({ tone: "status", text: gt`Sign-in is still waiting for approval.` });
+       }
+     } catch {
+-      setMessage(gt`Could not finish sign-in. Check your input or try again.`);
++      setMessage({ tone: "error", text: gt`Could not finish sign-in. Check your input or try again.` });
+     }
+     setBusy(false);
+   }
+@@ -117,7 +117,7 @@ export function SetupAiAccounts({
+   async function cancel() {
+     if (!login) return;
+     setLogin(undefined);
+-    setMessage("");
++    setMessage(null);
+     await nightshiftAPI(
+       bearer,
+       `${loginPath}/${encodeURIComponent(login.id)}?provider=${encodeURIComponent(login.provider)}`,
+@@ -130,9 +130,14 @@ export function SetupAiAccounts({
+       {accounts.map((account) => (
+         <SettingsRow
+           key={account.name}
+-          title={aiAccountLabel(account)}
+-          description={<T>Signed in</T>}
+-          status={<AiProviderIcon provider={account.provider} />}
++          title={
++            <span className="inline-flex min-w-0 items-center gap-2">
++              <AiProviderIcon provider={account.provider} />
++              <span className="truncate">{aiAccountLabel(account)}</span>
++            </span>
++          }
++          description={aiProviderName(account.provider)}
++          status={<AiAccountStatus account={account} />}
+         />
+       ))}
+       {login ? (
+@@ -141,11 +146,21 @@ export function SetupAiAccounts({
+             <p className="text-sm text-muted-foreground">{login.method.hint}</p>
+           )}
+           {login.url && (
+-            <a href={login.url} target="_blank" rel="noreferrer" className="text-sm underline">
+-              <T>Open sign-in page</T>
+-            </a>
++            <div>
++              <Button
++                variant="outline"
++                size="sm"
++                render={<a href={login.url} target="_blank" rel="noreferrer" />}
++              >
++                <T>Open sign-in page</T>
++              </Button>
++            </div>
++          )}
++          {login.userCode && (
++            <code className="w-fit rounded-md border bg-background px-2.5 py-1 font-mono text-lg font-medium tracking-widest select-all">
++              {login.userCode}
++            </code>
+           )}
+-          {login.userCode && <code className="text-sm">{login.userCode}</code>}
+           {login.method.kind !== "device" && (
+             <div className="grid gap-2">
+               <Label htmlFor="setup-login-input">
+@@ -220,8 +235,15 @@ export function SetupAiAccounts({
+         </p>
+       )}
+       {message && (
+-        <p role="status" className="text-sm text-muted-foreground">
+-          {message}
++        <p
++          role={message.tone === "error" ? "alert" : "status"}
++          className={
++            message.tone === "error"
++              ? "text-sm text-destructive-foreground"
++              : "text-sm text-muted-foreground"
++          }
++        >
++          {message.text}
+         </p>
+       )}
+     </div>
+diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
+index e859a74c3e..bbb0f7a0b7 100644
+--- a/apps/web/src/nightshift/WorkspaceSettings.tsx
++++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
+@@ -1,5 +1,5 @@
+ import { T, useGT } from "gt-react";
+-import { PlusIcon, ServerIcon, UserRoundIcon } from "lucide-react";
++import { PlusIcon } from "lucide-react";
+ import { useState, type FormEvent } from "react";
+ import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+ import { Badge } from "../components/ui/badge";
+@@ -10,17 +10,11 @@ import {
+   DialogDescription,
+   DialogFooter,
+   DialogHeader,
++  DialogPanel,
+   DialogPopup,
+   DialogTitle,
+   DialogTrigger,
+ } from "../components/ui/dialog";
+-import {
+-  Empty,
+-  EmptyDescription,
+-  EmptyHeader,
+-  EmptyMedia,
+-  EmptyTitle,
+-} from "../components/ui/empty";
+ import { Input } from "../components/ui/input";
+ import { Label } from "../components/ui/label";
+ import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
+@@ -31,9 +25,10 @@ import {
+   SandboxProviderIcon,
+   SandboxAccountTitle,
+   aiAccountLabel,
++  aiProviderName,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
+-import { nightshiftAPI, sandboxPath, type useWorkspacePool } from "./WorkspacePool";
++import { nightshiftAPI, sandboxPath, type useWorkspacePool } from "./workspacePool";
+ 
+ interface PoolSession {
+   readonly sandboxAccountId?: string;
+@@ -51,8 +46,10 @@ function UsageBar({ name, used, limit }: { name: string; used: number; limit: nu
+     <div
+       role="progressbar"
+       aria-label={name}
++      aria-valuemin={0}
++      aria-valuemax={100}
+       aria-valuenow={Math.round(percent)}
+-      className="mt-1 h-1 max-w-48 overflow-hidden rounded-full bg-muted forced-colors:border"
++      className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted forced-colors:border"
+     >
+       <div
+         className="h-full bg-primary forced-colors:bg-[Highlight]"
+@@ -143,84 +140,98 @@ export function ConnectSandbox({
+             <T>Add a provider account to use its sandboxes in Nightshift.</T>
+           </DialogDescription>
+         </DialogHeader>
+-        <form className="space-y-4" noValidate onSubmit={connect}>
+-          <div className="space-y-2">
+-            <Label htmlFor="nightshift-sandbox-provider">
+-              <T>Provider</T>
+-            </Label>
+-            <Select
+-              value={provider}
+-              onValueChange={(value) => {
+-                if (value) setProvider(value);
+-              }}
+-            >
+-              <SelectTrigger
+-                id="nightshift-sandbox-provider"
+-                icon={<SandboxProviderIcon provider={provider} />}
+-              >
+-                {providerName(provider)}
+-              </SelectTrigger>
+-              <SelectPopup>
+-                {connectedProviders.map((kind) => (
+-                  <SelectItem key={kind} value={kind}>
+-                    <SandboxProviderIcon provider={kind} />
+-                    {providerName(kind)}
+-                  </SelectItem>
+-                ))}
+-              </SelectPopup>
+-            </Select>
+-          </div>
+-          <div className="space-y-2">
+-            <Label htmlFor="nightshift-account-name">
+-              <T>Account name</T>
+-            </Label>
+-            <Input
+-              id="nightshift-account-name"
+-              name="name"
+-              required
+-              aria-invalid={error?.field === "name"}
+-              aria-describedby={error?.field === "name" ? "nightshift-account-error" : undefined}
+-            />
+-            {error?.field === "name" ? (
+-              <p
+-                id="nightshift-account-error"
+-                role="alert"
+-                className="text-sm text-destructive-foreground"
+-              >
+-                {error.message}
+-              </p>
+-            ) : null}
+-          </div>
+-          <div className="space-y-2">
+-            <Label htmlFor="nightshift-account-token">
+-              <T>Provider token</T>
+-            </Label>
+-            <Input
+-              id="nightshift-account-token"
+-              name="credential"
+-              type="password"
+-              autoComplete="off"
+-              required
+-              aria-invalid={error?.field === "credential"}
+-              aria-describedby={
+-                error?.field === "credential" ? "nightshift-token-error" : undefined
+-              }
+-            />
+-            {error?.field === "credential" ? (
+-              <p
+-                id="nightshift-token-error"
+-                role="alert"
+-                className="text-sm text-destructive-foreground"
+-              >
+-                {error.message}
+-              </p>
+-            ) : null}
+-          </div>
+-          <SettingsRow
+-            title={gt`Allow paid launches`}
+-            description={gt`Only applies when you choose this provider explicitly.`}
+-            control={<Switch checked={paid} onCheckedChange={setPaid} />}
+-          />
++        <form noValidate onSubmit={connect}>
++          <DialogPanel>
++            <div className="grid gap-4">
++              <div className="grid gap-2">
++                <Label htmlFor="nightshift-sandbox-provider">
++                  <T>Provider</T>
++                </Label>
++                <Select
++                  value={provider}
++                  onValueChange={(value) => {
++                    if (value) setProvider(value);
++                  }}
++                >
++                  <SelectTrigger
++                    id="nightshift-sandbox-provider"
++                    icon={<SandboxProviderIcon provider={provider} />}
++                  >
++                    {providerName(provider)}
++                  </SelectTrigger>
++                  <SelectPopup>
++                    {connectedProviders.map((kind) => (
++                      <SelectItem key={kind} value={kind}>
++                        <SandboxProviderIcon provider={kind} />
++                        {providerName(kind)}
++                      </SelectItem>
++                    ))}
++                  </SelectPopup>
++                </Select>
++              </div>
++              <div className="grid gap-2">
++                <Label htmlFor="nightshift-account-name">
++                  <T>Account name</T>
++                </Label>
++                <Input
++                  id="nightshift-account-name"
++                  name="name"
++                  required
++                  aria-invalid={error?.field === "name"}
++                  aria-describedby={error?.field === "name" ? "nightshift-account-error" : undefined}
++                />
++                {error?.field === "name" ? (
++                  <p
++                    id="nightshift-account-error"
++                    role="alert"
++                    className="text-sm text-destructive-foreground"
++                  >
++                    {error.message}
++                  </p>
++                ) : null}
++              </div>
++              <div className="grid gap-2">
++                <Label htmlFor="nightshift-account-token">
++                  <T>Provider token</T>
++                </Label>
++                <Input
++                  id="nightshift-account-token"
++                  name="credential"
++                  type="password"
++                  autoComplete="off"
++                  required
++                  aria-invalid={error?.field === "credential"}
++                  aria-describedby={
++                    error?.field === "credential" ? "nightshift-token-error" : undefined
++                  }
++                />
++                {error?.field === "credential" ? (
++                  <p
++                    id="nightshift-token-error"
++                    role="alert"
++                    className="text-sm text-destructive-foreground"
++                  >
++                    {error.message}
++                  </p>
++                ) : null}
++              </div>
++              <div className="flex items-center justify-between gap-4">
++                <div className="grid gap-1">
++                  <Label id="nightshift-paid-launches-label">
++                    <T>Allow paid launches</T>
++                  </Label>
++                  <p className="text-xs text-muted-foreground">
++                    <T>Only applies when you choose this provider explicitly.</T>
++                  </p>
++                </div>
++                <Switch
++                  aria-labelledby="nightshift-paid-launches-label"
++                  checked={paid}
++                  onCheckedChange={setPaid}
++                />
++              </div>
++            </div>
++          </DialogPanel>
+           <DialogFooter>
+             <DialogClose render={<Button variant="outline" />}>
+               <T>Cancel</T>
+@@ -282,19 +293,10 @@ export function WorkspaceSettings({
+         ) : null}
+         {pool.sandboxStatus === "ready" &&
+         !pool.accounts.some((account) => account.provider !== "kubernetes") ? (
+-          <Empty size="compact">
+-            <EmptyHeader>
+-              <EmptyMedia variant="icon">
+-                <ServerIcon />
+-              </EmptyMedia>
+-              <EmptyTitle>
+-                <T>No external sandbox providers connected</T>
+-              </EmptyTitle>
+-              <EmptyDescription>
+-                <T>Connect an external provider to add capacity alongside local Kubernetes.</T>
+-              </EmptyDescription>
+-            </EmptyHeader>
+-          </Empty>
++          <SettingsRow
++            title={<T>No external sandbox providers connected</T>}
++            description={<T>Connect an external provider to add capacity alongside local Kubernetes.</T>}
++          />
+         ) : null}
+         {pool.accounts.map((account) => {
+           const active = sessions.filter(
+@@ -347,22 +349,26 @@ export function WorkspaceSettings({
+               }
+             >
+               {account.usage?.meters.length ? (
+-                account.usage.meters.map((meter) => (
+-                  <div
+-                    key={`${meter.name}/${meter.unit}`}
+-                    className="text-xs text-muted-foreground"
+-                  >
+-                    {meter.limit === undefined
+-                      ? `${meter.name}: ${meter.used} ${meter.unit}`
+-                      : `${meter.name}: ${meter.used} / ${meter.limit} ${meter.unit}`}
+-                    {meter.resetAt
+-                      ? gt` · resets ${{ time: new Date(meter.resetAt).toLocaleString() }}`
+-                      : null}
+-                    {meter.limit !== undefined && meter.limit > 0 ? (
+-                      <UsageBar name={meter.name} used={meter.used} limit={meter.limit} />
+-                    ) : null}
+-                  </div>
+-                ))
++                <div className="grid w-full max-w-sm gap-3">
++                  {account.usage.meters.map((meter) => (
++                    <div key={`${meter.name}/${meter.unit}`}>
++                      <div className="flex items-baseline justify-between gap-4 text-xs">
++                        <span className="truncate text-muted-foreground">{meter.name}</span>
++                        <span className="shrink-0 tabular-nums">
++                          {meter.limit === undefined
++                            ? `${meter.used} ${meter.unit}`
++                            : `${meter.used} / ${meter.limit} ${meter.unit}`}
++                          {meter.resetAt
++                            ? gt` · resets ${{ time: new Date(meter.resetAt).toLocaleString() }}`
++                            : null}
++                        </span>
++                      </div>
++                      {meter.limit !== undefined && meter.limit > 0 ? (
++                        <UsageBar name={meter.name} used={meter.used} limit={meter.limit} />
++                      ) : null}
++                    </div>
++                  ))}
++                </div>
+               ) : (
+                 <p className="text-xs text-muted-foreground">
+                   <T>Usage not available for this provider</T>
+@@ -390,16 +396,7 @@ export function WorkspaceSettings({
+         ) : null}
+         {pool.aiStatus === "loading" ? <SettingsRow title={gt`Loading AI accounts…`} /> : null}
+         {pool.aiStatus === "ready" && !pool.aiAccounts.length ? (
+-          <Empty size="compact">
+-            <EmptyHeader>
+-              <EmptyMedia variant="icon">
+-                <UserRoundIcon />
+-              </EmptyMedia>
+-              <EmptyTitle>
+-                <T>No AI accounts connected</T>
+-              </EmptyTitle>
+-            </EmptyHeader>
+-          </Empty>
++          <SettingsRow title={<T>No AI accounts connected</T>} />
+         ) : null}
+         {pool.aiAccounts.map((account) => {
+           const active = sessions.filter(
+@@ -414,7 +411,7 @@ export function WorkspaceSettings({
+                   <span className="truncate">{aiAccountLabel(account)}</span>
+                 </span>
+               }
+-              description={gt`${{ active }} active sessions`}
++              description={gt`${{ provider: aiProviderName(account.provider) }} · ${{ active }} active sessions`}
+               status={<AiAccountStatus account={account} />}
+               control={
+                 account.provider === "codex" ? (
+@@ -445,21 +442,32 @@ export function WorkspaceSettings({
+               }
+             >
+               {account.usage ? (
+-                <p className="text-xs text-muted-foreground">{gt`${{ requests: account.usage.requests }} requests · ${{ limited: account.usage.rateLimited }} rate limited`}</p>
++                <p className="text-xs text-muted-foreground tabular-nums">{gt`${{ requests: account.usage.requests }} requests · ${{ limited: account.usage.rateLimited }} rate limited`}</p>
+               ) : null}
+-              {account.quota?.windows?.map((window) => (
+-                <div key={window.name} className="text-xs text-muted-foreground">
+-                  {gt`${{ name: window.label || window.name }}: ${{ used: Math.round(window.usedPercent) }}% used`}
+-                  {window.resetsAt
+-                    ? gt` · resets ${{ time: new Date(window.resetsAt).toLocaleString() }}`
+-                    : null}
+-                  <UsageBar
+-                    name={window.label || window.name}
+-                    used={window.usedPercent}
+-                    limit={100}
+-                  />
++              {account.quota?.windows?.length ? (
++                <div className="grid w-full max-w-sm gap-3">
++                  {account.quota.windows.map((window) => (
++                    <div key={window.name}>
++                      <div className="flex items-baseline justify-between gap-4 text-xs">
++                        <span className="truncate text-muted-foreground">
++                          {window.label || window.name}
++                        </span>
++                        <span className="shrink-0 tabular-nums">
++                          {gt`${{ used: Math.round(window.usedPercent) }}% used`}
++                          {window.resetsAt
++                            ? gt` · resets ${{ time: new Date(window.resetsAt).toLocaleString() }}`
++                            : null}
++                        </span>
++                      </div>
++                      <UsageBar
++                        name={window.label || window.name}
++                        used={window.usedPercent}
++                        limit={100}
++                      />
++                    </div>
++                  ))}
+                 </div>
+-              ))}
++              ) : null}
+               {error?.id === account.name ? (
+                 <p role="alert" className="text-sm text-destructive-foreground">
+                   {error.message}
+diff --git a/apps/web/src/nightshift/WorkspaceSetup.tsx b/apps/web/src/nightshift/WorkspaceSetup.tsx
+index 430d8a510b..d1f3071893 100644
+--- a/apps/web/src/nightshift/WorkspaceSetup.tsx
++++ b/apps/web/src/nightshift/WorkspaceSetup.tsx
+@@ -1,24 +1,17 @@
+-import { T, Var, useGT } from "gt-react";
++import { T, useGT } from "gt-react";
+ import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+ import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+ import { Badge } from "../components/ui/badge";
+ import { Button } from "../components/ui/button";
+-import {
+-  Dialog,
+-  DialogDescription,
+-  DialogFooter,
+-  DialogHeader,
+-  DialogPanel,
+-  DialogTitle,
+-} from "../components/ui/dialog";
++import { Dialog } from "../components/ui/dialog";
+ import { Input } from "../components/ui/input";
+ import { Label } from "../components/ui/label";
+ import { Spinner } from "../components/ui/spinner";
+-import { WizardPopup } from "../components/ui/wizard";
++import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../components/ui/wizard";
+ import { useStableCallback } from "../hooks/useStableCallback";
+ import { SandboxAccountTitle } from "./AccountIdentity";
+ import { SetupAiAccounts } from "./SetupAiAccounts";
+-import { nightshiftAPI, useQuotaHint, type useWorkspacePool } from "./WorkspacePool";
++import { nightshiftAPI, useQuotaHint, type useWorkspacePool } from "./workspacePool";
+ import { ConnectSandbox } from "./WorkspaceSettings";
+ 
+ interface State {
+@@ -180,15 +173,17 @@ function SetupDialog({
+   return (
+     <Dialog open>
+       <WizardPopup size="wide" showCloseButton={false}>
+-        <DialogHeader>
+-          <DialogDescription>
+-            <T>
+-              Nightshift setup · Step <Var>{step + 1}</Var> of 5
+-            </T>
+-          </DialogDescription>
+-          <DialogTitle>{titles[step]}</DialogTitle>
+-        </DialogHeader>
+-        <DialogPanel>
++        <WizardHeader title={titles[step]}>
++          <WizardSteps
++            steps={titles}
++            currentStep={step}
++            isStepDisabled={() => busy}
++            onStepChange={(index) => {
++              if (index < step) move(index);
++            }}
++          />
++        </WizardHeader>
++        <WizardPanel>
+           {step === 0 && (
+             <>
+               <p className="text-sm text-muted-foreground">
+@@ -260,24 +255,26 @@ function SetupDialog({
+               </p>
+             </>
+           )}
+-          {step >= 3 && (
++          {step === 3 && (
+             <SetupSnapshots
+               bearer={bearer}
+               enabled={setup.snapshotBuildEnabled && setup.bundleConfigured && !!setup.publicOrigin}
+               accounts={remoteAccounts}
+-              summary={step === 4}
+             />
+           )}
+           {error && (
+-            <p role="alert" className="text-sm text-destructive">
++            <p role="alert" className="text-sm text-destructive-foreground">
+               {error}
+             </p>
+           )}
+-        </DialogPanel>
+-        <DialogFooter>
+-          <Button variant="ghost" disabled={busy} onClick={() => void finish()}>
+-            <T>Skip setup</T>
+-          </Button>
++        </WizardPanel>
++        <WizardFooter
++          leading={
++            <Button variant="ghost" disabled={busy} onClick={() => void finish()}>
++              <T>Skip setup</T>
++            </Button>
++          }
++        >
+           {step > 0 && (
+             <Button variant="outline" disabled={busy} onClick={() => move(step - 1)}>
+               <T>Back</T>
+@@ -301,7 +298,7 @@ function SetupDialog({
+               <T>Finish setup</T>
+             </Button>
+           )}
+-        </DialogFooter>
++        </WizardFooter>
+       </WizardPopup>
+     </Dialog>
+   );
+@@ -363,12 +360,10 @@ function SetupSnapshots({
+   bearer,
+   enabled,
+   accounts,
+-  summary,
+ }: {
+   bearer: string;
+   enabled: boolean;
+   accounts: Pool["accounts"];
+-  summary: boolean;
+ }) {
+   const gt = useGT();
+   const [rows, setRows] = useState<readonly Snapshot[]>([]);
+@@ -418,14 +413,12 @@ function SetupSnapshots({
+   };
+   return (
+     <>
+-      {!summary && (
+-        <p className="text-sm text-muted-foreground">
+-          <T>
+-            Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift
+-            downloads the bundle on first attach.
+-          </T>
+-        </p>
+-      )}
++      <p className="text-sm text-muted-foreground">
++        <T>
++          Runtime snapshots speed up the first attach on InstaBox. Without a snapshot, Nightshift
++          downloads the bundle on first attach.
++        </T>
++      </p>
+       {insta.length === 0 ? (
+         <p className="text-sm text-muted-foreground">
+           <T>No InstaBox accounts connected.</T>
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index dc7dc0c685..3315744686 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -28,6 +28,7 @@ import {
+   useState,
+ } from "react";
+ 
++import { RelativeTime } from "../components/RelativeTime";
+ import { Button } from "../components/ui/button";
+ import { ThreadRenameInput } from "../components/sidebar/SidebarThreadRow";
+ import {
+@@ -36,18 +37,19 @@ import {
+   DialogDescription,
+   DialogFooter,
+   DialogHeader,
++  DialogPanel,
+   DialogPopup,
+   DialogTitle,
+ } from "../components/ui/dialog";
+ import {
+   Empty,
+-  EmptyContent,
+   EmptyDescription,
+   EmptyHeader,
+   EmptyMedia,
+   EmptyTitle,
+ } from "../components/ui/empty";
+ import { Input } from "../components/ui/input";
++import { Label } from "../components/ui/label";
+ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
+ import {
+   SidebarInset,
+@@ -81,7 +83,7 @@ import { isNightshiftWeb, nightshiftWorkspaceBase } from "./mode";
+ import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
+ import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
+ import { WorkspaceLabels } from "./WorkspaceLabels";
+-import { nightshiftAPI, useWorkspacePool } from "./WorkspacePool";
++import { nightshiftAPI, useWorkspacePool } from "./workspacePool";
+ import { NightshiftSetup, SetupSettingsRow } from "./WorkspaceSetup";
+ import { WorkspaceSettings } from "./WorkspaceSettings";
+ 
+@@ -496,6 +498,12 @@ function useController() {
+ 
+ const WorkspaceContext = createContext<ReturnType<typeof useController> | null>(null);
+ 
++export type WorkspaceController = ReturnType<typeof useController>;
++
++export function useNightshiftWorkspace() {
++  return useContext(WorkspaceContext);
++}
++
+ export function NightshiftSettingsSections() {
+   const state = useContext(WorkspaceContext);
+   return state?.bearer ? (
+@@ -553,6 +561,16 @@ function form(event: FormEvent<HTMLFormElement>, fn: (data: FormData) => void) {
+   fn(new FormData(event.currentTarget));
+ }
+ 
++const sessionStatusClassName: Record<Workspace["status"], string> = {
++  ready: "text-success-foreground",
++  starting: "text-muted-foreground",
++  stopping: "text-muted-foreground",
++  stopped: "text-muted-foreground",
++  failed: "text-destructive-foreground",
++  create_unresolved: "text-warning-foreground",
++  unavailable: "text-warning-foreground",
++};
++
+ function SessionStatus({ status }: { status: Workspace["status"] }) {
+   const gt = useGT();
+   const label = {
+@@ -565,15 +583,21 @@ function SessionStatus({ status }: { status: Workspace["status"] }) {
+     unavailable: gt`Unavailable`,
+   }[status];
+   return (
+-    <span className="shrink-0 text-info-foreground" role="img" aria-label={label}>
++    <span
++      className={cn("inline-flex shrink-0 items-center", sessionStatusClassName[status])}
++      role="img"
++      aria-label={label}
++    >
+       {status === "starting" || status === "stopping" ? (
+-        <Spinner size="xs" aria-hidden />
+-      ) : status === "failed" || status === "create_unresolved" || status === "unavailable" ? (
+-        <CircleAlertIcon className="size-3 text-error-foreground" aria-hidden />
++        <Spinner size="xs" tone="muted" aria-hidden />
++      ) : status === "failed" ? (
++        <CircleAlertIcon className="size-3" aria-hidden />
++      ) : status === "create_unresolved" || status === "unavailable" ? (
++        <CircleAlertIcon className="size-3" aria-hidden />
+       ) : status === "stopped" ? (
+-        <CirclePauseIcon className="size-3 text-muted-foreground" aria-hidden />
++        <CirclePauseIcon className="size-3" aria-hidden />
+       ) : (
+-        <CircleIcon className="size-2 fill-current text-success-foreground" aria-hidden />
++        <CircleIcon className="size-2 fill-current" aria-hidden />
+       )}
+     </span>
+   );
+@@ -601,18 +625,24 @@ export function NightshiftSessions() {
+           const open = expanded[item.id] ?? state.selected === item.id;
+           return (
+             <SidebarMenuItem key={item.id}>
+-              <div className="group/session-row flex min-w-0 items-center">
+-                <Button
+-                  variant="ghost"
+-                  size="icon-sm"
+-                  className={cn("shrink-0", !hasThreads && "invisible")}
+-                  aria-label={gt`Threads in ${{ session: item.spec.name }}`}
+-                  aria-expanded={hasThreads && open}
+-                  disabled={!hasThreads}
+-                  onClick={() => setExpanded((old) => ({ ...old, [item.id]: !open }))}
+-                >
+-                  <ChevronRightIcon className={cn("size-3.5", open && "rotate-90")} aria-hidden />
+-                </Button>
++              <div className="group/session-row flex min-w-0 items-center gap-0.5">
++                {hasThreads ? (
++                  <Button
++                    variant="ghost"
++                    size="icon-sm"
++                    className="shrink-0"
++                    aria-label={gt`Threads in ${{ session: item.spec.name }}`}
++                    aria-expanded={open}
++                    onClick={() => setExpanded((old) => ({ ...old, [item.id]: !open }))}
++                  >
++                    <ChevronRightIcon
++                      className={cn("size-3.5", open && "rotate-90")}
++                      aria-hidden
++                    />
++                  </Button>
++                ) : (
++                  <span aria-hidden className="size-8 shrink-0 sm:size-7" />
++                )}
+                 {rename?.id === item.id ? (
+                   <ThreadRenameInput
+                     label={gt`Session name`}
+@@ -633,7 +663,10 @@ export function NightshiftSessions() {
+                     onClick={() => state.select(item.id)}
+                   >
+                     <SessionStatus status={item.status} />
+-                    <span className="min-w-0 flex-1 truncate">{item.spec.name}</span>
++                    <span className="min-w-0 flex-1 truncate">
++                      {item.spec.name}
++                      <span className="text-muted-foreground/70"> · {repositoryName(item.spec.repo)}</span>
++                    </span>
+                   </SidebarMenuButton>
+                 )}
+                 <div className="shrink-0 pointer-fine:opacity-0 group-hover/session-row:opacity-100 focus-within:opacity-100 has-data-popup-open:opacity-100">
+@@ -701,7 +734,12 @@ export function NightshiftSessions() {
+                         }
+                         title={thread.title}
+                       >
+-                        <span className="truncate">{thread.title}</span>
++                        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
++                        {thread.updatedAt ? (
++                          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
++                            <RelativeTime timestamp={thread.updatedAt} />
++                          </span>
++                        ) : null}
+                       </SidebarMenuSubButton>
+                     </SidebarMenuSubItem>
+                   ))}
+@@ -727,21 +765,20 @@ export function NightshiftSessions() {
+                 <T>Start a new thread in this session’s sandbox.</T>
+               </DialogDescription>
+             </DialogHeader>
+-            <form
+-              className="space-y-3"
+-              onSubmit={(event) => form(event, (data) => void state.submitEditor(data))}
+-            >
+-              <Textarea
+-                name="value"
+-                aria-label={gt`Agent prompt`}
+-                placeholder={gt`Ask OpenCode…`}
+-                required
+-              />
+-              {state.error ? (
+-                <p role="alert" className="text-destructive">
+-                  {state.error}
+-                </p>
+-              ) : null}
++            <form onSubmit={(event) => form(event, (data) => void state.submitEditor(data))}>
++              <DialogPanel>
++                <div className="grid gap-2">
++                  <Label htmlFor="nightshift-add-agent-prompt">
++                    <T>Agent prompt</T>
++                  </Label>
++                  <Textarea id="nightshift-add-agent-prompt" name="value" required />
++                  {state.error ? (
++                    <p role="alert" className="text-sm text-destructive-foreground">
++                      {state.error}
++                    </p>
++                  ) : null}
++                </div>
++              </DialogPanel>
+               <DialogFooter>
+                 <DialogClose render={<Button variant="outline" />}>
+                   <T>Cancel</T>
+@@ -760,72 +797,88 @@ export function NightshiftSessions() {
+ 
+ export function NightshiftHome() {
+   const state = useContext(WorkspaceContext);
+-  const gt = useGT();
+   if (!state) return null;
++  if (state.selected) {
++    return (
++      <SidebarInset className="h-dvh min-h-0 overflow-hidden">
++        <SessionLanding key={state.selected} state={state} />
++      </SidebarInset>
++    );
++  }
++  if (!state.bearer) {
++    return (
++      <SidebarInset className="h-dvh min-h-0 overflow-hidden">
++        <Empty className="flex-1">
++          <div className="w-full max-w-sm px-6">
++            <EmptyHeader className="max-w-none">
++              <EmptyMedia variant="icon">
++                <PlugIcon aria-hidden />
++              </EmptyMedia>
++              <EmptyTitle>
++                <T>Connect to Nightshift</T>
++              </EmptyTitle>
++              <EmptyDescription>
++                <T>Enter your Nightshift API bearer to open your workspace sessions.</T>
++              </EmptyDescription>
++            </EmptyHeader>
++            <form
++              className="mt-6 grid gap-3"
++              onSubmit={(event) =>
++                form(event, (data) => state.login(String(data.get("token") ?? "").trim()))
++              }
++            >
++              <div className="grid gap-2">
++                <Label htmlFor="nightshift-bearer">
++                  <T>Nightshift API bearer</T>
++                </Label>
++                <Input
++                  id="nightshift-bearer"
++                  name="token"
++                  type="password"
++                  autoComplete="off"
++                  required
++                />
++              </div>
++              {state.error ? (
++                <p role="alert" className="text-sm text-destructive-foreground">
++                  {state.error}
++                </p>
++              ) : null}
++              <Button type="submit" className="w-full">
++                <T>Connect</T>
++              </Button>
++            </form>
++          </div>
++        </Empty>
++      </SidebarInset>
++    );
++  }
+   return (
+-    <SidebarInset className="grid h-dvh place-items-center">
+-      <div
+-        className={cn(
+-          "w-full space-y-4",
+-          state.bearer && !state.selected
+-            ? "max-w-[calc(var(--chat-content-max-width)+--spacing(12))]"
+-            : "max-w-2xl",
+-          "p-6",
+-        )}
+-      >
+-        {!state.bearer ? (
+-          <form
+-            className="space-y-3"
+-            onSubmit={(event) =>
+-              form(event, (data) => state.login(String(data.get("token") ?? "").trim()))
+-            }
+-          >
+-            <Empty>
+-              <EmptyHeader>
+-                <EmptyMedia variant="icon">
+-                  <PlugIcon aria-hidden />
+-                </EmptyMedia>
+-                <EmptyTitle>
+-                  <T>Connect to Nightshift</T>
+-                </EmptyTitle>
+-                <EmptyDescription>
+-                  <T>Enter your Nightshift API bearer to open your workspace sessions.</T>
+-                </EmptyDescription>
+-              </EmptyHeader>
+-            </Empty>
+-            <Input
+-              name="token"
+-              type="password"
+-              autoComplete="off"
+-              aria-label={gt`Nightshift API bearer`}
+-              placeholder={gt`Nightshift API bearer`}
+-              required
+-            />
+-            <Button type="submit">
+-              <T>Connect</T>
+-            </Button>
+-          </form>
+-        ) : state.selected ? (
+-          <SessionLanding key={state.selected} state={state} />
+-        ) : (
+-          <>
+-            <h1 className="text-center text-2xl font-medium tracking-tight">
+-              <T>What should we build?</T>
+-            </h1>
+-            <SessionComposer
+-              sizes={state.registry.sizes}
+-              sandboxAccounts={state.pool.accounts}
+-              aiAccounts={state.pool.aiAccounts}
+-              busy={state.busy}
+-              onSend={state.create}
+-            />
+-          </>
+-        )}
+-        {state.error && !state.selected ? (
+-          <p role="alert" className="text-destructive">
+-            {state.error}
+-          </p>
+-        ) : null}
++    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
++      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
++        <Empty size="hero" className="flex-1">
++          <div className="w-full max-w-3xl px-6 py-12">
++            <EmptyHeader className="max-w-none">
++              <EmptyTitle>
++                <T>What should we build?</T>
++              </EmptyTitle>
++            </EmptyHeader>
++            <div className="mt-8 text-left">
++              <SessionComposer
++                sizes={state.registry.sizes}
++                sandboxAccounts={state.pool.accounts}
++                aiAccounts={state.pool.aiAccounts}
++                busy={state.busy}
++                onSend={state.create}
++              />
++            </div>
++            {state.error ? (
++              <p role="alert" className="mt-4 text-sm text-destructive-foreground">
++                {state.error}
++              </p>
++            ) : null}
++          </div>
++        </Empty>
+       </div>
+     </SidebarInset>
+   );
+@@ -893,7 +946,7 @@ function SessionLanding({ state }: { readonly state: ReturnType<typeof useContro
+ 
+   if (session?.status === "stopped") {
+     return (
+-      <Empty>
++      <Empty className="flex-1">
+         <EmptyHeader>
+           <EmptyMedia variant="icon">
+             <CirclePauseIcon aria-hidden />
+@@ -905,18 +958,18 @@ function SessionLanding({ state }: { readonly state: ReturnType<typeof useContro
+             <T>Reopen to continue with the same files and threads.</T>
+           </EmptyDescription>
+         </EmptyHeader>
+-        <EmptyContent>
+-          <Button onClick={() => void state.lifecycle(session, "reopen")}>
++        <div className="mt-2 flex flex-wrap justify-center gap-2">
++          <Button size="sm" onClick={() => void state.lifecycle(session, "reopen")}>
+             <PlayIcon aria-hidden />
+             <T>Reopen session</T>
+           </Button>
+-        </EmptyContent>
++        </div>
+       </Empty>
+     );
+   }
+   if (failure || state.error || session?.status === "failed") {
+     return (
+-      <Empty>
++      <Empty className="flex-1">
+         <EmptyHeader>
+           <EmptyMedia variant="icon">
+             <CircleAlertIcon aria-hidden />
+@@ -936,13 +989,14 @@ function SessionLanding({ state }: { readonly state: ReturnType<typeof useContro
+               ))}
+           </EmptyDescription>
+         </EmptyHeader>
+-        <EmptyContent>
+-          <Button onClick={() => state.select(null)}>
++        <div className="mt-2 flex flex-wrap justify-center gap-2">
++          <Button size="sm" onClick={() => state.select(null)}>
+             <SquarePenIcon aria-hidden />
+             <T>New session</T>
+           </Button>
+           {session?.status === "ready" ? (
+             <Button
++              size="sm"
+               variant="outline"
+               onClick={() => {
+                 if (failure) {
+@@ -955,12 +1009,12 @@ function SessionLanding({ state }: { readonly state: ReturnType<typeof useContro
+               <T>Try again</T>
+             </Button>
+           ) : null}
+-        </EmptyContent>
++        </div>
+       </Empty>
+     );
+   }
+   return (
+-    <Empty role="status">
++    <Empty role="status" className="flex-1">
+       <EmptyHeader>
+         <EmptyMedia>
+           <Spinner size="lg" tone="muted" aria-hidden />
+diff --git a/apps/web/src/nightshift/mode.ts b/apps/web/src/nightshift/mode.ts
+index 72d99fba26..f1f440159f 100644
+--- a/apps/web/src/nightshift/mode.ts
++++ b/apps/web/src/nightshift/mode.ts
+@@ -1,10 +1,14 @@
+ const workspaceID = /^workspace-[a-f0-9]{24}$/;
+ 
++let nightshiftWeb: boolean | null = null;
++
+ export function isNightshiftWeb(): boolean {
+-  return (
+-    typeof document !== "undefined" &&
+-    document.querySelector('meta[name="nightshift-workspaces"]') !== null
+-  );
++  if (nightshiftWeb === null) {
++    nightshiftWeb =
++      typeof document !== "undefined" &&
++      document.querySelector('meta[name="nightshift-workspaces"]') !== null;
++  }
++  return nightshiftWeb;
+ }
+ 
+ export function nightshiftWorkspaceBase(id: string): string | null {
+diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/workspacePool.ts
+similarity index 100%
+rename from apps/web/src/nightshift/WorkspacePool.tsx
+rename to apps/web/src/nightshift/workspacePool.ts
+-- 
+2.53.0
+

@@ -1,0 +1,629 @@
+From 74aa645099387481adae06346f2269c47a403a67 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 13:30:41 +0000
+Subject: [PATCH 15/16] feat(t3): register nightshift backend and sandbox
+ inventory on environments page
+
+---
+ .../settings/ConnectionsSettings.tsx          |  47 ++--
+ .../settings/EnvironmentRoutesList.tsx        |  16 +-
+ .../components/settings/EnvironmentsMap.tsx   |  28 ++-
+ .../settings/EnvironmentsMapDetails.tsx       |  44 ++--
+ .../settings/SavedEnvironmentRows.tsx         |   6 +-
+ apps/web/src/nightshift/SandboxInventory.tsx  | 210 ++++++++++++++++++
+ apps/web/src/nightshift/WorkspaceSettings.tsx |  15 ++
+ apps/web/src/nightshift/Workspaces.tsx        |  26 ++-
+ apps/web/src/nightshift/mode.ts               |   3 +
+ 9 files changed, 340 insertions(+), 55 deletions(-)
+ create mode 100644 apps/web/src/nightshift/SandboxInventory.tsx
+
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index 2b5898c041..8c843142c2 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -46,7 +46,7 @@ import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+ import { useAccessEnvironment } from "./useAccessEnvironment";
+ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+ import { isNightshiftWeb } from "../../nightshift/mode";
+-import { NightshiftSandboxProvidersSections } from "../../nightshift/Workspaces";
++import { NightshiftBackendSections } from "../../nightshift/Workspaces";
+ import { ManagedByOrganization } from "../ManagedPolicy";
+ import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+ import { useSearchableSetting } from "./settingsSearch";
+@@ -400,6 +400,7 @@ function ConnectionsSettingsContent({
+   };
+   // A machine the map knows only through a link is paired as that machine, at its address.
+   const openAddEnvironment = (target: AddEnvironmentPrefill) => {
++    if (isNightshiftWeb()) return;
+     setRouteTarget(null);
+     setSavedBackendError(null);
+     setAddPrefill(target);
+@@ -1887,16 +1888,18 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
+             ) : null}
+             {/* Actions on several machines at once, such as linking several, go here. */}
+-            <AddEnvironmentDialog
+-              key={addPrefill?.environmentId ?? "any"}
+-              open={addBackendDialogOpen || addPrefill !== null}
+-              prefill={addPrefill}
+-              routeTarget={routeTarget}
+-              error={savedBackendError}
+-              savedEnvironments={savedEnvironments}
+-              onOpenChange={handleAddBackendDialogOpenChange}
+-              onErrorChange={setSavedBackendError}
+-            />
++            {isNightshiftWeb() ? null : (
++              <AddEnvironmentDialog
++                key={addPrefill?.environmentId ?? "any"}
++                open={addBackendDialogOpen || addPrefill !== null}
++                prefill={addPrefill}
++                routeTarget={routeTarget}
++                error={savedBackendError}
++                savedEnvironments={savedEnvironments}
++                onOpenChange={handleAddBackendDialogOpenChange}
++                onErrorChange={setSavedBackendError}
++              />
++            )}
+           </div>
+         }
+       >
+@@ -1916,17 +1919,19 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+                   onSetEnabled={handleSetSavedBackendEnabled}
+                   onSetPinned={handleSetEnvironmentPinned}
+                   onRemove={handleRemoveSavedBackend}
+-                  onAddRoute={openAddRoute}
++                  onAddRoute={isNightshiftWeb() ? undefined : openAddRoute}
+                 />
+               ) : null
+             }
+-            renderConnectMachine={(environmentId) => (
+-              <CloudRemoteEnvironmentRows
+-                only={environmentId}
+-                primaryEnvironmentId={primaryEnvironmentId}
+-                savedEnvironments={savedEnvironments}
+-              />
+-            )}
++            renderConnectMachine={(environmentId) =>
++              isNightshiftWeb() ? null : (
++                <CloudRemoteEnvironmentRows
++                  only={environmentId}
++                  primaryEnvironmentId={primaryEnvironmentId}
++                  savedEnvironments={savedEnvironments}
++                />
++              )
++            }
+           />
+         ) : (
+           <>
+@@ -1953,7 +1958,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+                     onSetEnabled={handleSetSavedBackendEnabled}
+                     onSetPinned={handleSetEnvironmentPinned}
+                     onRemove={handleRemoveSavedBackend}
+-                    onAddRoute={openAddRoute}
++                    onAddRoute={isNightshiftWeb() ? undefined : openAddRoute}
+                   />
+                 </Fragment>
+               );
+@@ -1987,9 +1992,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
+             />
+           ))
+         : null}
++      {isNightshiftWeb() ? <NightshiftBackendSections /> : null}
+       <LoadBalancingSettings environments={loadBalancingEnvironments} />
+       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+-      {isNightshiftWeb() ? <NightshiftSandboxProvidersSections /> : null}
+     </SettingsPageContainer>
+   );
+ }
+diff --git a/apps/web/src/components/settings/EnvironmentRoutesList.tsx b/apps/web/src/components/settings/EnvironmentRoutesList.tsx
+index 1ad411e18e..65fce62ac1 100644
+--- a/apps/web/src/components/settings/EnvironmentRoutesList.tsx
++++ b/apps/web/src/components/settings/EnvironmentRoutesList.tsx
+@@ -55,7 +55,7 @@ export function EnvironmentRoutesList({
+   onAddRoute,
+ }: {
+   readonly environment: EnvironmentPresentation;
+-  readonly onAddRoute: () => void;
++  readonly onAddRoute?: (() => void) | null;
+ }) {
+   const saved = connectionRoutes(environment.entry);
+   const savedIds = saved.map((route) => connectionRouteId(route.target));
+@@ -164,12 +164,14 @@ ${{ address }}`,
+           </ol>
+         </SortableContext>
+       </DndContext>
+-      <div className="-ml-1.5 pt-1">
+-        <Button size="xs" variant="ghost-muted" onClick={onAddRoute}>
+-          <PlusIcon className="size-3" />
+-          <T>Add route</T>
+-        </Button>
+-      </div>
++      {onAddRoute ? (
++        <div className="-ml-1.5 pt-1">
++          <Button size="xs" variant="ghost-muted" onClick={onAddRoute}>
++            <PlusIcon className="size-3" />
++            <T>Add route</T>
++          </Button>
++        </div>
++      ) : null}
+     </div>
+   );
+ }
+diff --git a/apps/web/src/components/settings/EnvironmentsMap.tsx b/apps/web/src/components/settings/EnvironmentsMap.tsx
+index 93b3d77518..4f7b9e8214 100644
+--- a/apps/web/src/components/settings/EnvironmentsMap.tsx
++++ b/apps/web/src/components/settings/EnvironmentsMap.tsx
+@@ -14,7 +14,7 @@ import {
+ } from "@t3tools/client-runtime/link-request";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
++import { AuthAccessWriteScope, EnvironmentId } from "@t3tools/contracts";
+ import * as DateTime from "effect/DateTime";
+ import * as Option from "effect/Option";
+ import { useGT, useMessages, plural, part, n } from "gt-react";
+@@ -55,6 +55,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
+ import { useStableCallback } from "~/hooks/useStableCallback";
+ import { observeResize } from "~/lib/observeResize";
+ import { cn } from "~/lib/utils";
++import { isNightshiftWeb, nightshiftBackendEnvironmentId } from "../../nightshift/mode";
+ import { textDirection } from "~/textDirection";
+ import {
+   type EnvironmentPresentation,
+@@ -339,7 +340,30 @@ function useFleetGraph() {
+   });
+   const graph = buildFleetGraph({
+     clientLabel: isElectron ? gt`This device` : gt`This browser`,
+-    environments: inputs,
++    // Nightshift is this app's only backend: register it on the graph as a
++    // connected environment. It carries no saved routes to dial and cannot
++    // write access, so nothing ever connects, links or mints through it.
++    environments: [
++      ...inputs,
++      ...(isNightshiftWeb()
++        ? [
++            {
++              environmentId: EnvironmentId.make(nightshiftBackendEnvironmentId),
++              label: gt`Nightshift`,
++              machine: null,
++              phase: "connected" as const,
++              enabled: true,
++              routes: [{ id: "nightshift-backend", kind: "loopback" as const, label: gt`Nightshift` }],
++              activeRouteId: "nightshift-backend",
++              refusedRouteIds: [],
++              offersLinks: false,
++              canWriteAccess: false,
++              hasLinkAddress: false,
++              outgoing: { state: "off" as const },
++            },
++          ]
++        : []),
++    ],
+     connectMachines: machines
+       .filter((machine) => machine.connectOnly)
+       .map((machine) => ({
+diff --git a/apps/web/src/components/settings/EnvironmentsMapDetails.tsx b/apps/web/src/components/settings/EnvironmentsMapDetails.tsx
+index 9181bbb170..70bb50b580 100644
+--- a/apps/web/src/components/settings/EnvironmentsMapDetails.tsx
++++ b/apps/web/src/components/settings/EnvironmentsMapDetails.tsx
+@@ -41,6 +41,7 @@ import {
+   linkTroubleRank,
+ } from "./environmentsMap.logic";
+ import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
++import { isNightshiftWeb, nightshiftBackendEnvironmentId } from "../../nightshift/mode";
+ import { savedBackendStatus } from "./SavedEnvironmentRows";
+ 
+ type GT = ReturnType<typeof useGT>;
+@@ -753,20 +754,22 @@ function NodeDetails({
+           <Heading detail={gt`Known only through a link`}>
+             <span dir={textDirection(node.label)}>{node.label}</span>
+           </Heading>
+-          <Button
+-            size="xs"
+-            variant="outline"
+-            onClick={() =>
+-              onAddEnvironment({
+-                environmentId: node.environmentId,
+-                label: node.label,
+-                host: node.address,
+-              })
+-            }
+-          >
+-            <PlusIcon className="size-3" />
+-            {gt`Add environment`}
+-          </Button>
++          {isNightshiftWeb() ? null : (
++            <Button
++              size="xs"
++              variant="outline"
++              onClick={() =>
++                onAddEnvironment({
++                  environmentId: node.environmentId,
++                  label: node.label,
++                  host: node.address,
++                })
++              }
++            >
++              <PlusIcon className="size-3" />
++              {gt`Add environment`}
++            </Button>
++          )}
+         </div>
+         {/* A machine known only through its links is its links, so each one is shown in full. */}
+         <div className="space-y-4">
+@@ -786,6 +789,19 @@ function NodeDetails({
+       </div>
+     );
+   }
++  if (node.kind === "environment" && String(node.environmentId) === nightshiftBackendEnvironmentId) {
++    return (
++      <div className={SECTION}>
++        <Heading detail={gt`Backend`}>Nightshift</Heading>
++        <p className="max-w-2xl text-muted-foreground">
++          <T>
++            This app's backend. Warm sandboxes, workspace sessions and sandbox providers are
++            listed below.
++          </T>
++        </p>
++      </div>
++    );
++  }
+   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
+   const saved = environment ? renderSavedEnvironment(environment) : null;
+   const note = linksNote(node, gt);
+diff --git a/apps/web/src/components/settings/SavedEnvironmentRows.tsx b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+index 213b263871..109623aa79 100644
+--- a/apps/web/src/components/settings/SavedEnvironmentRows.tsx
++++ b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+@@ -89,7 +89,7 @@ type SavedBackendListRowProps = {
+   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
+   onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
+   onRemove: (environment: EnvironmentPresentation) => void;
+-  onAddRoute: (environment: EnvironmentPresentation) => void;
++  onAddRoute?: ((environment: EnvironmentPresentation) => void) | null | undefined;
+   /** The map's details open on a machine's routes; the list keeps them folded. */
+   initialRoutesOpen?: boolean;
+ };
+@@ -379,13 +379,13 @@ export function SavedBackendListRow({
+               hostLabel={environment.label}
+               diagnosis={diagnosis}
+               onRetry={() => void retryNow(environmentId)}
+-              onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
++              onAddRoute={relayOnly && onAddRoute ? () => onAddRoute(environment) : null}
+             />
+           ) : null}
+           {routesOpen && (
+             <EnvironmentRoutesList
+               environment={environment}
+-              onAddRoute={() => onAddRoute(environment)}
++              onAddRoute={onAddRoute ? () => onAddRoute(environment) : null}
+             />
+           )}
+           {permissionsOpen && (
+diff --git a/apps/web/src/nightshift/SandboxInventory.tsx b/apps/web/src/nightshift/SandboxInventory.tsx
+new file mode 100644
+index 0000000000..aa7c8ad35e
+--- /dev/null
++++ b/apps/web/src/nightshift/SandboxInventory.tsx
+@@ -0,0 +1,210 @@
++import { T, useGT } from "gt-react";
++import { useEffect, useState } from "react";
++
++import { RelativeTime } from "../components/RelativeTime";
++import { SettingsSection } from "../components/settings/settingsLayout";
++import { Badge } from "../components/ui/badge";
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
++import { useSandboxProviderName } from "./AccountIdentity";
++import { nightshiftAPI, type SandboxPoolAccount } from "./workspacePool";
++
++interface SessionRecord {
++  readonly id: string;
++  readonly createdAt: string;
++  readonly status: string;
++  readonly sandboxProvider?: string;
++  readonly sandboxAccountId?: string;
++  readonly spec: {
++    readonly name: string;
++    readonly repo: string;
++    readonly size: string;
++    readonly agent: string;
++    readonly model: string;
++    readonly standby?: boolean;
++  };
++}
++
++interface FleetPod {
++  readonly name: string;
++  readonly role: string;
++  readonly template?: string;
++  readonly phase: string;
++  readonly ready?: string;
++  readonly createdAt: string;
++}
++
++type StatusVariant = "success" | "warning" | "error" | "secondary";
++
++interface SandboxRow {
++  readonly key: string;
++  readonly name: string;
++  readonly sub: string;
++  readonly kind: string;
++  readonly statusLabel: string;
++  readonly statusVariant: StatusVariant;
++  readonly provider: string;
++  readonly detail: string;
++  readonly createdAt?: string;
++}
++
++export function NightshiftSandboxesTable({
++  bearer,
++  accounts,
++}: {
++  bearer: string;
++  accounts: readonly SandboxPoolAccount[];
++}) {
++  const gt = useGT();
++  const providerName = useSandboxProviderName();
++  const [rows, setRows] = useState<readonly SandboxRow[] | null>(null);
++  const [failed, setFailed] = useState(false);
++
++  useEffect(() => {
++    let active = true;
++    const load = async () => {
++      const [sessionsResult, fleetResult] = await Promise.allSettled([
++        nightshiftAPI<{ readonly sessions: readonly SessionRecord[] }>(bearer, "workspace-sessions"),
++        nightshiftAPI<{ readonly pods: readonly FleetPod[] }>(bearer, "fleet"),
++      ]);
++      if (!active) return;
++      const built: SandboxRow[] = [];
++      if (sessionsResult.status === "fulfilled") {
++        const statusOf = (session: SessionRecord): { label: string; variant: StatusVariant } => {
++          if (session.spec.standby) return { label: gt`Reserved`, variant: "secondary" };
++          switch (session.status) {
++            case "ready":
++              return { label: gt`Working`, variant: "success" };
++            case "starting":
++              return { label: gt`Starting`, variant: "warning" };
++            case "stopping":
++              return { label: gt`Stopping`, variant: "warning" };
++            case "stopped":
++              return { label: gt`Stopped`, variant: "secondary" };
++            case "failed":
++            case "create_unresolved":
++              return { label: gt`Failed`, variant: "error" };
++            default:
++              return { label: session.status, variant: "secondary" };
++          }
++        };
++        for (const session of [...sessionsResult.value.sessions].reverse()) {
++          const status = statusOf(session);
++          built.push({
++            key: session.id,
++            name: session.spec.name,
++            sub: `${session.spec.repo} · ${session.spec.size}`,
++            kind:
++              session.sandboxProvider && session.sandboxProvider !== "kubernetes"
++                ? gt`External`
++                : gt`Claimed`,
++            statusLabel: status.label,
++            statusVariant: status.variant,
++            provider:
++              accounts.find((account) => account.id === session.sandboxAccountId)?.name ??
++              providerName(session.sandboxProvider ?? "kubernetes"),
++            detail: `${session.spec.agent} · ${session.spec.model}`,
++            createdAt: session.createdAt,
++          });
++        }
++      }
++      if (fleetResult.status === "fulfilled") {
++        for (const pod of fleetResult.value.pods.filter((entry) => entry.role === "warm")) {
++          const ready = pod.phase === "Running" && (pod.ready?.startsWith("1") ?? false);
++          built.push({
++            key: pod.name,
++            name: pod.name,
++            sub: pod.template ?? "",
++            kind: gt`Warm`,
++            statusLabel: ready ? gt`Ready` : pod.phase === "Pending" ? gt`Starting` : pod.phase,
++            statusVariant: ready ? "success" : pod.phase === "Pending" ? "warning" : "secondary",
++            provider: providerName("kubernetes"),
++            detail: pod.template?.includes("medium")
++              ? gt`Medium · 2 CPU · 12Gi`
++              : pod.template?.includes("small")
++                ? gt`Small · 1 CPU · 8Gi`
++                : (pod.template ?? ""),
++            createdAt: pod.createdAt,
++          });
++        }
++      }
++      setFailed(built.length === 0 && sessionsResult.status === "rejected" && fleetResult.status === "rejected");
++      setRows(built);
++    };
++    void load();
++    const timer = setInterval(() => void load(), 5000);
++    return () => {
++      active = false;
++      clearInterval(timer);
++    };
++  }, [bearer, accounts, gt, providerName]);
++
++  return (
++    <SettingsSection title={gt`Sandboxes`}>
++      <Table>
++        <TableHeader>
++          <TableRow>
++            <TableHead>
++              <T>Sandbox</T>
++            </TableHead>
++            <TableHead>
++              <T>Kind</T>
++            </TableHead>
++            <TableHead>
++              <T>Status</T>
++            </TableHead>
++            <TableHead>
++              <T>Provider</T>
++            </TableHead>
++            <TableHead>
++              <T>Detail</T>
++            </TableHead>
++            <TableHead>
++              <T>Updated</T>
++            </TableHead>
++          </TableRow>
++        </TableHeader>
++        <TableBody>
++          {rows === null ? (
++            <TableRow>
++              <TableCell colSpan={6} className="text-muted-foreground">
++                <T>Loading sandboxes…</T>
++              </TableCell>
++            </TableRow>
++          ) : failed ? (
++            <TableRow>
++              <TableCell colSpan={6} className="text-muted-foreground">
++                <T>Sandboxes could not be loaded.</T>
++              </TableCell>
++            </TableRow>
++          ) : rows.length === 0 ? (
++            <TableRow>
++              <TableCell colSpan={6} className="text-muted-foreground">
++                <T>No sandboxes yet. Warm standbys appear here once pools start.</T>
++              </TableCell>
++            </TableRow>
++          ) : (
++            rows.map((row) => (
++              <TableRow key={row.key}>
++                <TableCell>
++                  <div className="min-w-0">
++                    <div className="truncate font-medium text-foreground">{row.name}</div>
++                    <div className="truncate text-muted-foreground">{row.sub}</div>
++                  </div>
++                </TableCell>
++                <TableCell>{row.kind}</TableCell>
++                <TableCell>
++                  <Badge variant={row.statusVariant}>{row.statusLabel}</Badge>
++                </TableCell>
++                <TableCell>{row.provider}</TableCell>
++                <TableCell className="text-muted-foreground">{row.detail}</TableCell>
++                <TableCell className="text-muted-foreground tabular-nums">
++                  {row.createdAt ? <RelativeTime timestamp={row.createdAt} /> : null}
++                </TableCell>
++              </TableRow>
++            ))
++          )}
++        </TableBody>
++      </Table>
++    </SettingsSection>
++  );
++}
+diff --git a/apps/web/src/nightshift/WorkspaceSettings.tsx b/apps/web/src/nightshift/WorkspaceSettings.tsx
+index ba9fdc79cd..74e0f9f0d2 100644
+--- a/apps/web/src/nightshift/WorkspaceSettings.tsx
++++ b/apps/web/src/nightshift/WorkspaceSettings.tsx
+@@ -28,6 +28,7 @@ import {
+   aiProviderName,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
++import { SetupAiAccounts } from "./SetupAiAccounts";
+ import { nightshiftAPI, sandboxPath, type useWorkspacePool } from "./workspacePool";
+ 
+ interface PoolSession {
+@@ -395,10 +396,12 @@ export function WorkspaceSettings({
+   bearer,
+   pool,
+   sessions,
++  signIn = false,
+ }: {
+   bearer: string;
+   pool: ReturnType<typeof useWorkspacePool>;
+   sessions: readonly PoolSession[];
++  signIn?: boolean;
+ }) {
+   const gt = useGT();
+   const { busy, error, mutate } = useRowMutate(pool.refresh);
+@@ -498,6 +501,18 @@ export function WorkspaceSettings({
+           );
+         })}
+       </SettingsSection>
++      {signIn ? (
++        <SettingsSection title={gt`Connect AI account`}>
++          <div className="px-3 py-3 sm:px-4">
++            <SetupAiAccounts
++              bearer={bearer}
++              accounts={pool.aiAccounts}
++              refresh={pool.refresh}
++              showAccounts={false}
++            />
++          </div>
++        </SettingsSection>
++      ) : null}
+     </>
+   );
+ }
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index e64978d4df..0bca562399 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -86,6 +86,7 @@ import { SessionComposer, type SandboxSize, type SessionPrompt } from "./Session
+ import { WorkspaceLabels } from "./WorkspaceLabels";
+ import { nightshiftAPI, useWorkspacePool } from "./workspacePool";
+ import { NightshiftSetup, SetupSettingsRow } from "./WorkspaceSetup";
++import { NightshiftSandboxesTable } from "./SandboxInventory";
+ import { SandboxProvidersSection, WorkspaceSettings } from "./WorkspaceSettings";
+ 
+ interface Workspace {
+@@ -519,9 +520,9 @@ export function NightshiftSettingsSections() {
+   ) : null;
+ }
+ 
+-// Sandbox providers are connections, so they live on the Environments
+-// settings page (inside its page container), below T3's environment list.
+-export function NightshiftSandboxProvidersSections() {
++// Nightshift is this app's only backend, registered on the Environments
++// page: its sandbox inventory, sandbox providers, and AI accounts.
++export function NightshiftBackendSections() {
+   const state = useContext(WorkspaceContext);
+   const gt = useGT();
+   if (!state) return null;
+@@ -541,11 +542,20 @@ export function NightshiftSandboxProvidersSections() {
+     );
+   }
+   return (
+-    <SandboxProvidersSection
+-      bearer={state.bearer}
+-      pool={state.pool}
+-      sessions={state.registry.sessions}
+-    />
++    <>
++      <NightshiftSandboxesTable bearer={state.bearer} accounts={state.pool.accounts} />
++      <SandboxProvidersSection
++        bearer={state.bearer}
++        pool={state.pool}
++        sessions={state.registry.sessions}
++      />
++      <WorkspaceSettings
++        bearer={state.bearer}
++        pool={state.pool}
++        sessions={state.registry.sessions}
++        signIn
++      />
++    </>
+   );
+ }
+ 
+diff --git a/apps/web/src/nightshift/mode.ts b/apps/web/src/nightshift/mode.ts
+index f1f440159f..a3f4d0ac7c 100644
+--- a/apps/web/src/nightshift/mode.ts
++++ b/apps/web/src/nightshift/mode.ts
+@@ -1,5 +1,8 @@
+ const workspaceID = /^workspace-[a-f0-9]{24}$/;
+ 
++/** Graph-only identity for the Nightshift daemon as a registered environment. */
++export const nightshiftBackendEnvironmentId = "nightshift-backend";
++
+ let nightshiftWeb: boolean | null = null;
+ 
+ export function isNightshiftWeb(): boolean {
+-- 
+2.53.0
+

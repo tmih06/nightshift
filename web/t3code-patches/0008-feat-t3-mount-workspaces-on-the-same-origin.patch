@@ -1,0 +1,228 @@
+From e18910836e6f2c1ce8f664e4dd941f1c0093cf33 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:16:54 +0000
+Subject: [PATCH 08/16] feat(t3): mount workspaces on the same origin
+
+---
+ apps/web/src/nightshift/Workspaces.tsx             | 14 ++++++++------
+ apps/web/src/nightshift/mode.ts                    | 12 +++++++-----
+ .../client-runtime/src/authorization/remote.ts     |  2 ++
+ packages/client-runtime/src/connection/resolver.ts |  2 ++
+ .../client-runtime/src/environment/endpoint.ts     |  4 +++-
+ packages/client-runtime/src/rpc/http.ts            |  3 ++-
+ packages/shared/src/advertisedEndpoint.ts          | 12 +++++++++++-
+ packages/shared/src/remote.ts                      |  7 ++++---
+ 8 files changed, 39 insertions(+), 17 deletions(-)
+
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 0ebf3c7b16..dc7dc0c685 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -77,7 +77,7 @@ import { serverEnvironment } from "../state/server";
+ import { projectEnvironment } from "../state/projects";
+ import { useEnvironmentShellStatus } from "../state/shell";
+ import { useAtomCommand } from "../state/use-atom-command";
+-import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
++import { isNightshiftWeb, nightshiftWorkspaceBase } from "./mode";
+ import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
+ import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
+ import { WorkspaceLabels } from "./WorkspaceLabels";
+@@ -130,10 +130,10 @@ async function attach(bearer: string, id: string) {
+   const { url } = await api<{ url: string }>(bearer, `/${id}/attach`, "POST");
+   const target = new URL(url);
+   if (
+-    target.origin !== nightshiftWorkspaceOrigin(id) ||
+-    target.pathname !== "/_nightshift/attach"
++    target.origin !== window.location.origin ||
++    target.pathname !== `/workspaces/${id}/_nightshift/attach`
+   ) {
+-    throw new Error("Unexpected workspace origin.");
++    throw new Error("Unexpected workspace address.");
+   }
+   const params = new URLSearchParams(target.hash.slice(1));
+   target.hash = "";
+@@ -147,7 +147,9 @@ async function attach(bearer: string, id: string) {
+       status: response.status,
+     });
+   }
+-  return { host: target.origin, pairingCode: params.get("pair") ?? "" };
++  const host = nightshiftWorkspaceBase(id);
++  if (!host) throw new Error("Unexpected workspace id.");
++  return { host, pairingCode: params.get("pair") ?? "" };
+ }
+ 
+ function useController() {
+@@ -175,7 +177,7 @@ function useController() {
+   const atIndex = location.pathname === "/";
+   const requested = location.search.session;
+   const selected = atIndex
+-    ? typeof requested === "string" && nightshiftWorkspaceOrigin(requested)
++    ? typeof requested === "string" && nightshiftWorkspaceBase(requested)
+       ? requested
+       : null
+     : (registry.sessions.find((item) => {
+diff --git a/apps/web/src/nightshift/mode.ts b/apps/web/src/nightshift/mode.ts
+index fc5c1e5c75..72d99fba26 100644
+--- a/apps/web/src/nightshift/mode.ts
++++ b/apps/web/src/nightshift/mode.ts
+@@ -1,3 +1,5 @@
++const workspaceID = /^workspace-[a-f0-9]{24}$/;
++
+ export function isNightshiftWeb(): boolean {
+   return (
+     typeof document !== "undefined" &&
+@@ -5,16 +7,16 @@ export function isNightshiftWeb(): boolean {
+   );
+ }
+ 
+-export function nightshiftWorkspaceOrigin(id: string): string | null {
+-  if (!/^workspace-[a-f0-9]{24}$/.test(id)) return null;
+-  return `${window.location.protocol}//${id}.${window.location.host}`;
++export function nightshiftWorkspaceBase(id: string): string | null {
++  if (!workspaceID.test(id)) return null;
++  return `${window.location.origin}/workspaces/${id}/`;
+ }
+ 
+ export function fetchNightshiftWorkspace(input: RequestInfo | URL, init?: RequestInit) {
+   if (isNightshiftWeb()) {
+     const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+-    const id = url.hostname.split(".")[0] ?? "";
+-    if (url.origin === nightshiftWorkspaceOrigin(id)) {
++    const id = /^\/workspaces\/(workspace-[a-f0-9]{24})(\/|$)/.exec(url.pathname)?.[1];
++    if (id && url.origin === window.location.origin && nightshiftWorkspaceBase(id)) {
+       return globalThis.fetch(input, { ...init, credentials: "include" });
+     }
+   }
+diff --git a/packages/client-runtime/src/authorization/remote.ts b/packages/client-runtime/src/authorization/remote.ts
+index 68299df0cf..c13043e80b 100644
+--- a/packages/client-runtime/src/authorization/remote.ts
++++ b/packages/client-runtime/src/authorization/remote.ts
+@@ -277,6 +277,8 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
+   const url = new URL(wsBaseUrl);
+   if (url.pathname === "" || url.pathname === "/") {
+     url.pathname = "/ws";
++  } else if (!url.pathname.endsWith("/ws")) {
++    url.pathname = `${url.pathname.replace(/\/?$/, "/")}ws`;
+   }
+   return url;
+ }
+diff --git a/packages/client-runtime/src/connection/resolver.ts b/packages/client-runtime/src/connection/resolver.ts
+index ba2ab3a650..2a4b0f9f02 100644
+--- a/packages/client-runtime/src/connection/resolver.ts
++++ b/packages/client-runtime/src/connection/resolver.ts
+@@ -85,6 +85,8 @@ function primarySocketUrl(
+   const url = new URL(target.wsBaseUrl);
+   if (url.pathname === "" || url.pathname === "/") {
+     url.pathname = "/ws";
++  } else if (!url.pathname.endsWith("/ws")) {
++    url.pathname = `${url.pathname.replace(/\/?$/, "/")}ws`;
+   }
+   appendClientConnectionParams(url, clientMetadata, "direct", owners);
+   return url.toString();
+diff --git a/packages/client-runtime/src/environment/endpoint.ts b/packages/client-runtime/src/environment/endpoint.ts
+index 4178259361..392af11d2f 100644
+--- a/packages/client-runtime/src/environment/endpoint.ts
++++ b/packages/client-runtime/src/environment/endpoint.ts
+@@ -2,7 +2,9 @@ export * from "@t3tools/shared/advertisedEndpoint";
+ 
+ export const environmentEndpointUrl = (httpBaseUrl: string, pathname: string): string => {
+   const url = new URL(httpBaseUrl);
+-  url.pathname = pathname;
++  const basePath = normalizedBasePath(url.pathname);
++  url.pathname =
++    basePath === "/" ? pathname : basePath + pathname.replace(/^\/+/, "");
+   url.search = "";
+   url.hash = "";
+   return url.toString();
+diff --git a/packages/client-runtime/src/rpc/http.ts b/packages/client-runtime/src/rpc/http.ts
+index 18f1eccad9..a4c166889f 100644
+--- a/packages/client-runtime/src/rpc/http.ts
++++ b/packages/client-runtime/src/rpc/http.ts
+@@ -11,6 +11,7 @@ import {
+   type EnvironmentResourceNotFoundError,
+   type EnvironmentScopeRequiredError,
+ } from "@t3tools/contracts";
++import { normalizedBasePath } from "@t3tools/shared/advertisedEndpoint";
+ import * as HttpObservability from "@t3tools/shared/httpObservability";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+@@ -102,7 +103,7 @@ export const layerRemoteHttpClient = (
+ 
+ const remoteApiBaseUrl = (httpBaseUrl: string): string => {
+   const url = new URL(httpBaseUrl);
+-  url.pathname = "/";
++  url.pathname = normalizedBasePath(url.pathname);
+   url.search = "";
+   url.hash = "";
+   return url.toString();
+diff --git a/packages/shared/src/advertisedEndpoint.ts b/packages/shared/src/advertisedEndpoint.ts
+index 14537ed69c..ecca7111ad 100644
+--- a/packages/shared/src/advertisedEndpoint.ts
++++ b/packages/shared/src/advertisedEndpoint.ts
+@@ -20,6 +20,16 @@ export interface CreateAdvertisedEndpointInput {
+   readonly description?: string;
+ }
+ 
++const WORKSPACE_BASE_PATH = /^\/workspaces\/(workspace-[a-f0-9]{24})\/?$/;
++
++// Nightshift mounts a workspace's T3 server under /workspaces/<id>/. Keep
++// that mount point when normalizing its base URL; every other URL lives at
++// the origin root.
++export function normalizedBasePath(pathname: string): string {
++  const match = WORKSPACE_BASE_PATH.exec(pathname);
++  return match ? `/workspaces/${match[1]}/` : "/";
++}
++
+ export function normalizeHttpBaseUrl(rawValue: string): string {
+   const url = new URL(rawValue);
+   if (url.protocol === "ws:") {
+@@ -32,7 +42,7 @@ export function normalizeHttpBaseUrl(rawValue: string): string {
+     throw new Error(`Endpoint must use HTTP or HTTPS. Received ${url.protocol}`);
+   }
+ 
+-  url.pathname = "/";
++  url.pathname = normalizedBasePath(url.pathname);
+   url.search = "";
+   url.hash = "";
+   return url.toString();
+diff --git a/packages/shared/src/remote.ts b/packages/shared/src/remote.ts
+index 69439feddf..81300c0690 100644
+--- a/packages/shared/src/remote.ts
++++ b/packages/shared/src/remote.ts
+@@ -1,5 +1,6 @@
+ import * as Schema from "effect/Schema";
+ 
++import { normalizedBasePath } from "./advertisedEndpoint.ts";
+ import { parseUrl } from "./url.ts";
+ 
+ const PAIRING_TOKEN_PARAM = "token";
+@@ -101,7 +102,7 @@ const normalizeRemoteBaseUrl = (
+       protocol: url.protocol,
+     });
+   }
+-  url.pathname = "/";
++  url.pathname = normalizedBasePath(url.pathname);
+   url.search = "";
+   url.hash = "";
+   return url;
+@@ -114,7 +115,7 @@ const toHttpBaseUrl = (url: URL): string => {
+   } else if (next.protocol === "wss:") {
+     next.protocol = "https:";
+   }
+-  next.pathname = "/";
++  next.pathname = normalizedBasePath(next.pathname);
+   next.search = "";
+   next.hash = "";
+   return next.toString();
+@@ -127,7 +128,7 @@ const toWsBaseUrl = (url: URL): string => {
+   } else if (next.protocol === "https:") {
+     next.protocol = "wss:";
+   }
+-  next.pathname = "/";
++  next.pathname = normalizedBasePath(next.pathname);
+   next.search = "";
+   next.hash = "";
+   return next.toString();
+-- 
+2.53.0
+

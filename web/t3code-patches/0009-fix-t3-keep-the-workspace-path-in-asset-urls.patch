@@ -1,0 +1,161 @@
+From 8e5b2695b6bc60f0151a9c641e501ab20b4a4932 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:37:17 +0000
+Subject: [PATCH 09/16] fix(t3): keep the workspace path in asset urls
+
+---
+ packages/client-runtime/src/environment/endpoint.ts |  7 +++----
+ packages/client-runtime/src/state/assetUrlMinter.ts |  3 ++-
+ packages/client-runtime/src/state/assets.ts         |  5 ++++-
+ packages/client-runtime/src/webhookAddress.ts       |  3 ++-
+ packages/shared/src/advertisedEndpoint.ts           | 10 ++++++++++
+ packages/shared/src/filePreview.ts                  |  7 ++++---
+ packages/shared/src/preview.ts                      |  3 ++-
+ 7 files changed, 27 insertions(+), 11 deletions(-)
+
+diff --git a/packages/client-runtime/src/environment/endpoint.ts b/packages/client-runtime/src/environment/endpoint.ts
+index 392af11d2f..ada9d5a225 100644
+--- a/packages/client-runtime/src/environment/endpoint.ts
++++ b/packages/client-runtime/src/environment/endpoint.ts
+@@ -1,10 +1,9 @@
++import { joinEnvironmentUrl } from "@t3tools/shared/advertisedEndpoint";
++
+ export * from "@t3tools/shared/advertisedEndpoint";
+ 
+ export const environmentEndpointUrl = (httpBaseUrl: string, pathname: string): string => {
+-  const url = new URL(httpBaseUrl);
+-  const basePath = normalizedBasePath(url.pathname);
+-  url.pathname =
+-    basePath === "/" ? pathname : basePath + pathname.replace(/^\/+/, "");
++  const url = joinEnvironmentUrl(httpBaseUrl, pathname);
+   url.search = "";
+   url.hash = "";
+   return url.toString();
+diff --git a/packages/client-runtime/src/state/assetUrlMinter.ts b/packages/client-runtime/src/state/assetUrlMinter.ts
+index 3f61b0cebc..a1f6693547 100644
+--- a/packages/client-runtime/src/state/assetUrlMinter.ts
++++ b/packages/client-runtime/src/state/assetUrlMinter.ts
+@@ -1,4 +1,5 @@
+ import { type AssetCreateUrlInput, type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
++import { joinEnvironmentUrl } from "@t3tools/shared/advertisedEndpoint";
+ import * as Context from "effect/Context";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+@@ -13,7 +14,7 @@ const requestAssetUrl = (input: AssetCreateUrlInput) => request(WS_METHODS.asset
+ 
+ export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
+   try {
+-    return new URL(relativeUrl, httpBaseUrl).toString();
++    return joinEnvironmentUrl(httpBaseUrl, relativeUrl).toString();
+   } catch {
+     return null;
+   }
+diff --git a/packages/client-runtime/src/state/assets.ts b/packages/client-runtime/src/state/assets.ts
+index d0bbb0a22a..32675e8114 100644
+--- a/packages/client-runtime/src/state/assets.ts
++++ b/packages/client-runtime/src/state/assets.ts
+@@ -295,7 +295,10 @@ export function createAssetEnvironmentAtoms<R, E>(
+     const asset = yield* registry
+       .run(local.environmentId, minter.mint(input))
+       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
+-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
++    return {
++      ...asset,
++      relativeUrl: resolveAssetUrl(local.httpBaseUrl, asset.relativeUrl) ?? asset.relativeUrl,
++    };
+   });
+   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
+     label: "environment-data:assets:create-url",
+diff --git a/packages/client-runtime/src/webhookAddress.ts b/packages/client-runtime/src/webhookAddress.ts
+index f1445e2fce..5507e3ddd9 100644
+--- a/packages/client-runtime/src/webhookAddress.ts
++++ b/packages/client-runtime/src/webhookAddress.ts
+@@ -1,4 +1,5 @@
+ import type { ScheduledTaskWebhookEndpoint } from "@t3tools/contracts";
++import { joinEnvironmentUrl } from "@t3tools/shared/advertisedEndpoint";
+ import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+ import { mSource, msg } from "gt-i18n";
+ import type { M } from "gt-i18n";
+@@ -24,7 +25,7 @@ export function webhookAddress(
+       note: resolve(msg("Link this environment to T3 Connect for a public URL.")),
+     };
+   }
+-  const url = new URL(endpoint.path, httpBaseUrl);
++  const url = joinEnvironmentUrl(httpBaseUrl, endpoint.path);
+   return {
+     address: url.href,
+     copyable: true,
+diff --git a/packages/shared/src/advertisedEndpoint.ts b/packages/shared/src/advertisedEndpoint.ts
+index ecca7111ad..01b27e1cf0 100644
+--- a/packages/shared/src/advertisedEndpoint.ts
++++ b/packages/shared/src/advertisedEndpoint.ts
+@@ -30,6 +30,16 @@ export function normalizedBasePath(pathname: string): string {
+   return match ? `/workspaces/${match[1]}/` : "/";
+ }
+ 
++export function joinEnvironmentUrl(httpBaseUrl: string, pathAndQuery: string): URL {
++  const base = new URL(httpBaseUrl);
++  const basePath = normalizedBasePath(base.pathname);
++  const next = new URL(pathAndQuery, base);
++  if (basePath !== "/" && pathAndQuery.startsWith("/")) {
++    next.pathname = basePath + next.pathname.replace(/^\/+/, "");
++  }
++  return next;
++}
++
+ export function normalizeHttpBaseUrl(rawValue: string): string {
+   const url = new URL(rawValue);
+   if (url.protocol === "ws:") {
+diff --git a/packages/shared/src/filePreview.ts b/packages/shared/src/filePreview.ts
+index 3c9e139897..d1c7c0bad5 100644
+--- a/packages/shared/src/filePreview.ts
++++ b/packages/shared/src/filePreview.ts
+@@ -16,20 +16,21 @@ import { parseUrl } from "./url.ts";
+ import { videoMimeType } from "./video.ts";
+ 
+ const EPUB_PREVIEW_PATH = "/epub-preview.html";
++const ASSET_PATH = /^(?:\/workspaces\/workspace-[a-f0-9]{24})?\/api\/assets\//;
+ 
+ export function epubPreviewRequest(url: URL): { src: string; name: string } | null {
+   const params = new URLSearchParams(url.hash.slice(1));
+   const path = params.get("file");
+-  if (!path?.startsWith("/api/assets/")) return null;
++  if (!path || !ASSET_PATH.test(path)) return null;
+   const asset = parseUrl(path, url.origin);
+-  if (asset?.origin !== url.origin || !asset.pathname.startsWith("/api/assets/")) return null;
++  if (asset?.origin !== url.origin || !ASSET_PATH.test(asset.pathname)) return null;
+   return { src: asset.href, name: params.get("name")?.slice(0, 300) || "EPUB" };
+ }
+ 
+ export function epubPreviewUrl(uri: string, name: string) {
+   const asset = parseUrl(uri);
+   if (!asset || (asset.protocol !== "https:" && asset.protocol !== "http:")) return null;
+-  if (!asset.pathname.startsWith("/api/assets/") || asset.username || asset.password) return null;
++  if (!ASSET_PATH.test(asset.pathname) || asset.username || asset.password) return null;
+   const viewer = new URL(EPUB_PREVIEW_PATH, asset.origin);
+   viewer.hash = new URLSearchParams({ file: asset.pathname + asset.search, name }).toString();
+   return viewer.href;
+diff --git a/packages/shared/src/preview.ts b/packages/shared/src/preview.ts
+index 2b3a90809a..b3e7db2f15 100644
+--- a/packages/shared/src/preview.ts
++++ b/packages/shared/src/preview.ts
+@@ -1,6 +1,7 @@
+ import type { BrowserSearchEngine } from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ 
++import { joinEnvironmentUrl } from "./advertisedEndpoint.ts";
+ import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
+ 
+ const TAB_ID_PREFIX = "tab_";
+@@ -29,7 +30,7 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null):
+     }
+     // The browser may run on the host's loopback address. Fetch signed bytes
+     // through this client's environment connection, including remote routes.
+-    return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
++    return joinEnvironmentUrl(baseUrl.toString(), `${url.pathname}${url.search}${url.hash}`).href;
+   } catch {
+     return null;
+   }
+-- 
+2.53.0
+

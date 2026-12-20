@@ -1,5 +1,18 @@
+From 68227cb76264f69305e99612d2095c5719037429 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:14:05 +0000
+Subject: [PATCH 02/16] feat(t3): add workspace pool controls
+
+---
+ .../SessionComposer.browser.test.tsx          |  24 ++
+ apps/web/src/nightshift/SessionComposer.tsx   |  32 +-
+ apps/web/src/nightshift/WorkspacePool.tsx     | 335 ++++++++++++++++++
+ apps/web/src/nightshift/Workspaces.tsx        |  53 ++-
+ 4 files changed, 424 insertions(+), 20 deletions(-)
+ create mode 100644 apps/web/src/nightshift/WorkspacePool.tsx
+
 diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
-index b3270af6..7867e46b 100644
+index b3270af6a8..7867e46b4c 100644
 --- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 @@ -58,3 +58,27 @@ it("sends the T3 message with the workspace options selected in the composer", a
@@ -31,7 +44,7 @@ index b3270af6..7867e46b 100644
 +    .toHaveTextContent("Local Kubernetes");
 +});
 diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
-index ba7349ba..43caeb55 100644
+index ba7349baa1..43caeb55b6 100644
 --- a/apps/web/src/nightshift/SessionComposer.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.tsx
 @@ -1,7 +1,7 @@
@@ -41,14 +54,14 @@ index ba7349ba..43caeb55 100644
 -import { ChevronDownIcon, CpuIcon, FolderGit2Icon, GitBranchIcon } from "lucide-react";
 +import { ChevronDownIcon, CpuIcon, FolderGit2Icon, GitBranchIcon, ServerIcon } from "lucide-react";
  import { type ReactNode, useRef, useState } from "react";
-
+ 
  import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
 @@ -24,6 +24,7 @@ import { composerRequiresModifier } from "../composer-logic";
  import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
  import { useClientSettings } from "../hooks/useSettings";
  import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 +import { type SandboxPoolAccount, quotaHint } from "./WorkspacePool";
-
+ 
  export interface SandboxSize {
    readonly name: string;
 @@ -38,6 +39,7 @@ export interface SessionPrompt {
@@ -57,7 +70,7 @@ index ba7349ba..43caeb55 100644
    readonly model: string;
 +  readonly sandboxAccountId?: string;
  }
-
+ 
  function Picker({
 @@ -88,6 +90,7 @@ const preferencesSchema = Schema.Struct({
    size: Schema.String,
@@ -68,7 +81,7 @@ index ba7349ba..43caeb55 100644
  const defaultPreferences: typeof preferencesSchema.Type = {
    agent,
 @@ -106,10 +109,12 @@ function isRepository(value: string) {
-
+ 
  export function SessionComposer({
    sizes,
 +  sandboxAccounts = [],
@@ -126,139 +139,9 @@ index ba7349ba..43caeb55 100644
                  <Picker
                    label={gt`Sandbox size`}
                    icon={<ComposerControlIcon icon={CpuIcon} />}
-diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
-index 61fa2fa4..309c2bef 100644
---- a/apps/web/src/nightshift/Workspaces.tsx
-+++ b/apps/web/src/nightshift/Workspaces.tsx
-@@ -81,12 +81,22 @@ import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
- import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
- import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
- import { WorkspaceLabels } from "./WorkspaceLabels";
-+import { nightshiftAPI, useWorkspacePool, WorkspacePool } from "./WorkspacePool";
-
- interface Workspace {
-   readonly id: string;
-   readonly createdAt: string;
-   readonly spec: { readonly name: string; readonly repo: string };
--  readonly status: "starting" | "ready" | "stopping" | "stopped" | "failed";
-+  readonly status:
-+    | "starting"
-+    | "ready"
-+    | "stopping"
-+    | "stopped"
-+    | "failed"
-+    | "create_unresolved"
-+    | "unavailable";
-+  readonly sandboxAccountId?: string;
-+  readonly sandboxDecision?: string;
- }
-
- interface Registry {
-@@ -106,21 +116,7 @@ function hasStatus(failure: unknown): failure is { status: number } {
- }
-
- async function api<A>(bearer: string, path = "", method = "GET", body?: object): Promise<A> {
--  const headers = new Headers({ Authorization: `Bearer ${bearer}` });
--  if (body) headers.set("Content-Type", "application/json");
--  const response = await fetch(`/v1/workspace-sessions${path}`, {
--    method,
--    headers,
--    cache: "no-store",
--    ...(body ? { body: JSON.stringify(body) } : {}),
--  });
--  if (!response.ok) {
--    const detail = await response.json().catch(() => ({}));
--    throw Object.assign(new Error(detail.detail || response.statusText), {
--      status: response.status,
--    });
--  }
--  return response.json() as Promise<A>;
-+  return nightshiftAPI<A>(bearer, `workspace-sessions${path}`, method, body);
- }
-
- async function attach(bearer: string, id: string) {
-@@ -159,6 +155,7 @@ function useController() {
-   const connected = useConnectedEnvironmentIds();
-   const { isReady: catalogReady } = useEnvironments();
-   const [bearer, setBearer] = useState(() => sessionStorage.getItem(bearerKey) ?? "");
-+  const pool = useWorkspacePool(bearer);
-   const [registry, setRegistry] = useState(empty);
-   const [, segment, draftId] = location.pathname.split("/");
-   const draftEnvironment = useComposerDraftStore((store) =>
-@@ -344,7 +341,15 @@ function useController() {
-     setBearer(value);
-   };
-
--  const create = async ({ prompt, repo, ref, size, agent, model }: SessionPrompt) => {
-+  const create = async ({
-+    prompt,
-+    repo,
-+    ref,
-+    size,
-+    agent,
-+    model,
-+    sandboxAccountId,
-+  }: SessionPrompt) => {
-     setBusy(true);
-     try {
-       const created = await api<Workspace>(bearer, "", "POST", {
-@@ -356,6 +361,7 @@ function useController() {
-         size,
-         agent,
-         model,
-+        sandboxAccountId,
-       });
-       setRegistry((value) => ({ ...value, sessions: [created, ...value.sessions] }));
-       setPending({ id: created.id, prompt });
-@@ -416,6 +422,7 @@ function useController() {
-
-   return {
-     bearer,
-+    pool,
-     registry,
-     selected,
-     openThreadId: !atIndex && segment !== "draft" ? draftId : null,
-@@ -503,12 +510,14 @@ function SessionStatus({ status }: { status: Workspace["status"] }) {
-     stopping: gt`Stopping`,
-     stopped: gt`Stopped`,
-     failed: gt`Failed`,
-+    create_unresolved: gt`Create unresolved`,
-+    unavailable: gt`Unavailable`,
-   }[status];
-   return (
-     <span className="shrink-0 text-info-foreground" role="img" aria-label={label}>
-       {status === "starting" || status === "stopping" ? (
-         <Spinner size="xs" aria-hidden />
--      ) : status === "failed" ? (
-+      ) : status === "failed" || status === "create_unresolved" || status === "unavailable" ? (
-         <CircleAlertIcon className="size-3 text-error-foreground" aria-hidden />
-       ) : status === "stopped" ? (
-         <CirclePauseIcon className="size-3 text-muted-foreground" aria-hidden />
-@@ -530,6 +539,7 @@ export function NightshiftSessions() {
-       <SidebarMenuButton onClick={() => state.select(null)} isActive={!state.selected}>
-         <SquarePenIcon aria-hidden /> <T>New session</T>
-       </SidebarMenuButton>
-+      <WorkspacePool bearer={state.bearer} pool={state.pool} sessions={state.registry.sessions} />
-       <SidebarMenu>
-         {state.registry.sessions.map((item) => {
-           const environment = workspaceEnvironment(item.id);
-@@ -767,7 +777,12 @@ export function NightshiftHome() {
-             <h1 className="text-center text-2xl font-medium tracking-tight">
-               <T>What should we build?</T>
-             </h1>
--            <SessionComposer sizes={state.registry.sizes} busy={state.busy} onSend={state.create} />
-+            <SessionComposer
-+              sizes={state.registry.sizes}
-+              sandboxAccounts={state.pool.accounts}
-+              busy={state.busy}
-+              onSend={state.create}
-+            />
-           </>
-         )}
-         {state.error && !state.selected ? (
 diff --git a/apps/web/src/nightshift/WorkspacePool.tsx b/apps/web/src/nightshift/WorkspacePool.tsx
 new file mode 100644
-index 00000000..7ba9a832
+index 0000000000..7ba9a832ea
 --- /dev/null
 +++ b/apps/web/src/nightshift/WorkspacePool.tsx
 @@ -0,0 +1,335 @@
@@ -597,3 +480,136 @@ index 00000000..7ba9a832
 +    </Dialog>
 +  );
 +}
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 61fa2fa4dd..309c2befbe 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -81,12 +81,22 @@ import { isNightshiftWeb, nightshiftWorkspaceOrigin } from "./mode";
+ import { recentWorkspaceThread, stopWorkspace } from "./sessionLanding";
+ import { SessionComposer, type SandboxSize, type SessionPrompt } from "./SessionComposer";
+ import { WorkspaceLabels } from "./WorkspaceLabels";
++import { nightshiftAPI, useWorkspacePool, WorkspacePool } from "./WorkspacePool";
+ 
+ interface Workspace {
+   readonly id: string;
+   readonly createdAt: string;
+   readonly spec: { readonly name: string; readonly repo: string };
+-  readonly status: "starting" | "ready" | "stopping" | "stopped" | "failed";
++  readonly status:
++    | "starting"
++    | "ready"
++    | "stopping"
++    | "stopped"
++    | "failed"
++    | "create_unresolved"
++    | "unavailable";
++  readonly sandboxAccountId?: string;
++  readonly sandboxDecision?: string;
+ }
+ 
+ interface Registry {
+@@ -106,21 +116,7 @@ function hasStatus(failure: unknown): failure is { status: number } {
+ }
+ 
+ async function api<A>(bearer: string, path = "", method = "GET", body?: object): Promise<A> {
+-  const headers = new Headers({ Authorization: `Bearer ${bearer}` });
+-  if (body) headers.set("Content-Type", "application/json");
+-  const response = await fetch(`/v1/workspace-sessions${path}`, {
+-    method,
+-    headers,
+-    cache: "no-store",
+-    ...(body ? { body: JSON.stringify(body) } : {}),
+-  });
+-  if (!response.ok) {
+-    const detail = await response.json().catch(() => ({}));
+-    throw Object.assign(new Error(detail.detail || response.statusText), {
+-      status: response.status,
+-    });
+-  }
+-  return response.json() as Promise<A>;
++  return nightshiftAPI<A>(bearer, `workspace-sessions${path}`, method, body);
+ }
+ 
+ async function attach(bearer: string, id: string) {
+@@ -159,6 +155,7 @@ function useController() {
+   const connected = useConnectedEnvironmentIds();
+   const { isReady: catalogReady } = useEnvironments();
+   const [bearer, setBearer] = useState(() => sessionStorage.getItem(bearerKey) ?? "");
++  const pool = useWorkspacePool(bearer);
+   const [registry, setRegistry] = useState(empty);
+   const [, segment, draftId] = location.pathname.split("/");
+   const draftEnvironment = useComposerDraftStore((store) =>
+@@ -344,7 +341,15 @@ function useController() {
+     setBearer(value);
+   };
+ 
+-  const create = async ({ prompt, repo, ref, size, agent, model }: SessionPrompt) => {
++  const create = async ({
++    prompt,
++    repo,
++    ref,
++    size,
++    agent,
++    model,
++    sandboxAccountId,
++  }: SessionPrompt) => {
+     setBusy(true);
+     try {
+       const created = await api<Workspace>(bearer, "", "POST", {
+@@ -356,6 +361,7 @@ function useController() {
+         size,
+         agent,
+         model,
++        sandboxAccountId,
+       });
+       setRegistry((value) => ({ ...value, sessions: [created, ...value.sessions] }));
+       setPending({ id: created.id, prompt });
+@@ -416,6 +422,7 @@ function useController() {
+ 
+   return {
+     bearer,
++    pool,
+     registry,
+     selected,
+     openThreadId: !atIndex && segment !== "draft" ? draftId : null,
+@@ -503,12 +510,14 @@ function SessionStatus({ status }: { status: Workspace["status"] }) {
+     stopping: gt`Stopping`,
+     stopped: gt`Stopped`,
+     failed: gt`Failed`,
++    create_unresolved: gt`Create unresolved`,
++    unavailable: gt`Unavailable`,
+   }[status];
+   return (
+     <span className="shrink-0 text-info-foreground" role="img" aria-label={label}>
+       {status === "starting" || status === "stopping" ? (
+         <Spinner size="xs" aria-hidden />
+-      ) : status === "failed" ? (
++      ) : status === "failed" || status === "create_unresolved" || status === "unavailable" ? (
+         <CircleAlertIcon className="size-3 text-error-foreground" aria-hidden />
+       ) : status === "stopped" ? (
+         <CirclePauseIcon className="size-3 text-muted-foreground" aria-hidden />
+@@ -530,6 +539,7 @@ export function NightshiftSessions() {
+       <SidebarMenuButton onClick={() => state.select(null)} isActive={!state.selected}>
+         <SquarePenIcon aria-hidden /> <T>New session</T>
+       </SidebarMenuButton>
++      <WorkspacePool bearer={state.bearer} pool={state.pool} sessions={state.registry.sessions} />
+       <SidebarMenu>
+         {state.registry.sessions.map((item) => {
+           const environment = workspaceEnvironment(item.id);
+@@ -767,7 +777,12 @@ export function NightshiftHome() {
+             <h1 className="text-center text-2xl font-medium tracking-tight">
+               <T>What should we build?</T>
+             </h1>
+-            <SessionComposer sizes={state.registry.sizes} busy={state.busy} onSend={state.create} />
++            <SessionComposer
++              sizes={state.registry.sizes}
++              sandboxAccounts={state.pool.accounts}
++              busy={state.busy}
++              onSend={state.create}
++            />
+           </>
+         )}
+         {state.error && !state.selected ? (
+-- 
+2.53.0
+

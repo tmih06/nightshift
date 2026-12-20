@@ -1,5 +1,34 @@
+From 756a44053d3bf01530694cba8d185342e1dd459a Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Sun, 20 Dec 2026 11:14:04 +0000
+Subject: [PATCH 01/16] feat(t3): add nightshift workspace sessions
+
+---
+ apps/web/src/components/Sidebar.tsx           |  11 +-
+ apps/web/src/hostedPairing.ts                 |   2 +
+ apps/web/src/lib/runtime.ts                   |   3 +-
+ .../SessionComposer.browser.test.tsx          |  60 ++
+ apps/web/src/nightshift/SessionComposer.tsx   | 325 ++++++
+ apps/web/src/nightshift/WorkspaceLabels.ts    |  10 +
+ apps/web/src/nightshift/Workspaces.tsx        | 930 ++++++++++++++++++
+ apps/web/src/nightshift/mode.ts               |  22 +
+ .../web/src/nightshift/sessionLanding.test.ts |  60 ++
+ apps/web/src/nightshift/sessionLanding.ts     |  32 +
+ apps/web/src/routes/__root.tsx                |   9 +-
+ apps/web/src/routes/_chat.index.tsx           |   9 +
+ apps/web/src/state/entities.ts                |  25 +-
+ apps/web/src/state/environments.ts            |  27 +-
+ 14 files changed, 1509 insertions(+), 16 deletions(-)
+ create mode 100644 apps/web/src/nightshift/SessionComposer.browser.test.tsx
+ create mode 100644 apps/web/src/nightshift/SessionComposer.tsx
+ create mode 100644 apps/web/src/nightshift/WorkspaceLabels.ts
+ create mode 100644 apps/web/src/nightshift/Workspaces.tsx
+ create mode 100644 apps/web/src/nightshift/mode.ts
+ create mode 100644 apps/web/src/nightshift/sessionLanding.test.ts
+ create mode 100644 apps/web/src/nightshift/sessionLanding.ts
+
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 97ecbb49..522710c8 100644
+index 97ecbb49cc..522710c808 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -251,6 +251,8 @@ import { copyThreadReference } from "../lib/copyThreadReference";
@@ -49,27 +78,27 @@ index 97ecbb49..522710c8 100644
                sensors={dndSensors}
                autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
 diff --git a/apps/web/src/hostedPairing.ts b/apps/web/src/hostedPairing.ts
-index 6a0998e6..1795a13e 100644
+index 6a0998e6b3..1795a13eec 100644
 --- a/apps/web/src/hostedPairing.ts
 +++ b/apps/web/src/hostedPairing.ts
 @@ -1,6 +1,7 @@
  import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-
+ 
  import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 +import { isNightshiftWeb } from "./nightshift/mode";
-
+ 
  export interface HostedPairingRequest {
    readonly host: string;
 @@ -32,6 +33,7 @@ function originFromUrl(value: string): string | null {
  }
-
+ 
  export function isHostedStaticApp(url?: URL): boolean {
 +  if (isNightshiftWeb()) return true;
    if (configuredBackendUrl()) {
      return false;
    }
 diff --git a/apps/web/src/lib/runtime.ts b/apps/web/src/lib/runtime.ts
-index 51af0894..40db3b3d 100644
+index 51af089468..40db3b3d0e 100644
 --- a/apps/web/src/lib/runtime.ts
 +++ b/apps/web/src/lib/runtime.ts
 @@ -16,12 +16,13 @@ import {
@@ -77,11 +106,11 @@ index 51af0894..40db3b3d 100644
  } from "../cloud/publicConfig";
  import * as ClientTracer from "../observability/clientTracer";
 +import { fetchNightshiftWorkspace } from "../nightshift/mode";
-
+ 
  function configuredRelayUrl(): string {
    return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
  }
-
+ 
 -const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
 +const layerHttpClient = layerRemoteHttpClient(fetchNightshiftWorkspace);
  const layerRelayTracing = RelayTracing.layer(
@@ -89,7 +118,7 @@ index 51af0894..40db3b3d 100644
    {
 diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 new file mode 100644
-index 00000000..b3270af6
+index 0000000000..b3270af6a8
 --- /dev/null
 +++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 @@ -0,0 +1,60 @@
@@ -155,7 +184,7 @@ index 00000000..b3270af6
 +});
 diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
 new file mode 100644
-index 00000000..ba7349ba
+index 0000000000..ba7349baa1
 --- /dev/null
 +++ b/apps/web/src/nightshift/SessionComposer.tsx
 @@ -0,0 +1,325 @@
@@ -486,7 +515,7 @@ index 00000000..ba7349ba
 +}
 diff --git a/apps/web/src/nightshift/WorkspaceLabels.ts b/apps/web/src/nightshift/WorkspaceLabels.ts
 new file mode 100644
-index 00000000..aea34423
+index 0000000000..aea3442372
 --- /dev/null
 +++ b/apps/web/src/nightshift/WorkspaceLabels.ts
 @@ -0,0 +1,10 @@
@@ -502,7 +531,7 @@ index 00000000..aea34423
 +}
 diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
 new file mode 100644
-index 00000000..61fa2fa4
+index 0000000000..61fa2fa4dd
 --- /dev/null
 +++ b/apps/web/src/nightshift/Workspaces.tsx
 @@ -0,0 +1,930 @@
@@ -1438,7 +1467,7 @@ index 00000000..61fa2fa4
 +}
 diff --git a/apps/web/src/nightshift/mode.ts b/apps/web/src/nightshift/mode.ts
 new file mode 100644
-index 00000000..fc5c1e5c
+index 0000000000..fc5c1e5c75
 --- /dev/null
 +++ b/apps/web/src/nightshift/mode.ts
 @@ -0,0 +1,22 @@
@@ -1466,7 +1495,7 @@ index 00000000..fc5c1e5c
 +}
 diff --git a/apps/web/src/nightshift/sessionLanding.test.ts b/apps/web/src/nightshift/sessionLanding.test.ts
 new file mode 100644
-index 00000000..efe7efc6
+index 0000000000..efe7efc6a3
 --- /dev/null
 +++ b/apps/web/src/nightshift/sessionLanding.test.ts
 @@ -0,0 +1,60 @@
@@ -1532,7 +1561,7 @@ index 00000000..efe7efc6
 +});
 diff --git a/apps/web/src/nightshift/sessionLanding.ts b/apps/web/src/nightshift/sessionLanding.ts
 new file mode 100644
-index 00000000..c098f8cb
+index 0000000000..c098f8cbd8
 --- /dev/null
 +++ b/apps/web/src/nightshift/sessionLanding.ts
 @@ -0,0 +1,32 @@
@@ -1569,11 +1598,11 @@ index 00000000..c098f8cb
 +  }
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 8d43d67d..6602df73 100644
+index 8d43d67dee..6602df7310 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
 @@ -17,6 +17,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
-
+ 
  import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
  import { AppSidebarLayout } from "../components/AppSidebarLayout";
 +import { NightshiftProvider } from "../nightshift/Workspaces";
@@ -1596,7 +1625,7 @@ index 8d43d67d..6602df73 100644
        <ThreadPopoutHost />
      </CommandPalette>
 diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
-index 0750bbfe..5f95a8e2 100644
+index 0750bbfe52..5f95a8e286 100644
 --- a/apps/web/src/routes/_chat.index.tsx
 +++ b/apps/web/src/routes/_chat.index.tsx
 @@ -28,10 +28,17 @@ import {
@@ -1605,9 +1634,9 @@ index 0750bbfe..5f95a8e2 100644
  import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 +import { NightshiftHome } from "../nightshift/Workspaces";
 +import { isNightshiftWeb } from "../nightshift/mode";
-
+ 
  const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
-
+ 
  function ChatIndexRouteView() {
 +  if (isNightshiftWeb()) return <NightshiftHome />;
 +  return <DefaultIndexRouteView />;
@@ -1616,17 +1645,17 @@ index 0750bbfe..5f95a8e2 100644
 +function DefaultIndexRouteView() {
    const { authGateState } = Route.useRouteContext();
    const { environments, isReady } = useEnvironments();
-
+ 
 @@ -154,5 +161,7 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
  }
-
+ 
  export const Route = createFileRoute("/_chat/")({
 +  validateSearch: (search: Record<string, unknown>): { session?: string } =>
 +    typeof search.session === "string" ? { session: search.session } : {},
    component: ChatIndexRouteView,
  });
 diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
-index e2589e23..d20919b5 100644
+index e2589e23b1..d20919b56d 100644
 --- a/apps/web/src/state/entities.ts
 +++ b/apps/web/src/state/entities.ts
 @@ -34,6 +34,7 @@ import type {
@@ -1639,7 +1668,7 @@ index e2589e23..d20919b5 100644
  import { environmentPresentations } from "./presentation";
 @@ -109,7 +110,13 @@ export function useEnvironmentThreadRefs(
  }
-
+ 
  export function useProjects(): ReadonlyArray<EnvironmentProject> {
 -  return useAtomValue(environmentProjects.projectsAtom);
 +  const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -1650,11 +1679,11 @@ index e2589e23..d20919b5 100644
 +        withWorkspaceProjectTitle(project, labels.get(project.environmentId)?.project),
 +      );
  }
-
+ 
  /**
 @@ -175,7 +182,21 @@ export function useDelegatedUnderParent(): ReadonlySet<string> {
  }
-
+ 
  export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
 -  return useAtomValue(ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref));
 +  const project = useAtomValue(
@@ -1673,15 +1702,15 @@ index e2589e23..d20919b5 100644
 +    ? { ...project, title }
 +    : project;
  }
-
+ 
  export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
 diff --git a/apps/web/src/state/environments.ts b/apps/web/src/state/environments.ts
-index fe75ab28..c449cbc0 100644
+index fe75ab2827..c449cbc0b5 100644
 --- a/apps/web/src/state/environments.ts
 +++ b/apps/web/src/state/environments.ts
 @@ -10,6 +10,7 @@ import * as Option from "effect/Option";
  import { useState } from "react";
-
+ 
  import { environmentCatalog } from "../connection/catalog";
 +import { useWorkspaceLabels } from "../nightshift/WorkspaceLabels";
  import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -1689,13 +1718,13 @@ index fe75ab28..c449cbc0 100644
    environmentPresentations,
 @@ -43,13 +44,16 @@ function projectEnvironmentPresentation(
  }
-
+ 
  export function useEnvironments() {
 +  const labels = useWorkspaceLabels();
    const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
    const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
    const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
-
+ 
 -  const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
 -    projectEnvironmentPresentation(environmentId, presentation),
 -  );
@@ -1704,7 +1733,7 @@ index fe75ab28..c449cbc0 100644
 +    const label = labels.get(environmentId)?.session;
 +    return label ? { ...environment, label } : environment;
 +  });
-
+ 
    return {
      isReady: catalog.isReady,
 @@ -90,9 +94,11 @@ export function useEnvironment(
@@ -1720,11 +1749,11 @@ index fe75ab28..c449cbc0 100644
 +  const label = labels.get(environmentId)?.session;
 +  return label ? { ...environment, label } : environment;
  }
-
+ 
  export function usePrimaryEnvironment(): EnvironmentPresentation | null {
 @@ -121,7 +127,14 @@ export function useRetainedRelayEnvironments() {
  }
-
+ 
  export function useEnvironmentIdentities() {
 -  return useAtomValue(environmentSummaries.identitiesAtom);
 +  const identities = useAtomValue(environmentSummaries.identitiesAtom);
@@ -1736,5 +1765,8 @@ index fe75ab28..c449cbc0 100644
 +        return label ? { ...identity, label } : identity;
 +      });
  }
-
+ 
  export function usePullRequestsSupported() {
+-- 
+2.53.0
+
