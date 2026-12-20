@@ -273,7 +273,7 @@ func (p *Codespaces) Exec(ctx context.Context, lease Lease, generation string, s
 }
 
 func (p *Codespaces) ssh(ctx context.Context, id string, stdin []byte, argv ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, remoteExecTimeout)
 	defer cancel()
 	escaped := make([]string, len(argv))
 	for i, arg := range argv {

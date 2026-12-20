@@ -17,6 +17,9 @@ import (
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
+const remoteCommandTimeout = 130 * time.Second
+const remoteExecTimeout = 135 * time.Second
+
 type remoteHTTP struct {
 	client *http.Client
 	base   string

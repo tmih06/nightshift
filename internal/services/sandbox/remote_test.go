@@ -241,11 +241,13 @@ func TestInstaBoxDocumentedOperations(t *testing.T) {
 			serveFakeJSON(t, w, `{"id":"op","machineId":"box","state":"succeeded","machine":{"id":"box","state":"running","autoSuspendAfterSeconds":1800,"spec":{"vcpus":4,"memMiB":8192}}}`)
 		case "/v1/machines/box/exec":
 			var req struct {
-				Argv      []string `json:"argv"`
-				Stdin     string   `json:"stdin"`
-				NoHistory bool     `json:"noHistory"`
+				Argv           []string `json:"argv"`
+				Stdin          string   `json:"stdin"`
+				NoHistory      bool     `json:"noHistory"`
+				TimeoutSeconds int      `json:"timeoutSeconds"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Argv) != 1 || req.Stdin != "input" || !req.NoHistory {
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Argv) != 1 ||
+				req.Stdin != "input" || !req.NoHistory || req.TimeoutSeconds != 130 {
 				t.Errorf("unexpected exec: %+v, %v", req, err)
 			}
 			serveFakeJSON(t, w, `{"stdout":"hello","stderr":"","exitCode":0,"timedOut":false,"truncated":false}`)

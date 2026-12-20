@@ -24,6 +24,7 @@ tunnel=$4
 repo=$5
 ref=$6
 kind=$7
+download_seconds=$8
 IFS= read -r token
 IFS= read -r auth || true
 mkdir -p "$root"
@@ -32,7 +33,7 @@ flock -x 9
 if [ ! -x "$root/runtime/bin/nightshift-sandbox-agent" ]; then
   staging=$(mktemp -d "$root/install.XXXXXXXX")
   trap 'rm -rf -- "$staging"' EXIT
-  curl -fsS --max-time 45 --proto '=https' "$url" -o "$staging/bundle.tgz"
+  curl -fsS --max-time "$download_seconds" --proto '=https' "$url" -o "$staging/bundle.tgz"
   printf '%s  %s\n' "$digest" "$staging/bundle.tgz" | sha256sum -c --status
   mkdir "$staging/runtime"
   tar -xzf "$staging/bundle.tgz" -C "$staging/runtime"
@@ -80,6 +81,9 @@ if ! curl -s --noproxy '*' --max-time 2 http://127.0.0.1:18080/ -o /dev/null; th
 fi
 `
 
+const remoteBundleDownloadSeconds = "100"
+const remoteBootstrapTimeout = 145 * time.Second
+
 type Bootstrap struct {
 	TunnelOrigin string
 	BundleURL    string
@@ -90,7 +94,7 @@ type Bootstrap struct {
 }
 
 func (r *Registry) BootstrapWorkspace(ctx context.Context, id string, boot Bootstrap) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, remoteBootstrapTimeout)
 	defer cancel()
 	item, err := r.load(ctx, id)
 	if err != nil || item.Instance.Lease.AccountID == r.account {
@@ -132,7 +136,7 @@ func (r *Registry) startRemoteRuntime(ctx context.Context, item record, boot Boo
 	tunnelURL := "wss://" + strings.TrimPrefix(boot.TunnelOrigin, "https://") + "/v1/workspace-sessions/" + item.ID + "/tunnel"
 	root := remoteRoot(result.Lease, item.ID)
 	_, err = p.Exec(ctx, result.Lease, "", input, "bash", "-c", remoteBundleSetup, "nightshift",
-		root, boot.BundleURL, boot.BundleSHA256, tunnelURL, item.Spec.Repo, item.Spec.Ref, p.Kind())
+		root, boot.BundleURL, boot.BundleSHA256, tunnelURL, item.Spec.Repo, item.Spec.Ref, p.Kind(), remoteBundleDownloadSeconds)
 	if err != nil {
 		boot.Revoke(item.ID)
 		return fmt.Errorf("start remote Nightshift runtime: %w", err)

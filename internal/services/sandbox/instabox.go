@@ -363,14 +363,14 @@ func (p *InstaBox) Exec(ctx context.Context, lease Lease, generation string, std
 	if len(argv) == 0 || (generation != "" && generation != lease.ExternalID) {
 		return nil, v1.ErrInvalidWorkspace
 	}
-	body := map[string]any{"argv": argv, "stdin": string(stdin), "noHistory": true, "timeoutSeconds": 90}
+	body := map[string]any{"argv": argv, "stdin": string(stdin), "noHistory": true, "timeoutSeconds": int(remoteCommandTimeout / time.Second)}
 	var out struct {
 		Stdout    string `json:"stdout"`
 		ExitCode  int    `json:"exitCode"`
 		TimedOut  bool   `json:"timedOut"`
 		Truncated bool   `json:"truncated"`
 	}
-	if err := p.http.do(ctx, remoteRequest{method: http.MethodPost, path: path + "/exec", body: body, timeout: 95 * time.Second}, &out); err != nil {
+	if err := p.http.do(ctx, remoteRequest{method: http.MethodPost, path: path + "/exec", body: body, timeout: remoteExecTimeout}, &out); err != nil {
 		return nil, err
 	}
 	if out.TimedOut || out.Truncated || out.ExitCode != 0 {

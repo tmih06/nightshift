@@ -190,7 +190,9 @@ not cap the spend of a running machine. Configure a hard cap at the provider
 where one is available.
 
 Build the runtime bundle from the pinned T3 image and the **public**
-egress CA certificate (not its private key):
+egress CA certificate (not its private key). Serve it from a host that can
+deliver the whole bundle to the sandbox within 100 seconds; the first attach
+also needs time to verify and extract it:
 
 ~~~sh
 make t3code-image

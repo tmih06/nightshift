@@ -98,7 +98,7 @@ func checkRemoteRuntime(t *testing.T, r *Registry, p *remoteRuntimeFixture, item
 	decoded, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil || len(decoded) != 32 || string(p.in) != token+"\n" ||
 		!slices.Contains(p.cmd, boot.BundleURL) || !slices.Contains(p.cmd, "wss://api.example.com/v1/workspace-sessions/"+item.ID+"/tunnel") ||
-		!slices.Contains(p.cmd, "/data/.nightshift/"+item.ID) {
+		!slices.Contains(p.cmd, "/data/.nightshift/"+item.ID) || p.cmd[len(p.cmd)-1] != "100" {
 		t.Errorf("bootstrap did not use the expected token channel and runtime settings")
 	}
 	if thread, err := r.WorkspaceThread(t.Context(), item.ID, "make it work"); err != nil || thread.ID != "thread" ||
