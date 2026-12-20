@@ -1,0 +1,6 @@
+# Approved agent suggestions, baked into the snapshot at build time.
+# Approved suggestions arrive here via `nightshift-snapshot
+# -apply-suggestions` (see docs/snapshot-architecture.md); each entry is
+# {tool, reason}. Tool grammar: bun|node|go|python3 (runtime),
+# apt:<pkg>, npm:<pkg>@<version>, or a bare apt package name.
+suggestions: []

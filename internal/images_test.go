@@ -55,11 +55,12 @@ func TestImagesCopyEveryPackageTheirProgramImports(t *testing.T) {
 	}
 }
 
-// The agent image builds the ACP worker from the repository passed as the
-// `nightshift` build context, so it too must copy everything the program imports.
-func TestTheAgentImageCopiesEveryPackageTheACPWorkerImports(t *testing.T) {
+// The snapshot template builds the ACP worker from the repository passed
+// as the `nightshift` build context, so it too must copy everything the
+// program imports.
+func TestTheSnapshotTemplateCopiesEveryPackageTheACPWorkerImports(t *testing.T) {
 	root := repoRoot(t)
-	raw, err := fs.ReadFile(os.DirFS(root), "images/agent/Dockerfile")
+	raw, err := fs.ReadFile(os.DirFS(root), "scripts/snapshot/Dockerfile.tmpl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestTheAgentImageCopiesEveryPackageTheACPWorkerImports(t *testing.T) {
 	seen := map[string]bool{program: true}
 	for queue := []string{program}; len(queue) > 0; queue = queue[1:] {
 		if !underOne(queue[0], copied) {
-			t.Errorf("images/agent/Dockerfile does not copy %s, which %s imports", queue[0], program)
+			t.Errorf("scripts/snapshot/Dockerfile.tmpl does not copy %s, which %s imports", queue[0], program)
 		}
 		for _, imported := range firstPartyImports(t, filepath.Join(root, queue[0])) {
 			if !seen[imported] {

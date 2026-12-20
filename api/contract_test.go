@@ -62,6 +62,12 @@ func schemaTypes() map[string]reflect.Type {
 		"SetupState":             reflect.TypeFor[v1.SetupState](),
 		"WorkspaceTunnelRequest": reflect.TypeFor[v1.WorkspaceTunnelRequest](),
 
+		"SnapshotState":      reflect.TypeFor[v1.SnapshotState](),
+		"SnapshotSuggestion": reflect.TypeFor[v1.SnapshotSuggestion](),
+		"SuggestionRequest":  reflect.TypeFor[v1.SuggestionRequest](),
+		"SuggestionDecide":   reflect.TypeFor[v1.SuggestionDecide](),
+		"BuildRegistration":  reflect.TypeFor[v1.BuildRegistration](),
+
 		"WorkspaceSize":      reflect.TypeFor[v1.WorkspaceSize](),
 		"Workspaces":         reflect.TypeFor[v1.Workspaces](),
 		"WorkspaceRename":    reflect.TypeFor[v1.WorkspaceRename](),

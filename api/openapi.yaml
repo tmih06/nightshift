@@ -810,6 +810,71 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/WorkspaceThread"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshot:
+    get:
+      tags: [sessions]
+      operationId: getSnapshot
+      summary: The current snapshot build and its suggestion queue.
+      responses:
+        "200":
+          description: Snapshot state.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SnapshotState"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshot/suggestions:
+    post:
+      tags: [sessions]
+      operationId: suggestSnapshotAddition
+      summary: Suggest a tool for the next snapshot build.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SuggestionRequest"}
+      responses:
+        "201":
+          description: The queued suggestion.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SnapshotSuggestion"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshot/suggestions/{id}/decide:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [sessions]
+      operationId: decideSnapshotSuggestion
+      summary: Approve or dismiss a pending suggestion.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SuggestionDecide"}
+      responses:
+        "200":
+          description: The decided suggestion.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SnapshotSuggestion"}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshot/builds:
+    post:
+      tags: [sessions]
+      operationId: registerSnapshotBuild
+      summary: Record a finished snapshot build.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BuildRegistration"}
+      responses:
+        "200":
+          description: Snapshot state after registration.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SnapshotState"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/sessions:
     get:
       tags: [sessions]
@@ -1755,6 +1820,44 @@ components:
         sizes:
           type: array
           items: {$ref: "#/components/schemas/WorkspaceSize"}
+    SnapshotSuggestion:
+      type: object
+      required: [id, tool, status, createdAt]
+      properties:
+        id: {type: string}
+        tool: {type: string}
+        reason: {type: string}
+        by: {type: string}
+        status: {type: string, enum: [pending, approved, dismissed, applied]}
+        createdAt: {type: string, format: date-time}
+    SnapshotState:
+      type: object
+      required: [suggestions]
+      properties:
+        image: {type: string}
+        hash: {type: string}
+        builtAt: {type: string, format: date-time}
+        suggestions:
+          type: array
+          items: {$ref: "#/components/schemas/SnapshotSuggestion"}
+    SuggestionRequest:
+      type: object
+      required: [tool]
+      properties:
+        tool: {type: string, description: "Tool grammar: bun|node|go|python3, apt:<pkg>, npm:<pkg>@<version>, or a bare apt package name."}
+        reason: {type: string}
+    SuggestionDecide:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [approve, dismiss]}
+    BuildRegistration:
+      type: object
+      required: [image, hash, builtAt]
+      properties:
+        image: {type: string}
+        hash: {type: string}
+        builtAt: {type: string, format: date-time}
     WorkspaceAttachment:
       type: object
       required: [url]

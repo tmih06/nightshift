@@ -1,0 +1,33 @@
+# The one machine every sandbox starts from. `make snapshot` renders this
+# file (plus snapshot.suggestions.yaml) into nightshift-snapshot; the
+# nightly workflow rebuilds it at midnight UTC. See
+# docs/snapshot-architecture.md.
+name: nightshift-snapshot
+# Built from images/base (Node 24, Herdr, git, python3, ripgrep, ...).
+base: nightshift-base:local
+apt:
+  - bash
+  - ca-certificates
+  - curl
+  - git
+  - jq
+  - less
+  - openssh-client
+  - procps
+  - python3
+  - ripgrep
+  - vim-tiny
+  - fd-find
+tools: []
+runtimes:
+  bun: "1.5"
+agents:
+  - { name: pi, version: "1.10.0" }
+  - { name: codex, version: "0.179.0" }
+  - { name: claude-code, version: "2.1.353" }
+  - { name: opencode, version: "1.19.6" }
+  - { name: agy, version: "1.6.1" }
+  - { name: ompig-slim, version: "0.3.3-beta.789" }
+  - { name: devin, version: "3000.17.20" }
+env: {}
+setup: []
