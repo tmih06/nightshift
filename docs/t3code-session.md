@@ -156,7 +156,12 @@ a tunnel lease. Thread creation still uses the workspace provider adapter.
 Create a provider account through `POST /v1/sandbox-provider-accounts` with an
 `instabox` API key or a `github-codespaces` credential and set
 `sandboxAccountId` on the workspace create request. Nightshift stores the
-credential in `nightshift-sandbox-accounts` and loads it inside the daemon.
+credential in its own account-ID entry in `nightshift-sandbox-accounts` and
+loads it inside the daemon. To pool three InstaBox accounts, open **Settings →
+General → Sandbox providers**, connect each key separately, and give each
+connection a distinct name. The composer lists those names and their own
+quota hints. A workspace keeps its original provider account for its whole
+lifecycle, including stop, reopen, and delete.
 Codespaces requires a GitHub `owner/repo` and a token supported by both the
 GitHub Codespaces REST API and `gh codespace ssh` (for example, a classic PAT
 with `codespace` scope that can access the repository). Use the default
@@ -171,7 +176,13 @@ Omit `sandboxAccountId` for Auto, or send the ID of a connected account
 (`local` for Kubernetes). Nightshift first checks its unassigned standbys,
 preferring running over paused. Auto then checks the size-matched Kubernetes
 warm pool, verified free remote capacity, and cold Kubernetes, in that order.
-The workspace's `sandboxDecision` records why the account was chosen.
+It skips full or rate-limited accounts and tries the next connection, even
+when they use the same provider. The workspace's `sandboxDecision` records
+which accounts it skipped and why. If compatible remote capacity is
+exhausted and no warm workspace is available, Auto reports the exhausted
+accounts instead of silently creating a cold local workspace. Pick
+**Kubernetes (local)** explicitly to launch locally, or choose an eligible
+remote account. Auto does not opt into paid capacity.
 
 To reserve a standby, send `standby: true` and an explicit account ID to
 `POST /v1/workspace-sessions`. The existing stop action can pause the
@@ -218,9 +229,12 @@ the same URL and SHA-256 configured in nightshiftd:
 bash scripts/dev/instabox-runtime-snapshot.sh "$BUNDLE_URL" "$BUNDLE_SHA256"
 ~~~
 
-Run this when changing the runtime bundle, with `INSTABOX_API_KEY` set for
-the connected free workspace and no active allocations. The key needs
-machine and snapshot management scopes. The builder uses the plan's one box
+Run this once per connected InstaBox account when changing the runtime
+bundle. For each invocation, set `INSTABOX_API_KEY` to that account's key
+without putting it in the command line. The builder looks up, creates, and
+prunes snapshots only in the account authenticated by that key. Use a free
+account with no active allocations. The key needs machine and snapshot
+management scopes. The builder uses the plan's one box
 temporarily and needs a spare snapshot slot (the free plan allows five).
 It saves software only from a dedicated builder, discards its `/data` disk,
 and prunes older Nightshift runtime bases only after the new one is ready.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
@@ -15,6 +16,9 @@ const (
 	costPaid          = "paid"
 	localWarmCapacity = "Kubernetes warm pool"
 	meterCount        = "count"
+	startsExhausted   = "provider has no remaining start budget"
+	quotaExhausted    = "provider capacity exhausted: "
+	concurrencyFull   = "account concurrency budget is exhausted or unavailable"
 )
 
 func (r *Registry) schedule(ctx context.Context, spec v1.WorkspaceRequest) (provider Provider, account, decision string, err error) {
@@ -31,10 +35,22 @@ func (r *Registry) schedule(ctx context.Context, spec v1.WorkspaceRequest) (prov
 	if local == localWarmCapacity {
 		return r.p, r.account, "Auto: ready " + local, nil
 	}
-	if p, account := r.freeRemote(ctx, spec); p != nil {
-		return p, account, "Auto: verified free cold capacity", nil
+	p, account, skipped, exhausted := r.freeRemote(ctx, spec)
+	if p != nil {
+		return p, account, autoDecision("verified free cold capacity", skipped), nil
 	}
-	return r.p, r.account, "Auto: " + local, nil
+	if exhausted {
+		return nil, "", "", fmt.Errorf("%w: no remote capacity (%s); select Local Kubernetes or an eligible account explicitly", v1.ErrSandboxCapacity, strings.Join(skipped, "; "))
+	}
+	return r.p, r.account, autoDecision(local, skipped), nil
+}
+
+func autoDecision(reason string, skipped []string) string {
+	decision := "Auto: " + reason
+	if len(skipped) > 0 {
+		decision += "; skipped " + strings.Join(skipped, "; ")
+	}
+	return decision
 }
 
 func (r *Registry) localCapacity(ctx context.Context, spec v1.WorkspaceRequest) string {
@@ -74,28 +90,61 @@ func (r *Registry) scheduleExplicit(ctx context.Context, spec v1.WorkspaceReques
 	return nil, "", v1.ErrSandboxAccountNotFound
 }
 
-func (r *Registry) freeRemote(ctx context.Context, spec v1.WorkspaceRequest) (provider Provider, id string) {
+func (r *Registry) freeRemote(ctx context.Context, spec v1.WorkspaceRequest) (provider Provider, id string, skipped []string, exhausted bool) {
 	if r.accounts == nil || !r.remoteEnabled {
-		return nil, ""
+		return nil, "", nil, false
 	}
 	accounts, err := r.accounts(ctx)
 	if err != nil {
-		return nil, ""
+		return nil, "", nil, false
 	}
-	for i := range accounts {
-		account := &accounts[i]
-		if account.ID == r.account || ctx.Err() != nil {
+	for i, result := range r.probeRemotes(ctx, accounts, spec) {
+		if result.reason == "" {
+			if result.provider != nil {
+				return result.provider, accounts[i].ID, skipped, exhausted
+			}
 			continue
 		}
-		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		p, err := r.providerFor(probe, account.ID)
-		eligible := err == nil && r.remoteEligibility(probe, p, account, spec, "") == ""
-		cancel()
-		if eligible {
-			return p, account.ID
+		name := accounts[i].Name
+		if name == "" {
+			name = accounts[i].ID
 		}
+		reason := result.reason
+		skipped = append(skipped, name+" ("+reason+")")
+		exhausted = exhausted || reason == startsExhausted || reason == concurrencyFull || strings.HasPrefix(reason, quotaExhausted)
 	}
-	return nil, ""
+	return nil, "", skipped, exhausted
+}
+
+type remoteProbe struct {
+	provider Provider
+	reason   string
+}
+
+func (r *Registry) probeRemotes(ctx context.Context, accounts []v1.SandboxAccount, spec v1.WorkspaceRequest) []remoteProbe {
+	results := make([]remoteProbe, len(accounts))
+	var probes sync.WaitGroup
+	for i := range accounts {
+		account := &accounts[i]
+		if account.ID == r.account {
+			continue
+		}
+		probes.Go(func() {
+			results[i] = r.probeRemote(ctx, account, spec)
+		})
+	}
+	probes.Wait()
+	return results
+}
+
+func (r *Registry) probeRemote(ctx context.Context, account *v1.SandboxAccount, spec v1.WorkspaceRequest) remoteProbe {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	p, err := r.providerFor(probe, account.ID)
+	if err != nil {
+		return remoteProbe{reason: "provider account could not be loaded"}
+	}
+	return remoteProbe{provider: p, reason: r.remoteEligibility(probe, p, account, spec, "")}
 }
 
 func (r *Registry) remoteEligibility(ctx context.Context, p Provider, account *v1.SandboxAccount, spec v1.WorkspaceRequest, reuse string) string {
@@ -103,7 +152,7 @@ func (r *Registry) remoteEligibility(ctx context.Context, p Provider, account *v
 		return "provider cannot guarantee the requested repository and size"
 	}
 	if start, ok := p.(interface{ CanStart(string) bool }); reuse != stateReady && ok && !start.CanStart(account.ID) {
-		return "provider has no remaining start budget"
+		return startsExhausted
 	}
 	usage, err := p.Usage(ctx, account.ID)
 	if err != nil || !usage.Available {
@@ -114,7 +163,7 @@ func (r *Registry) remoteEligibility(ctx context.Context, p Provider, account *v
 		return problem
 	}
 	if account.Policy.MaxConcurrent > 0 && !r.belowConcurrency(ctx, account, usage, reuse == stateReady) {
-		return "account concurrency budget is exhausted or unavailable"
+		return concurrencyFull
 	}
 	return ""
 }
@@ -139,7 +188,7 @@ func budgetProblem(usage v1.SandboxAccountUsage, policy v1.SandboxAccountPolicy,
 	}
 	for _, meter := range usage.Meters {
 		if meter.Limit != nil && meter.Used >= *meter.Limit {
-			return "provider capacity exhausted: " + meter.Name
+			return quotaExhausted + meter.Name
 		}
 	}
 	return ""
