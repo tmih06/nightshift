@@ -23,13 +23,13 @@ func TestScriptsRunTheWorkerProgramTheAgentNames(t *testing.T) {
 		}
 	}
 	// No extension to pin means nothing to pass or to migrate to.
-	for _, unwanted := range []string{"--extension", "durable enable", "ompig"} {
+	for _, unwanted := range []string{"--extension", "durable enable", "foreign-bin"} {
 		if strings.Contains(launch, unwanted) {
 			t.Errorf("the launch script of a worker with no extension holds %q:\n%s", unwanted, launch)
 		}
 	}
 	status := residentStatusScript(acme, "/work")
-	if !strings.Contains(status, "acme-worker durable status") || strings.Contains(status, "ompig") {
+	if !strings.Contains(status, "acme-worker durable status") || strings.Contains(status, "foreign-bin") {
 		t.Errorf("the status script does not run the agent's program:\n%s", status)
 	}
 }
@@ -75,12 +75,11 @@ func TestARequestResolvesTheAgentItNamesToItsPool(t *testing.T) {
 		wantErr  string
 	}{
 		{"a resident request naming nothing gets the default worker", v1.RunRequest{Resident: true}, def, ""},
-		{"an agent that is a worker", v1.RunRequest{Resident: true, Agent: "ompig-slim"}, "snapshot-pool", ""},
-		{"an agent that is a worker too", v1.RunRequest{Resident: true, Agent: "devin"}, "snapshot-pool", ""},
+		{"an agent that is a worker", v1.RunRequest{Resident: true, Agent: "devin"}, "snapshot-pool", ""},
 		{"an agent that is not a worker", v1.RunRequest{Resident: true, Agent: "pi"}, "", "workers run on: "},
 		{"an agent that does not exist", v1.RunRequest{Resident: true, Agent: "nope"}, "", `agent "nope"`},
 		{"a one-shot run on any agent", v1.RunRequest{Agent: "pi"}, "snapshot-pool", ""},
-		{"a pool wins over an agent", v1.RunRequest{Resident: true, Pool: "ompig-slim-pool", Agent: "pi"}, "ompig-slim-pool", ""},
+		{"a pool wins over an agent", v1.RunRequest{Resident: true, Pool: "devin-pool", Agent: "pi"}, "devin-pool", ""},
 	} {
 		got, err := resolveAgentPool(tc.req)
 		var invalid *checkout.InvalidError
@@ -100,7 +99,7 @@ func TestARequestResolvesTheAgentItNamesToItsPool(t *testing.T) {
 // Asking by agent and by pool is one request, so the idempotency digest of a
 // worker must not tell them apart.
 func TestAskingByAgentOrByPoolMakesTheSameWorker(t *testing.T) {
-	byAgent, err := resolveAgentPool(v1.RunRequest{Resident: true, Agent: "ompig-slim", Prompt: "x", Parent: "l", Name: "n"})
+	byAgent, err := resolveAgentPool(v1.RunRequest{Resident: true, Agent: "devin", Prompt: "x", Parent: "l", Name: "n"})
 	if err != nil {
 		t.Fatal(err)
 	}

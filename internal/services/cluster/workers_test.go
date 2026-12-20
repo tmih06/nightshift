@@ -281,7 +281,7 @@ func TestKubeClientWorkersCRUDAndOptimisticConcurrency(t *testing.T) {
 		Spec: WorkerSpec{
 			Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 			Prompt:         "fix bug",
-			Pool:           "ompig-slim-pool",
+			Pool:           "devin-pool",
 			TimeoutSeconds: 3600,
 			Resident:       true,
 		},
@@ -333,14 +333,14 @@ func TestKubeClientWorkersCRUDAndOptimisticConcurrency(t *testing.T) {
 	// ListWorkers excludes terminating workers.
 	f.mu.Lock()
 	f.workers["wk-del"] = Worker{Metadata: WorkerMetadata{Name: "wk-del", DeletionTimestamp: "2026-12-02T00:00:00Z"}}
-	f.nodes["ompig-pod-1"] = "kind-worker2"
+	f.nodes["devin-pod-1"] = "kind-worker2"
 	f.mu.Unlock()
 
 	list, err := kc.ListWorkers(ctx)
 	if err != nil || len(list) != 1 || list[0].Metadata.Name != "wk-1" {
 		t.Errorf("ListWorkers = %+v, %v", list, err)
 	}
-	node, err := kc.PodNode(ctx, "ompig-pod-1")
+	node, err := kc.PodNode(ctx, "devin-pod-1")
 	if err != nil || node != "kind-worker2" {
 		t.Errorf("PodNode = %q, %v", node, err)
 	}

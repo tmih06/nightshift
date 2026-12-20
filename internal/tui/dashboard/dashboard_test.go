@@ -484,7 +484,7 @@ func TestClaimShortcuts(t *testing.T) {
 	msg := tea.KeyPressMsg{Code: 'c', Text: "c"}
 	for _, tc := range []struct{ selected, pool string }{
 		{"agent-pool-5ss7w", "agent-pool"},
-		{"agent-pool-bkl2p", "pi-pool"},
+		{"agent-pool-bkl2p", v1.SnapshotPool},
 	} {
 		nav := baseModel()
 		nav.selected = tc.selected

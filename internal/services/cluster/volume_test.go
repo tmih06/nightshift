@@ -252,10 +252,10 @@ func TestVolumeSandboxLabelsItsPodForTheVolumeNetworkPolicy(t *testing.T) {
 		},
 		"spec": map[string]any{
 			"restartPolicy": "OnFailure",
-			"containers":    []any{map[string]any{"name": "agent", "image": "ghcr.io/x/ompig-slim:latest"}},
+			"containers":    []any{map[string]any{"name": "agent", "image": "ghcr.io/x/devin:latest"}},
 		},
 	}
-	raw, err := volumeSandboxManifestWithEgress("ompig-slim-template", pod, "run-abc", "/home/node/workspace/repo", "http://10.96.0.42:8080")
+	raw, err := volumeSandboxManifestWithEgress("devin-template", pod, "run-abc", "/home/node/workspace/repo", "http://10.96.0.42:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestVolumeSandboxLabelsItsPodForTheVolumeNetworkPolicy(t *testing.T) {
 	}
 
 	// Clone jobs must also label their pod template with nightshift.dev/volume.
-	jobM := decode(t, cloneJobManifestWithEgress("run-abc", "ghcr.io/x/ompig-slim:latest", "git clone x .", "http://10.96.0.42:8080"))
+	jobM := decode(t, cloneJobManifestWithEgress("run-abc", "ghcr.io/x/devin:latest", "git clone x .", "http://10.96.0.42:8080"))
 	jobLabels, ok := dig(jobM, "spec", "template", "metadata", "labels").(map[string]any)
 	if !ok || jobLabels[VolumeLabel] != "run-abc" {
 		t.Errorf("clone job pod template labels = %v, want %s=run-abc", jobLabels, VolumeLabel)

@@ -128,7 +128,7 @@ func TestLinkWaitsOnlyOnceEveryMessageIsAnswered(t *testing.T) {
 	}
 }
 
-func TestLinkReadsOmpigSlimStatus(t *testing.T) {
+func TestLinkReadsWorkerStatus(t *testing.T) {
 	m, c := linkedController(t, cluster.WorkerStatus{State: v1.RunWorking, Report: "turn one", DiffStat: "1 file", Branch: "run/x"})
 	link(t, m, v1.LinkRequest{Status: map[string]any{
 		"status":   "placed",

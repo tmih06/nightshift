@@ -29,9 +29,8 @@ no account (`TestSandboxLoginsNameNoAccount`).
 ## Where the flows come from
 
 They are ported from [PiG](https://github.com/MichaelKinsy/PiG) (MIT,
-Copyright Michael Kinsy) as vendored in
-[tmih06/ompig-slim](https://github.com/tmih06/ompig-slim) at commit
-`5d7a29d`, which carries the Devin flow and the Antigravity client fix:
+Copyright Michael Kinsy) at commit `5d7a29d` of a fork of PiG, which
+carries the Devin flow and the Antigravity client fix:
 
 | Here | There (`vendor/github.com/MichaelKinsy/PiG/ai/`) |
 | --- | --- |

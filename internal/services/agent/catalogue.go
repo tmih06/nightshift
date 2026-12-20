@@ -20,7 +20,7 @@ const (
 
 // DefaultWorker is the worker agent a request that names none gets.
 // TestTheDefaultWorkerIsAWorker keeps it one.
-const DefaultWorker = "ompig-slim"
+const DefaultWorker = "devin"
 
 // model is a model offered under its own ID.
 func model(id, note string) v1.HarnessModel { return v1.HarnessModel{ID: id, Label: id, Note: note} }
@@ -34,7 +34,7 @@ func short(id, family string) v1.HarnessModel {
 // agent whose words another's could contain comes first, and the short
 // tokens come last.
 func catalogue() []Agent {
-	return []Agent{claudeCode(), codex(), opencode(), devin(), agy(), ompigSlim(), pi()}
+	return []Agent{claudeCode(), codex(), opencode(), devin(), agy(), pi()}
 }
 
 func claudeCode() Agent {
@@ -95,21 +95,6 @@ func agy() Agent {
 			model("gemini-3.8-flash-high", "gemini"), model("gemini-3.8-flash-medium", "gemini"),
 			model("claude-sonnet-4-6", noteAnthropic), model("claude-opus-4-6-thinking", noteAnthropic),
 			model("gpt-oss-120b-medium", noteOpenAI),
-		},
-	}
-}
-
-func ompigSlim() Agent {
-	return Agent{
-		Name: "ompig-slim", Label: "OMPi slim", Command: "ompig-slim",
-		Contains: []string{"ompig"},
-		Task:     `ompig-slim%s --print -- "$p"`,
-		// The worker binary carries the pinned nightshift-worker@1
-		// extension and the controller link, which plain ompig-slim lacks.
-		Worker: &Worker{Program: "ompig-nightshift-worker", Extension: "nightshift-worker@1"},
-		Models: []v1.HarnessModel{
-			model("anthropic/claude-sonnet-5-5", noteAnthropic), model("anthropic/claude-opus-5-5", noteAnthropic),
-			model(modelCodexOpenAI, noteOpenAI), model(modelGemini, "google"),
 		},
 	}
 }

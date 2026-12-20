@@ -249,8 +249,8 @@ func (c *fakeResidentCluster) ops(holder string, actorCounter *atomic.Int64) Ops
 				if err != nil {
 					return "", err
 				}
-				if pool == "ompig-slim-pool" {
-					return "ompig-slim-template", nil
+				if pool == "devin-pool" {
+					return "devin-template", nil
 				}
 				return "claude-code-template", nil
 			},
@@ -429,7 +429,7 @@ func residentReq(parent, name string) v1.RunRequest {
 	return v1.RunRequest{
 		Source:   v1.RunSource{CloneURL: "https://github.com/acme/rocket.git", Branch: "feat/worker"},
 		Prompt:   "implement the feature",
-		Pool:     "ompig-slim-pool",
+		Pool:     "devin-pool",
 		Model:    "anthropic/claude-sonnet-5-5",
 		Parent:   parent,
 		Name:     name,
@@ -453,8 +453,8 @@ func TestStartingAResidentWorkerHoldsNoConnectionOpen(t *testing.T) {
 	c.mu.Lock()
 	script := c.launchScripts["sbx-"+run.ID]
 	c.mu.Unlock()
-	if !strings.Contains(script, "ompig-nightshift-worker durable run --resident --extension nightshift-worker@1") {
-		t.Errorf("launch script missing the pinned resident command: %q", script)
+	if !strings.Contains(script, "nightshift-acp-worker '--agent' devin durable run --resident") || strings.Contains(script, "--extension") {
+		t.Errorf("launch script missing the resident command, or holds an extension: %q", script)
 	}
 }
 
@@ -509,7 +509,7 @@ func TestIdleWorkersSpawnNoStatusExecs(t *testing.T) {
 			Spec: cluster.WorkerSpec{
 				Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 				Prompt:         "work",
-				Pool:           "ompig-slim-pool",
+				Pool:           "devin-pool",
 				Model:          "anthropic/claude-sonnet-5-5",
 				TimeoutSeconds: 3600,
 				Resident:       true,
@@ -542,7 +542,7 @@ func TestIdleWorkersSpawnNoStatusExecs(t *testing.T) {
 		Spec: cluster.WorkerSpec{
 			Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 			Prompt:         "work",
-			Pool:           "ompig-slim-pool",
+			Pool:           "devin-pool",
 			Model:          "anthropic/claude-sonnet-5-5",
 			TimeoutSeconds: 3600,
 			Resident:       true,
@@ -763,7 +763,7 @@ func TestResidentWorkerLifecycleAndMultiTurn(t *testing.T) {
 		t.Fatalf("msg2 = %+v, %v", msg2, err)
 	}
 
-	// Now ompig-slim finishes turn 2 having admitted seq 2.
+	// Now the worker finishes turn 2 having admitted seq 2.
 	c.setStatus(t, sbx, map[string]any{
 		"turn":     2,
 		"waiting":  true,
@@ -813,7 +813,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	errs := make(chan error, 3)
 	// Start primary reader and wait until its exec is actually in flight.
 	wg.Go(func() {
-		_, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work")
+		_, err := reader.Read(context.Background(), devinWorker(t), "wk-1", "sbx-1", "/work")
 		errs <- err
 	})
 	<-started
@@ -823,7 +823,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancelDone := make(chan error, 1)
 	go func() {
-		_, err := reader.Read(cancelCtx, ompigWorker(t), "wk-1", "sbx-1", "/work")
+		_, err := reader.Read(cancelCtx, devinWorker(t), "wk-1", "sbx-1", "/work")
 		cancelDone <- err
 	}()
 	pause(context.Background(), 15*time.Millisecond)
@@ -835,7 +835,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	// Additional concurrent callers join the same in-flight exec.
 	for range 2 {
 		wg.Go(func() {
-			_, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work")
+			_, err := reader.Read(context.Background(), devinWorker(t), "wk-1", "sbx-1", "/work")
 			errs <- err
 		})
 	}
@@ -852,7 +852,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 		t.Fatalf("concurrent reads triggered %d execs, want 1", got)
 	}
 	// Cached read within interval spawns 0 execs.
-	if _, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work"); err != nil {
+	if _, err := reader.Read(context.Background(), devinWorker(t), "wk-1", "sbx-1", "/work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -860,7 +860,7 @@ func TestStatusReaderSharesInFlightAndRateLimits(t *testing.T) {
 	}
 	// Invalidate forces a fresh exec.
 	reader.Invalidate("wk-1")
-	if _, err := reader.Read(context.Background(), ompigWorker(t), "wk-1", "sbx-1", "/work"); err != nil {
+	if _, err := reader.Read(context.Background(), devinWorker(t), "wk-1", "sbx-1", "/work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls.Load(); got != 2 {
@@ -872,10 +872,12 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
 	// The agent outlasts the link's start, so that a link is seen if one ran.
-	stub := "#!/bin/sh\nif [ \"$1\" = link ]; then touch \"$HOME/linked\"; exit 0; fi\n" +
-		"printf '%s|' \"$@\" >> \"$HOME/ompig.args\"; echo >> \"$HOME/ompig.args\"\n" +
+	// The worker program is told its agent first (--agent devin), so the
+	// subcommand is the third word.
+	stub := "#!/bin/sh\nif [ \"$3\" = link ]; then touch \"$HOME/linked\"; exit 0; fi\n" +
+		"printf '%s|' \"$@\" >> \"$HOME/worker.args\"; echo >> \"$HOME/worker.args\"\n" +
 		"touch \"$HOME/.nightshift/workdesk/job.json\"\nsleep 0.3\n"
-	if err := os.WriteFile(filepath.Join(home, "ompig-nightshift-worker"), []byte(stub), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "nightshift-acp-worker"), []byte(stub), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(home, ".nightshift")
@@ -883,7 +885,7 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := residentAgentScript(residentLaunchSpec{
-		worker: ompigWorker(t), dir: work, id: "wk-test", model: "anthropic/claude-sonnet-5-5",
+		worker: devinWorker(t), dir: work, id: "wk-test", model: "anthropic/claude-sonnet-5-5",
 		linkURL: "https://nightshiftd.link.internal/v1/link/wk-test", linkPlaceholder: v1.LinkPlaceholder("wk-test", "token"),
 	})
 	if err := os.WriteFile(filepath.Join(dir, scriptFile), []byte(script), 0o600); err != nil {
@@ -896,12 +898,12 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	runOnce := func() string {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "sh", "-c", `chmod 700 "$HOME/ompig-nightshift-worker" && rm -f "$HOME/.nightshift/exit" && bash "$HOME/.nightshift/run.sh"`)
+		cmd := exec.CommandContext(ctx, "sh", "-c", `chmod 700 "$HOME/nightshift-acp-worker" && rm -f "$HOME/.nightshift/exit" && bash "$HOME/.nightshift/run.sh"`)
 		cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+home+":"+os.Getenv("PATH"))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("run.sh: %v\n%s", err, out)
 		}
-		got, err := fs.ReadFile(os.DirFS(home), "ompig.args")
+		got, err := fs.ReadFile(os.DirFS(home), "worker.args")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -909,23 +911,23 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	}
 
 	first := runOnce()
-	if !strings.Contains(first, "durable|run|--resident|--extension|nightshift-worker@1|") || !strings.Contains(first, "|--|initial task|") {
-		t.Errorf("first boot args = %q, want durable run --resident pinned at nightshift-worker@1 with -- before prompt", first)
+	if !strings.Contains(first, "--agent|devin|durable|run|--resident|") || !strings.Contains(first, "|--|initial task|") {
+		t.Errorf("first boot args = %q, want --agent devin durable run --resident with -- before prompt", first)
 	}
-	if strings.Contains(first, "durable|enable|") {
-		t.Errorf("a fresh workdesk must not be migrated before it exists, got %q", first)
+	if strings.Contains(first, "--extension") || strings.Contains(first, "durable|enable|") {
+		t.Errorf("a worker with no extension must pin nothing and migrate nothing, got %q", first)
 	}
-	if err := os.Remove(filepath.Join(home, "ompig.args")); err != nil {
+	if err := os.Remove(filepath.Join(home, "worker.args")); err != nil {
 		t.Fatal(err)
 	}
 
 	second := runOnce()
-	resume := "durable|resume|--state|" + filepath.Join(home, ".nightshift", "workdesk") + "|"
+	resume := "--agent|devin|durable|resume|--state|" + filepath.Join(home, ".nightshift", "workdesk") + "|"
 	if !strings.Contains(second, resume+"\n") {
-		t.Errorf("second boot args = %q, want exactly %q reading the persisted pin without repeated flags", second, resume)
+		t.Errorf("second boot args = %q, want exactly %q resuming the persisted workdesk", second, resume)
 	}
-	if !strings.Contains(second, "durable|enable|--extension|nightshift-worker@1|--state|") {
-		t.Errorf("second boot args = %q, want the idempotent durable enable migration before resume", second)
+	if strings.Contains(second, "durable|enable|") || strings.Contains(second, "--extension") {
+		t.Errorf("second boot args = %q, want no enable step for a worker with no extension", second)
 	}
 	if _, err := fs.Stat(os.DirFS(home), "linked"); err != nil {
 		t.Errorf("no link ran beside the agent: %v", err)
@@ -933,7 +935,7 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 
 	// With no token to send, no link is started.
 	unlinked := residentAgentScript(residentLaunchSpec{
-		worker: ompigWorker(t), dir: work, id: "wk-test", model: "anthropic/claude-sonnet-5-5",
+		worker: devinWorker(t), dir: work, id: "wk-test", model: "anthropic/claude-sonnet-5-5",
 		linkURL: "https://nightshiftd.link.internal/v1/link/wk-test",
 	})
 	if err := os.WriteFile(filepath.Join(dir, scriptFile), []byte(unlinked), 0o600); err != nil {
@@ -948,7 +950,7 @@ func TestResidentAgentScriptStartsAndResumes(t *testing.T) {
 	}
 }
 
-func TestParseResidentStatusMatchesOmpigSlimWireFormat(t *testing.T) {
+func TestParseResidentStatusMatchesWorkerWireFormat(t *testing.T) {
 	raw := "ALIVE\n" +
 		residentStatusMarker + "\n" +
 		`{"request_id":"wk-1","status":"done","answer":"recalled COBALT-7491","progress":{"present":true,"checkpoint":{"assignmentRequestId":"wk-1","revision":2,"criteria":["done"],"completedWork":["step1"],"currentStep":"verify","constraints":[],"decisions":[],"blockers":[],"nextAction":"report"}},"turn":2,"waiting":true,"question":"","last_seq":1,"events_offset":485}` + "\n" +
@@ -1181,7 +1183,7 @@ func TestRestartInStartingSkipsRelaunchWhenAgentAlreadyRunning(t *testing.T) {
 			Spec: cluster.WorkerSpec{
 				Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 				Prompt:         "work",
-				Pool:           "ompig-slim-pool",
+				Pool:           "devin-pool",
 				Model:          "anthropic/claude-sonnet-5-5",
 				TimeoutSeconds: 3600,
 				Resident:       true,
@@ -1270,7 +1272,7 @@ func TestResidentTurnDeadlineEnforcedOnErrorsPendingDeliveryAndImmuneToProgress(
 			Spec: cluster.WorkerSpec{
 				Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 				Prompt:         "work",
-				Pool:           "ompig-slim-pool",
+				Pool:           "devin-pool",
 				Model:          "anthropic/claude-sonnet-5-5",
 				TimeoutSeconds: 1,
 				Resident:       true,
@@ -1309,7 +1311,7 @@ func TestResidentTurnDeadlineEnforcedOnErrorsPendingDeliveryAndImmuneToProgress(
 			Spec: cluster.WorkerSpec{
 				Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 				Prompt:         "work",
-				Pool:           "ompig-slim-pool",
+				Pool:           "devin-pool",
 				Model:          "anthropic/claude-sonnet-5-5",
 				TimeoutSeconds: 1,
 				Resident:       true,
@@ -1353,7 +1355,7 @@ func TestResidentTurnDeadlineEnforcedOnErrorsPendingDeliveryAndImmuneToProgress(
 			Spec: cluster.WorkerSpec{
 				Source:         v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
 				Prompt:         "work",
-				Pool:           "ompig-slim-pool",
+				Pool:           "devin-pool",
 				Model:          "anthropic/claude-sonnet-5-5",
 				TimeoutSeconds: 1,
 				Resident:       true,
@@ -1386,7 +1388,7 @@ func TestStaleLeaderStatusWriteRejectedAndSetupRetriesFailedTerminalWrite(t *tes
 	now := time.Now().UTC()
 	created, _, err := c.store.Create(context.Background(), cluster.Worker{
 		Metadata: cluster.WorkerMetadata{Name: "wk-cas"},
-		Spec:     cluster.WorkerSpec{Pool: "ompig-slim-pool", Prompt: "p", Resident: true, TimeoutSeconds: 60},
+		Spec:     cluster.WorkerSpec{Pool: "devin-pool", Prompt: "p", Resident: true, TimeoutSeconds: 60},
 		Status:   cluster.WorkerStatus{State: v1.RunWorking, Turn: 1, CreatedAt: now, UpdatedAt: now},
 	})
 	if err != nil {
@@ -1465,7 +1467,7 @@ func TestPruneDeletedPreservesConcurrentCreateAndClearsReaderCache(t *testing.T)
 
 	readDone := make(chan error, 1)
 	go func() {
-		_, err := m.reader.Read(context.Background(), ompigWorker(t), "wk-gone", "sbx-wk-gone", "/work")
+		_, err := m.reader.Read(context.Background(), devinWorker(t), "wk-gone", "sbx-wk-gone", "/work")
 		readDone <- err
 	}()
 	<-started

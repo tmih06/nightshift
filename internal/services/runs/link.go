@@ -92,8 +92,8 @@ func (m *Manager) lookAtWorker(ctx context.Context, name string) (cluster.Worker
 	return w, nil
 }
 
-// linkStatus is the durable status a worker reports, which is ompig-slim's
-// `durable status` JSON plus what its clone looks like.
+// linkStatus is the durable status JSON a resident worker reports, plus
+// what its clone looks like.
 type linkStatus struct {
 	durableStatusWire
 	Branch   string  `json:"branch"`

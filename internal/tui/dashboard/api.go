@@ -34,7 +34,7 @@ const (
 	// defaultTerminal is the address a sandbox's first terminal has.
 	defaultTerminal = "t1"
 	// defaultPool is claimed when nothing picks one.
-	defaultPool = "pi-pool"
+	defaultPool = v1.SnapshotPool
 
 	fetchTimeout = 20 * time.Second
 	claimTimeout = 40 * time.Second

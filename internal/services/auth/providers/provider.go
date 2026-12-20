@@ -4,7 +4,7 @@
 // ends on, renew the token, and write the login a sandbox gets, which names no
 // account and holds only a placeholder the egress proxy swaps for the token.
 //
-// The flows are ported from ompig-slim's PiG (MIT); see README.md.
+// The flows are ported from PiG (MIT); see README.md.
 package providers
 
 import (

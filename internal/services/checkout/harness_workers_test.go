@@ -34,4 +34,10 @@ func TestWorkerHelpersFollowTheCatalogue(t *testing.T) {
 	if !strings.Contains(names, "devin") || !strings.Contains(names, DefaultWorkerAgent()) {
 		t.Errorf("worker agents = %s", names)
 	}
+	if got := WorkerAgents(); len(got) != 1 || got[0] != "devin" {
+		t.Errorf("WorkerAgents() = %v, want exactly [devin]", got)
+	}
+	if pool, ok := WorkerPool("devin"); !ok || pool != "snapshot-pool" {
+		t.Errorf("WorkerPool(devin) = %q, %v, want snapshot-pool", pool, ok)
+	}
 }

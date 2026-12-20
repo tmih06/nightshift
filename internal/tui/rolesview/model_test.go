@@ -269,7 +269,7 @@ func TestTheSelectedRowIsHighlightedToTheEnd(t *testing.T) {
 func TestALongReasonShowsInFullInTheDialog(t *testing.T) {
 	m, api := newTab(t, taskRole())
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
-	api.err = errors.New("Invalid request: role \"bad\" runs on \"pi\", which cannot host a worker; the agents that can are devin, ompig-slim (400 invalid)")
+	api.err = errors.New("Invalid request: role \"bad\" runs on \"pi\", which cannot host a worker; the agents that can host one are devin, and devin alone (400 invalid)")
 	m = press(t, m, "a")
 	m = typeText(t, m, "bad")
 	m = press(t, m, "enter")
@@ -278,7 +278,7 @@ func TestALongReasonShowsInFullInTheDialog(t *testing.T) {
 	m = typeText(t, m, "m")
 	m = press(t, m, "enter", "enter", "enter")
 	view := m.View()
-	for _, want := range []string{"cannot host", "a worker;", "ompig-slim", "invalid)"} {
+	for _, want := range []string{"cannot host", "a worker;", "devin", "invalid)"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the dialog lost %q from the service's reason:\n%s", want, view)
 		}

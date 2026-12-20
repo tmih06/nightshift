@@ -12,7 +12,7 @@
       "name": "build",
       "parent": "lead-1",
       "state": "waiting",
-      "pool": "ompig-slim-pool",
+      "pool": "devin-pool",
       "createdAt": "2026-01-02T03:05:00Z"
     },
     {
@@ -21,7 +21,7 @@
       "name": "review",
       "parent": "lead-1",
       "state": "done",
-      "pool": "ompig-slim-pool",
+      "pool": "devin-pool",
       "createdAt": "2026-01-02T03:05:01Z"
     }
   ],

@@ -91,7 +91,6 @@ flowchart LR
   Codex[Codex pool: 1 warm] -->|restocks| Claim
   Claude[Claude Code pool: 1 warm] -->|restocks| Claim
   Agy[Antigravity pool: 1 warm] -->|restocks| Claim
-  Ompig[OMPi slim pool: 1 warm] -->|restocks| Claim
   OpenCode[OpenCode pool: 1 warm] -->|restocks| Claim
   Devin[Devin pool: 1 warm] -->|restocks| Claim
   Base[Base pool: 1 warm, base image] -->|restocks| Claim
@@ -114,11 +113,10 @@ and the limits of this budget.
 ## Claim cycle
 
 Select a warm sandbox in the dashboard and press `c` to claim its pool. When
-no warm sandbox is selected, `c` defaults to Pi. Alternatively, `sbx` defaults
-to Pi and accepts `POOL=codex-pool`, `POOL=claude-code-pool`, `POOL=agy-pool`,
-`POOL=ompig-slim-pool`, `POOL=opencode-pool`, or `POOL=devin-pool`; `k8s/claim.yaml` is a Pi
-example. A claim adopts any available sandbox in the chosen pool, not
-necessarily the exact selected pod.
+no warm sandbox is selected, `c` defaults to `snapshot-pool`. `sbx` claims
+from `snapshot-pool` by default and accepts `POOL=<pool>` to claim from
+another pool; `k8s/claim.yaml` is a Pi example. A claim adopts any available
+sandbox in the chosen pool, not necessarily the exact selected pod.
 The controller replenishes that pool. Deleting a claim destroys its sandbox
 and pod because its shutdown policy is `Delete`.
 
@@ -348,7 +346,7 @@ on a private volume, and it never serves model traffic.
 Each agent is one file in `internal/services/auth/providers` implementing
 `Provider`: start a sign-in, finish it from the paste, renew, build the
 sandbox login, and name the account-bound companions. The flows are ported from
-ompig-slim's PiG (see that directory's README); adding an agent is a file and a
+PiG (MIT; see that directory's README); adding an agent is a file and a
 line in `All`, plus its proxy rule. `TestEveryAgentIsSwappedByTheProxy` fails
 when an agent's secret is not bound and swapped on its hosts, and
 `TestSandboxLoginsNameNoAccount` when a sandbox login carries the account.
@@ -448,7 +446,7 @@ templates to proxy-only egress is possible through the template
 
 A run hands a task to a coding agent through `/v1/runs`. Plain runs are
 one-turn `Worker` custom resources (`workers.nightshift.dev`, defined in
-`k8s/worker-crd.yaml`); resident workers (`ompig-slim`, Devin) stay alive across turns
+`k8s/worker-crd.yaml`); resident workers (Devin) stay alive across turns
 and accept follow-up instructions on `POST /v1/runs/{id}/messages`.
 
 ```mermaid
@@ -474,8 +472,9 @@ and the Lease over HTTPS with zero `kubectl` processes, shares rate-limited
 status execs while a worker is active, and runs zero status execs while a
 resident worker is idle in `waiting`.
 
-A resident worker also dials out. `ompig-nightshift-worker link` runs beside the
-agent and long-polls `POST /v1/link/{worker}` on the API, through the one
+A resident worker also dials out. The worker program (`nightshift-acp-worker`
+for Devin) runs beside the agent and long-polls `POST /v1/link/{worker}` on
+the API, through the one
 internal host the egress proxy routes, `nightshiftd.link.internal`. Inbox
 messages go in, events and status come out, and while the link has been heard
 from in the last 60 seconds the controller execs nothing in the sandbox. Each

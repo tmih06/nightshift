@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,86 +71,30 @@ func TestDevinSandboxBootsReadyToRun(t *testing.T) {
 	}
 }
 
-// An ompig-slim sandbox seeds ~/.pi/agent/auth.json from the Devin placeholder
-// login when present, without naming any real account or clobbering existing
-// credentials.
-func TestOmpigSlimSandboxBootsWithDevinLogin(t *testing.T) {
-	if _, err := exec.LookPath("jq"); err != nil {
-		t.Fatalf("jq is required to test the ompig-slim template: %v", err)
-	}
+// The snapshot template's start command unpacks the sandbox logins, runs
+// the shipped agents' boot scripts, and holds the sandbox open. No boot
+// script seeds one agent's login from another agent's placeholder.
+func TestSnapshotTemplateBootsOnlyTheShippedAgents(t *testing.T) {
 	script := templateScript(t, "snapshot-template")
-	boot := script[:len(script)-len("exec sleep infinity\n")]
-	runBoot := func(t *testing.T, homeDir string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "sh", "-c", `eval "$SCRIPT"`)
-		cmd.Env = append(os.Environ(), "HOME="+homeDir, "SCRIPT="+boot)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("template script: %v\n%s", err, out)
-		}
+	if !strings.Contains(script, "creds.tar") {
+		t.Error("template start command does not unpack the sandbox logins")
 	}
-
-	t.Run("seeds auth.json from devin placeholder", func(t *testing.T) {
-		homeDir := t.TempDir()
-		home := openRoot(t, homeDir)
-		if err := home.MkdirAll(".local/share/devin", 0o700); err != nil {
-			t.Fatal(err)
-		}
-		const ph = "nightshift:secret:DEVIN_ACCESS_TOKEN"
-		if err := home.WriteFile(".local/share/devin/credentials.toml", []byte("windsurf_api_key = \""+ph+"\"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		runBoot(t, homeDir)
-		raw, err := home.ReadFile(".pi/agent/auth.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var auth struct {
-			Devin struct {
-				Type    string `json:"type"`
-				Access  string `json:"access"`
-				Refresh string `json:"refresh"`
-				Expires int64  `json:"expires"`
-				Email   string `json:"email"`
-			} `json:"devin"`
-		}
-		if err := json.Unmarshal(raw, &auth); err != nil {
-			t.Fatalf("parse auth.json: %v\n%s", err, raw)
-		}
-		if auth.Devin.Type != "oauth" || auth.Devin.Access != ph || auth.Devin.Refresh != ph ||
-			auth.Devin.Expires != 9007199254740991 || auth.Devin.Email != "nightshift@proxy.local" {
-			t.Errorf("auth.json = %s", raw)
-		}
-	})
-
-	t.Run("does not create auth.json without devin credentials", func(t *testing.T) {
-		homeDir := t.TempDir()
-		home := openRoot(t, homeDir)
-		runBoot(t, homeDir)
-		if _, err := home.Stat(".pi/agent/auth.json"); err == nil {
-			t.Error("boot created auth.json with no Devin credentials present")
-		}
-	})
-
-	t.Run("preserves existing agent.db", func(t *testing.T) {
-		homeDir := t.TempDir()
-		home := openRoot(t, homeDir)
-		if err := home.MkdirAll(".local/share/devin", 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := home.WriteFile(".local/share/devin/credentials.toml", []byte("windsurf_api_key = \"nightshift:secret:DEVIN_ACCESS_TOKEN\"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := home.MkdirAll(".pi/agent", 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := home.WriteFile(".pi/agent/agent.db", []byte("existing"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		runBoot(t, homeDir)
-		if _, err := home.Stat(".pi/agent/auth.json"); err == nil {
-			t.Error("boot wrote auth.json even though agent.db already existed")
-		}
-	})
+	if !strings.Contains(script, "tar -xf") {
+		t.Error("template start command does not untar the sandbox logins")
+	}
+	if !strings.Contains(script, "# devin boot") {
+		t.Error("template start command lacks the devin boot section")
+	}
+	if !strings.Contains(script, "# agy boot") {
+		t.Error("template start command lacks the agy boot section")
+	}
+	if !strings.HasSuffix(strings.TrimSpace(script), "exec sleep infinity") {
+		t.Error("template start command does not end holding the sandbox open")
+	}
+	if strings.Contains(script, ".pi/agent/auth.json") {
+		t.Error("template start command still seeds a pi login at boot")
+	}
+	if strings.Contains(script, "windsurf_api_key") {
+		t.Error("template start command still reads a devin credential at boot")
+	}
 }

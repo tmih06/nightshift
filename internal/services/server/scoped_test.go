@@ -77,7 +77,7 @@ func runFixture(t *testing.T) (*leadRuns, *httptest.Server) {
 func TestTokenKindAgainstEveryRoute(t *testing.T) {
 	toks := mintTokens(t)
 
-	spawn := `{"source":{"cloneUrl":"https://github.com/acme/rocket.git"},"prompt":"fix it","pool":"ompig-slim-pool"}`
+	spawn := `{"source":{"cloneUrl":"https://github.com/acme/rocket.git"},"prompt":"fix it","pool":"devin-pool"}`
 	msg := `{"text":"hi"}`
 	// Every route in the contract against every token kind. The workers token
 	// may reach only the run worker routes and /v1/mcp; everywhere else is a
@@ -205,7 +205,7 @@ func TestAScopedCreateAndWatchAreForcedToTheTokensParent(t *testing.T) {
 	runs, ts := runFixture(t)
 
 	// A create that names another parent is forced onto the token's own.
-	spawn := `{"source":{"cloneUrl":"https://github.com/acme/rocket.git"},"prompt":"fix it","pool":"ompig-slim-pool","parent":"lead-2","name":"n1"}`
+	spawn := `{"source":{"cloneUrl":"https://github.com/acme/rocket.git"},"prompt":"fix it","pool":"devin-pool","parent":"lead-2","name":"n1"}`
 	status, raw := ask(t, ts, toks.lead1, scopeRequest{"POST", "/v1/runs", spawn})
 	if status != 202 {
 		t.Fatalf("scoped create = %d %s", status, raw)

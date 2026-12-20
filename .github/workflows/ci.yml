@@ -54,7 +54,6 @@ jobs:
           docker run --rm nightshift-test claude --version
           docker run --rm nightshift-test opencode --version
           docker run --rm nightshift-test agy --version
-          docker run --rm nightshift-test ompig-slim version
           docker run --rm nightshift-test devin --version
           docker run --rm nightshift-test bash -c 'test "$(id -un)" = node && test -x /usr/local/bin/nightshift-acp-worker && bun --version && fd --version && rg --version && python3 --version && node --version && git --version && hc --version'
 

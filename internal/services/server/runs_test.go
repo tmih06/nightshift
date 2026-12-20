@@ -166,8 +166,8 @@ func TestTheClientDrivesRuns(t *testing.T) {
 func TestMessageRunEndpointAndParentFilter(t *testing.T) {
 	runs := &fakeRuns{
 		list: []v1.Run{
-			{ID: "wk-a", State: v1.RunWaiting, Parent: "lead-1", Pool: "ompig-slim-pool"},
-			{ID: "wk-b", State: v1.RunWaiting, Parent: "lead-2", Pool: "ompig-slim-pool"},
+			{ID: "wk-a", State: v1.RunWaiting, Parent: "lead-1", Pool: "devin-pool"},
+			{ID: "wk-b", State: v1.RunWaiting, Parent: "lead-2", Pool: "devin-pool"},
 		},
 	}
 	ts := newTestServer(t, &fake{}, func(c *Config) { c.Runs = runs })

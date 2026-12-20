@@ -44,7 +44,7 @@ What the products do:
   worktree on one machine. It supports ACP, MCP, and a headless `-p` mode.
 - **Claude Code agent teams**: one lead and several full teammate sessions,
   with a shared task list and an inbox for messages between them.
-- **ompig-slim subagents**: `Agent` returns a pending receipt, and a
+- **Resident worker subagents**: `Agent` returns a pending receipt, and a
   `<task-notification>` turn wakes the parent when a child finishes. Every
   result leads with its outcome (`completed`, `failed`, `exhausted`).
 
@@ -63,10 +63,10 @@ flowchart LR
   Ctl[Worker controller, leader-elected] <--> KAPI
   Ctl -->|sandbox, clone, volume| KAPI
   subgraph NodeA[Node A]
-    W1[Worker sandbox: ompig-slim + link]
+    W1[Worker sandbox: devin + link]
   end
   subgraph NodeB[Node B]
-    W2[Worker sandbox: ompig-slim + link]
+    W2[Worker sandbox: devin + link]
   end
   W1 & W2 -->|outbound link| Proxy[Egress proxy]
   Proxy --> A1 & A2
@@ -128,7 +128,7 @@ anywhere repeats a step without doubling its effect.
 | --- | --- | --- |
 | Lead → `spawn_worker` | Lead ID and `name` give the Worker's object name | The retry returns the same Worker |
 | Lead → `message_worker` | Lead-supplied or derived message ID, stored with its `seq` | The retry finds the message already in the inbox |
-| Inbox → worker | `seq` becomes the Durable request ID | ompig-slim's Durable store admits each `seq` once |
+| Inbox → worker | `seq` becomes the Durable request ID | the worker's Durable store admits each `seq` once |
 | Worker → events | Event offset in the events file | The link resends from the last offset `nightshiftd` acknowledged |
 | Status → lead | Worker `uid` and `resourceVersion` | A watch that reconnects resumes from its last version |
 
@@ -139,7 +139,7 @@ anywhere repeats a step without doubling its effect.
   reattaches on another node. The controller starts a new sandbox on it, and
   `durable resume` continues the turn. It is the default for workers, and
   Longhorn is the chosen class.
-  ompig-slim's `docs/durable.md` warns that the storage class must honor
+  The durable store's docs warn that the storage class must honor
   SQLite locking and flushes, so test the chosen class before relying on it.
 - **`local-path`** (kind, single-machine clusters): the volume is gone with
   its node. Each turn ends with a push of the worker's branch to the repository
@@ -212,9 +212,10 @@ log unless asked for.
 `wait_for_workers` is what makes orchestration cheap: one call covers the time
 a lead would otherwise spend polling, and because it is served from the
 informer, the replica it lands on does not matter. A lead whose harness wakes
-it on events needs no call: in ompig-slim, a Nightshift extension turns the
-watch stream into the same `<task-notification>` turns local subagents use;
-in Claude Code, the lead runs `nsh workers wait` in the background. A
+it on events needs no call: for a lead agent with a Nightshift extension,
+that extension turns the watch stream into the same `<task-notification>`
+turns local subagents use; in Claude Code, the lead runs `nsh workers wait`
+in the background. A
 lead that is not connected at all gets a webhook, which the controller sends at
 least once and signs, A2A push-notification shaped.
 
@@ -311,7 +312,7 @@ command, the flag that picks a model, its mode, and the provider its usage is
 recorded under. Devin is the first, with `--agent devin` in its catalogue
 entry. Pass a model the agent's CLI knows (`swe-2-flash-medium`, say).
 
-## What ompig-slim needs
+## What a resident worker agent needs
 
 1. **Resident durable mode.** `durable run --resident` does not exit after
    its answer. It writes its report, marks itself waiting in `status`, and
@@ -322,24 +323,24 @@ entry. Pass a model the agent's CLI knows (`swe-2-flash-medium`, say).
    status receipt. The next inbox message is the answer.
 3. **Status that names the turn.** `durable status` adds `turn`, `waiting`,
    `question`, the last admitted `seq`, and the events-file offset.
-4. **The link.** `ompig-nightshift-worker link` moves inbox messages to the
-   control file and sends committed events to `nightshiftd`. The separate
-   binary carries the worker tools. Nightshift selects `nightshift-worker@1`
-   when it starts a workdesk.
+4. **The link.** The worker's link program moves inbox messages to the
+   control file and sends committed events to `nightshiftd`. Where the agent
+   carries a pinned extension, Nightshift selects it when it starts a
+   workdesk.
 5. **A Nightshift extension for the lead** (Phase 2): the six tools above as
    native tools, with watch events delivered as task notifications.
 
 ## Phases
 
-1. **Workers across nodes, ompig-slim pool only.** ompig-slim items 1 to 4. In
+1. **Workers across nodes, Devin pool only.** Items 1 to 4 above. In
    Nightshift: the `Worker` resource and leader-elected controller, the link
    endpoint and its proxy route, messages, transcript, diff, watch, the
    `workers` scope, the MCP endpoint, `nsh workers`, several
    `nightshiftd` replicas, and per-turn checkpoint refs. The proxy's own
    replication is the same phase's last step.
 2. **Ship and wake.** Proxy-injected push credentials and an `open_pr` tool,
-   webhooks to wake a lead that is not connected, the ompig-slim lead
-   extension, and a `lead` pool so the lead itself is a Worker that moves when
+   webhooks to wake a lead that is not connected, the lead extension, and a
+   `lead` pool so the lead itself is a Worker that moves when
    its node is lost.
 3. **Every agent, every cluster, every client.** The link drives any pool's
    CLI over ACP, so all seven pools can be workers. Leads use several clusters
@@ -355,5 +356,5 @@ Settled on 2026-12-02. Phase 1 is tracked as issues #17 to #21.
 - A worker keeps its context across turns. A worker that moved after node
   loss starts fresh from `progress` and its branch.
 - Merging is the lead's call. Nightshift owns no merge step in Phase 1.
-- Workers use Longhorn. Whether it passes ompig-slim's SQLite locking and
+- Workers use Longhorn. Whether it passes the worker's SQLite locking and
   flush checks is proven in the plan's qualification step.

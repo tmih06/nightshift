@@ -164,7 +164,7 @@ func (v *fakeVolumes) worker(id, parent, name string, st cluster.WorkerStatus) {
 	}
 	if _, _, err := v.c.store.Create(context.Background(), cluster.Worker{
 		Metadata: cluster.WorkerMetadata{Name: id, UID: "uid-of-" + id},
-		Spec:     cluster.WorkerSpec{Parent: parent, Name: name, Pool: "ompig-slim-pool", Resident: true, TimeoutSeconds: 3600},
+		Spec:     cluster.WorkerSpec{Parent: parent, Name: name, Pool: "devin-pool", Resident: true, TimeoutSeconds: 3600},
 		Status:   st,
 	}); err != nil {
 		v.t.Fatal(err)
@@ -440,7 +440,7 @@ func TestADeletedWorkersTranscriptComesFromItsKeptVolume(t *testing.T) {
 	// The name stays taken, so no new worker resumes the old conversation.
 	_, err := m.Create(v1.RunRequest{
 		Source: v1.RunSource{CloneURL: "https://github.com/acme/rocket.git"},
-		Prompt: "again", Pool: "ompig-slim-pool", Parent: "lead-1", Name: "gone", Resident: true,
+		Prompt: "again", Pool: "devin-pool", Parent: "lead-1", Name: "gone", Resident: true,
 	})
 	var conflict *checkout.ConflictError
 	if !errors.As(err, &conflict) {
@@ -473,7 +473,7 @@ func TestNothingMountsAVolumeBeforeItsSandbox(t *testing.T) {
 	for _, state := range states {
 		if _, _, err := v.c.store.Create(t.Context(), cluster.Worker{
 			Metadata: cluster.WorkerMetadata{Name: "wk-" + state, UID: "uid-of-" + state},
-			Spec:     cluster.WorkerSpec{Parent: "lead-1", Name: state, Pool: "ompig-slim-pool", Resident: true},
+			Spec:     cluster.WorkerSpec{Parent: "lead-1", Name: state, Pool: "devin-pool", Resident: true},
 			Status:   cluster.WorkerStatus{State: state},
 		}); err != nil {
 			t.Fatal(err)
@@ -596,7 +596,7 @@ func TestReplacedPodIsResumedNotFailed(t *testing.T) {
 	})
 	status := func() residentStatus {
 		t.Helper()
-		out, err := shell(t.Context(), residentStatusScript(ompigWorker(t), home), append(os.Environ(), "HOME="+home))
+		out, err := shell(t.Context(), residentStatusScript(devinWorker(t), home), append(os.Environ(), "HOME="+home))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -634,7 +634,7 @@ func TestReplacedPodIsResumedNotFailed(t *testing.T) {
 	launches := v.c.launchCount["sbx-wk-lost"]
 	script := v.c.launchScripts["sbx-wk-lost"]
 	v.c.mu.Unlock()
-	if launches != 1 || !strings.Contains(script, "durable enable --extension nightshift-worker@1") || !strings.Contains(script, "durable resume --state") {
+	if launches != 1 || !strings.Contains(script, "nightshift-acp-worker '--agent' devin durable resume --state") || strings.Contains(script, "durable enable") || strings.Contains(script, "--extension") {
 		t.Errorf("%d launches of %q", launches, script)
 	}
 }

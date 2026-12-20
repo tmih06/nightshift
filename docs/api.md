@@ -175,15 +175,16 @@ Go adapters use `api/client`: `CreateRun`, `FollowRun`, `MessageRun`, `Runs`,
   `waiting` means a resident worker finished its turn and is idle until a
   message arrives (with `question` set when it needs an answer, or empty when
   it reported and is ready for the next instruction).
-- **Resident workers.** Setting `resident: true` on an `ompig-slim` pool starts
-  a multi-turn durable worker backed by a `Worker` custom resource
+- **Resident workers.** Setting `resident: true` starts a multi-turn durable
+  worker backed by a `Worker` custom resource
   (`workers.nightshift.dev`). `POST /v1/runs/{id}/messages` (`{text, id?}`)
   appends a sequenced message to the worker's inbox; repeating the same `id`
   returns the existing message with its original `seq`. Optional `parent` and
   `name` fields give a worker a deterministic DNS-1123 name and let callers
   filter `GET /v1/runs?parent=...`.
-- **The link.** Each resident worker runs `ompig-nightshift-worker link` beside its
-  agent, which calls `POST /v1/link/{worker}`. It is not for frontends: it
+- **The link.** Each resident worker runs its worker program beside its agent;
+  the program (Devin's `nightshift-acp-worker`) calls `POST /v1/link/{worker}`.
+  It is not for frontends: it
   takes that worker's own token, not the API token, and sandboxes reach it only
   as `https://nightshiftd.link.internal` through the egress proxy. The sandbox
   holds a placeholder derived from the token, which the proxy swaps, so one
@@ -292,8 +293,9 @@ nsh workers token --parent my-lead
 ```
 
 Configure the lead's MCP client with the URL ending in `/v1/mcp` and the
-`Authorization: Bearer <workers-token>` header. Deploy an `ompig-slim` image
-with `ask_lead` to use worker questions. Worker volumes use the cluster's
+`Authorization: Bearer <workers-token>` header. Deploy a resident worker
+agent (Devin, via `nightshift-acp-worker`) with `ask_lead` to use worker
+questions. Worker volumes use the cluster's
 default StorageClass. Set it to Longhorn for the multi-node setup.
 
 `POST /v1/mcp` is a stateless streamable-HTTP MCP endpoint. It speaks one

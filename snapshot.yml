@@ -27,7 +27,6 @@ agents:
   - { name: claude-code, version: "2.1.353" }
   - { name: opencode, version: "1.19.6" }
   - { name: agy, version: "1.6.1" }
-  - { name: ompig-slim, version: "0.3.3-beta.789" }
   - { name: devin, version: "3000.17.20" }
 env: {}
 setup: []

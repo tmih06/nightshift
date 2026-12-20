@@ -27,17 +27,16 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   `snapshot.yml`; never edit it by hand) creates the namespace `nightshift`
   and one template/pool pair keeping a single snapshot sandbox warm. The
   snapshot image carries every agent CLI (Pi, Codex, Claude Code,
-  Antigravity (`agy`), OMPi slim (`ompig-slim`), OpenCode, Devin); which
+  Antigravity (`agy`), OpenCode, Devin); which
   agent runs is picked inside the sandbox, not by pool. An agy sandbox boots with its
-  first-run setup done, its folders trusted, and approvals off, a Devin
-  sandbox with approvals and self-updates off, and an `ompig-slim` sandbox
-  with its `~/.pi/agent/auth.json` seeded from Devin's placeholder login when
-  present; every `SandboxTemplate` sets a proxy-only `networkPolicy` so
+  first-run setup done, its folders trusted, and approvals off, and a Devin
+  sandbox with approvals and self-updates off; every `SandboxTemplate` sets a
+  proxy-only `networkPolicy` so
   warm-pool and volume sandboxes alike can reach only the egress proxy on
   TCP 8080; the egress proxy swaps Devin's
   token in inside its protobuf requests too (`proto_bodies` in
   `egress.yaml`). Each pod is capped at
-  1000m CPU and 2Gi memory. `claim.yaml` claims a Pi sandbox by default.
+  1000m CPU and 2Gi memory. `claim.yaml` claims a snapshot sandbox.
   `sbx.sh` wraps that loop in one command and is installed as `sbx` through
   a symlink in `~/.local/bin`. `egress.yaml` and `egress-setup.sh` deploy the
   single-pod Go egress + credential-injection proxy in the separate
@@ -102,7 +101,7 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   a pull request, issue, or branch on its own volume and a sandbox on it,
   `runs` reconciles `workers.nightshift.dev` resources under a
   `coordination.k8s.io` Lease for both one-turn runs and multi-turn resident
-  `ompig-slim` workers. A resident worker's journal and events file live on its
+  workers. A resident worker's journal and events file live on its
   volume (`state/`, beside the clone), so a replaced pod resumes the same
   conversation; the events file is the record behind
   `GET /v1/runs/{id}/transcript` and the session threads under
@@ -110,8 +109,9 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
   Leads use `/v1/runs`, the scoped `/v1/runs/watch` stream, or the six tools
   on `/v1/mcp`; see `docs/api.md`. Resident workers report over their own outbound link,
   `POST /v1/link/{worker}`, which the egress proxy routes from
-  `nightshiftd.link.internal`; it needs an `ompig-slim` image with
-  `ompig-nightshift-worker`. Without the egress proxy, Nightshift falls back
+  `nightshiftd.link.internal`; it needs the resident worker's program
+  (Devin's `nightshift-acp-worker`) in its image. Without the egress proxy,
+  Nightshift falls back
   to status execs. Clusters upgrading from pre-existing PVC-annotation runs
   must drain or delete those plain runs via `/v1/runs` before upgrading
   `nightshiftd` to `Worker` CR mode, and verify none remain unmanaged with

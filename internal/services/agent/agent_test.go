@@ -91,7 +91,7 @@ func TestMatchKeepsShortNamesToWholeWords(t *testing.T) {
 	for s, want := range map[string]string{
 		"pi-pool":                   "pi",
 		"api-pool":                  "",
-		"ompig-slim-template":       "ompig-slim",
+		"devin-template":            "devin",
 		"my-claude-box":             "claude-code",
 		"nightshift-devin:latest":   "devin",
 		"legacy-agy-sandbox":        "agy",
@@ -164,5 +164,23 @@ func TestWorkersAreTheAgentsThatCanBeWorkers(t *testing.T) {
 	}
 	if _, ok := ByName("no-such-agent"); ok {
 		t.Error("ByName found an agent that is not catalogued")
+	}
+}
+
+// Devin is the one agent that runs as a resident worker: the default
+// every request lands on when it names no worker agent.
+func TestDevinIsTheOnlyResidentWorker(t *testing.T) {
+	workers := Workers()
+	if len(workers) != 1 {
+		t.Fatalf("resident worker agents = %d, want exactly 1", len(workers))
+	}
+	if workers[0].Name != "devin" {
+		t.Errorf("the resident worker agent = %q, want devin", workers[0].Name)
+	}
+	if DefaultWorker != "devin" {
+		t.Errorf("DefaultWorker = %q, want devin", DefaultWorker)
+	}
+	if workers[0].Worker == nil || workers[0].Worker.Program != "nightshift-acp-worker" {
+		t.Errorf("worker program = %+v, want nightshift-acp-worker", workers[0].Worker)
 	}
 }

@@ -6,12 +6,12 @@ import (
 	"github.com/tmih06/nightshift/internal/services/checkout"
 )
 
-// ompigWorker is how the ompig-slim pool hosts a resident worker.
-func ompigWorker(t *testing.T) checkout.Worker {
+// devinWorker is how the devin pool hosts a resident worker.
+func devinWorker(t *testing.T) checkout.Worker {
 	t.Helper()
-	w, ok := checkout.WorkerForPool("ompig-slim-pool")
+	w, ok := checkout.WorkerForPool("devin-pool")
 	if !ok {
-		t.Fatal("the ompig-slim pool runs no resident worker")
+		t.Fatal("the devin pool runs no resident worker")
 	}
 	return w
 }

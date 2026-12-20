@@ -398,17 +398,9 @@ Prune rules that no longer apply. Past about 200 lines, move older detail into
 
 - **Rule**: Name an agent only in `internal/services/agent/catalogue.go`;
   the runs, the server, the checkouts, and the CLI ask the catalogue.
-  - **Why**: Three separate checks and two scripts said `ompig-slim`, so a
-    second worker agent meant editing all of them.
+  - **Why**: Three separate checks and two scripts each named the worker
+    agent, so a second worker agent meant editing all of them.
   - **Enforced by**: `TestNoCodeNamesAnAgentOutsideTheCatalogue`.
-
-- **Rule**: Verify an agent image with the version command its
-  `agent.env` names (`VERSION_COMMAND`), never by assuming `--version`
-  prints the agent's release.
-  - **Why**: ompig-slim's `--version` prints its upstream Pi's `1.5.0`, so
-    the image build failed matching `0.3.1-beta.634` against it while
-    `ompig-slim version` named the release (CI run 48710049347).
-  - **Enforced by**: `TestAgentInstallChecksTheAgentsOwnVersionCommand`.
 
 ## Commit messages
 

@@ -16,7 +16,7 @@ import (
 // code that runs workers, serves them, and drives them from the command line
 // asks the catalogue what an agent can do; it never names one. That is what
 // keeps adding an agent to one catalogue entry and its image, not a hunt for
-// every literal that said "ompig-slim".
+// every literal that named an agent.
 //
 // This reads the string literals of those packages' own code, and fails when
 // one is an agent's name, CLI, pool, or worker program.
