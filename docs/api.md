@@ -76,8 +76,9 @@ nothing but the progress display.
   against loopback and the names given with `--allow-host`, which defeats DNS
   rebinding from a web page; behind a gateway with names of its own,
   `--any-host` turns that check off and the token still guards everything. It
-  sends no CORS headers; a browser frontend needs a server of its own, or a
-  gateway that adds them.
+  sends no CORS headers; the bundled web control panel is served on the same
+  origin, and any other browser frontend needs its own same-origin proxy or a
+  gateway that adds CORS headers.
 - **In the cluster.** `k8s/nightshiftd.yaml` runs the services as a Deployment
   with a service account of the least privilege they need (pinned by
   `TestTheServicesHaveLeastPrivilege`), `NIGHTSHIFT_CONTEXT=-` so `kubectl` uses

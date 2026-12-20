@@ -184,9 +184,12 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 - `internal/tui/repoview` is Nightshift's 3-pane repository workspace for the
   GitHub tab (repository/scope tree, grouped Branches/PRs/Issues/Actions/Files
   list, and detail preview pane with active sandbox badges).
-- `web/t3code` is the pinned MIT-licensed source for Nightshift's planned
-  web frontend. Its integration is in progress; `docs/t3code-session.md`
-  describes the kind session fixture.
+- `web/t3code` is the pinned MIT-licensed source for Nightshift's web
+  control panel. `nightshiftd` serves its built browser bundle at `/` beside
+  the API and mounts each workspace's T3 server under `/workspaces/<id>/` on
+  the same origin. The custom build applies `web/t3code-patches/`, uses Bun
+  1.5, and leaves `apps/desktop` out; `docs/t3code-session.md` describes the
+  kind session fixture.
 - `docs/nsh.md` is the user guide for the `nsh` CLI. The rest of `docs/`
   holds research notes. `docs/software-factory.md` traces the term
   "software factory" through its definitions from 1968 to 2026.
@@ -406,16 +409,19 @@ Nightshift runs on the kind cluster `kind-agent-sandbox` in the namespace
 - `make tui` opens the dashboard. `scripts/dev/with-api` reads the token and,
   if nothing answers on `PORT` (7777), port-forwards the API until the
   dashboard closes. `make once` prints one frame the same way. Pass flags in
-  `ARGS`, as in `make tui ARGS=-repos`.
-- `make redeploy` rebuilds the egress, nightshift-auth, and services images from
-  the checkout, loads them into kind, and restarts them. It leaves secrets,
-  replica counts, and warm pools alone, and applies
+  `ARGS`, as in `make tui ARGS=-repos`. With the stack up, port-forward
+  `svc/nightshiftd` on 7777 (`make forward`) and open `http://127.0.0.1:7777`
+  for the web control panel; workspace UIs load under `/workspaces/<id>/` on
+  the same origin.
+- `make redeploy` rebuilds the T3 web bundle, egress, nightshift-auth, and
+  services images from the checkout, loads them into kind, and restarts them.
+  It leaves secrets, replica counts, and warm pools alone, and applies
   `k8s/egress.yaml`, `k8s/auth.yaml`, and `k8s/nightshiftd.yaml`.
 - `make up` installs or updates everything after the kind cluster and the
-  agent-sandbox controller exist. It runs the setup scripts and applies
-  `k8s/warmpool.yaml`, so it copies API keys from your environment into the
-  egress proxy, starts nightshift-auth, installs metrics-server, and resets
-  warm pool sizes.
+  agent-sandbox controller exist. It rebuilds the T3 web bundle for the
+  control panel, runs the setup scripts, and applies `k8s/warmpool.yaml`, so
+  it copies API keys from your environment into the egress proxy, starts
+  nightshift-auth, installs metrics-server, and resets warm pool sizes.
   Use it for a first install or when those manifests change.
 - `make status`, `make logs`, and `make forward` show the fleet, follow the
   services' log, and keep the API forwarded for another frontend.

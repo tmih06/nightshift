@@ -77,39 +77,38 @@ an eligible alternative without changing the workspace pin.
 Claude accounts remain visible under **AI accounts**; a Claude workspace runtime
 and picker are deferred.
 
-After loading the T3 image and deploying nightshiftd, configure the public
-browser origin and forward the service on kind:
+`nightshiftd` serves the web control panel at `/` on the same origin as the
+API, with the T3 web bundle built into the `nightshiftd` image. Apply the
+optional T3 warm pools when using workspaces, rebuild or deploy the services,
+and forward the one service on kind:
 
 ~~~sh
 kubectl --context kind-agent-sandbox apply -f k8s/t3code-warmpools.yaml
 make t3code-web-image
-kind load docker-image nightshift-t3-web:local --name agent-sandbox
-kubectl --context kind-agent-sandbox apply -f k8s/t3code-web.yaml
-kubectl --context kind-agent-sandbox -n nightshift set env deployment/nightshiftd NIGHTSHIFT_WORKSPACE_ORIGIN=http://nightshift.localhost:7777
-kubectl --context kind-agent-sandbox -n nightshift rollout status deployment/nightshiftd
-kubectl --context kind-agent-sandbox -n nightshift port-forward svc/t3code-web 7777:8080
+NIGHTSHIFT_CONTEXT=kind-agent-sandbox k8s/nightshiftd-setup.sh
+kubectl --context kind-agent-sandbox -n nightshift port-forward svc/nightshiftd 7777:7777
 ~~~
 
-Open <http://nightshift.localhost:7777> in Chromium and enter the Nightshift
-API bearer. Create a session with a prompt, then use **Add agent** in the
-session menu for another thread in the same sandbox. **Copy link** copies the
-session's control-plane URL, not a browser attachment. Reloading that URL
-opens the session again; if it was stopped, select **Reopen session**.
+Open <http://127.0.0.1:7777> in Chromium and enter the Nightshift API bearer.
+Create a session with a prompt, then use **Add agent** in the session menu for
+another thread in the same sandbox. **Copy link** copies the session's
+control-plane URL, not a browser attachment. Reloading that URL opens the
+session again; if it was stopped, select **Reopen session**.
 
-Each sandbox uses its own subdomain. For a TLS deployment, set
-`NIGHTSHIFT_WORKSPACE_ORIGIN` to the HTTPS browser origin and route that host
-and its wildcard subdomains to the T3 web service. It serves the T3 bundle
-on the browser host and forwards registry and sandbox traffic to nightshiftd.
-The gateway authenticates HTTP and WebSocket requests with a workspace-scoped
-cookie and does not forward the Nightshift bearer. Attachments expire after
-a minute; the workspace cookie lasts 15 minutes.
+Each workspace's T3 server is mounted under `/workspaces/<id>/` on the same
+origin, so any HTTPS reverse proxy or Tailscale Serve pointed at the single
+nightshiftd port works without wildcard DNS or certificates. The gateway
+authenticates HTTP and WebSocket requests with a path-scoped cookie and does
+not forward the Nightshift bearer. Attachments expire after a minute; the
+workspace cookie lasts 15 minutes.
 
 ## Standalone smoke test
 
 This is a single-session development fixture, not the Nightshift session API.
 It builds the T3 Code server and web client from the same pinned upstream
 commit. There is no fork; see [the patch workflow](../web/t3code-patches/README.md)
-for Nightshift-specific changes.
+for Nightshift-specific changes. The custom web build uses Bun 1.5 and leaves
+`apps/desktop` out of the build.
 
 With kind v0.30.0 and kubectl v1.34.0 on PATH, create the cluster and install
 the sandbox controller if they don't already exist:
@@ -254,7 +253,7 @@ HTTPS artifact server and set `NIGHTSHIFT_REMOTE_BUNDLE_URL` and
 `NIGHTSHIFT_REMOTE_BUNDLE_SHA256` instead. Set the address in guided setup or
 with `NIGHTSHIFT_REMOTE_TUNNEL_ORIGIN`. The tunnel origin is the
 public HTTPS **API** origin; it must forward the workspace tunnel WebSocket
-endpoint. Also configure `--workspace-origin` and `--tunnel-egress` as above.
+endpoint. Also configure `--tunnel-egress` as above.
 The first attach or thread start installs and launches T3 and the agent
 using a short-lived credential delivered on stdin. Runtime and project state
 are kept under persistent `/data` on InstaBox or `/workspaces` in Codespaces.

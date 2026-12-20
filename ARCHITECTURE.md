@@ -154,11 +154,12 @@ answering every email address in them with `nightshift@proxy.local`
 ## Web frontend
 
 Nightshift's web frontend is built from the pinned T3 Code source in
-`web/t3code`. A separate static service serves the browser app; each
-sandbox runs a T3 server. Nightshiftd owns provisioning, session access,
-and the gateway.
+`web/t3code` and served by nightshiftd at `/` on the same origin as the API.
+Each sandbox runs a T3 server mounted under `/workspaces/<id>/` on that same
+origin. Nightshiftd owns provisioning, session access, and the gateway.
 The submodule tracks upstream directly. Nightshift-specific changes go in
-`web/t3code-patches/` and are applied to a clean copy at build time.
+`web/t3code-patches/` and are applied to a clean copy at build time; the
+custom web build uses Bun 1.5 and omits `apps/desktop`.
 
 ### One agent, three places
 
