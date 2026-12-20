@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"time"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
 	"github.com/tmih06/nightshift/internal/services/cluster"
@@ -28,12 +29,30 @@ func remoteProviders(bundleDigest string) func(context.Context, string) (sandbox
 	}
 }
 
-func remoteBootstrap(cfg Config, registry *sandbox.Registry, tunnels *tunnel.Hub) func(context.Context, string) (bool, error) {
-	bootstrap := workspaceBootstrap(cfg)
-	bootstrap.Rotate, bootstrap.Revoke, bootstrap.Connected = tunnels.Rotate, tunnels.Revoke, tunnels.Connected
+func remoteBootstrap(current func() sandbox.Bootstrap, registry *sandbox.Registry, tunnels *tunnel.Hub) func(context.Context, string) (bool, error) {
 	return func(ctx context.Context, id string) (bool, error) {
+		bootstrap := current()
+		bootstrap.Rotate, bootstrap.Revoke, bootstrap.Connected = tunnels.Rotate, tunnels.Revoke, tunnels.Connected
 		return registry.BootstrapWorkspace(ctx, id, bootstrap)
 	}
+}
+
+func validateSandboxAccount(ctx context.Context, req v1.SandboxAccountRequest) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var provider sandbox.Provider
+	switch req.Provider {
+	case sandbox.InstaBoxKind:
+		provider = sandbox.NewInstaBox(req.Credential, &sandbox.StartLimits{}, "")
+	case sandbox.CodespacesKind:
+		provider = sandbox.NewCodespaces(req.Credential)
+	default:
+		return v1.ErrInvalidSandboxAccount
+	}
+	if _, err := provider.Usage(ctx, ""); err != nil {
+		return fmt.Errorf("check account usage: %w", err)
+	}
+	return nil
 }
 
 func workspaceBootstrap(cfg Config) sandbox.Bootstrap {

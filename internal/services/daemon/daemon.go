@@ -69,6 +69,7 @@ type Daemon struct {
 	backend  *live.Backend
 	registry *sandbox.Registry
 	tunnels  *tunnel.Hub
+	setup    *setupService
 	done     chan error
 }
 
@@ -88,8 +89,14 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
+	setupCtx, cancelSetup := context.WithTimeout(context.Background(), 5*time.Second)
+	setup, err := newSetup(setupCtx, cfg, registry)
+	cancelSetup()
+	if err != nil {
+		return nil, errors.Join(err, registry.Close())
+	}
 	registry.SetProviderResolver(remoteProviders(cfg.RemoteBundleSHA256))
-	registry.SetSchedulingAccounts((cluster.SandboxAccounts{}).SandboxAccounts, workspaceBootstrap(cfg).Configured())
+	registry.SetDynamicSchedulingAccounts(setup.accounts, func() bool { return setup.bootstrap().Configured() })
 	accountService := cfg.accounts()
 	if accountService != nil && cfg.ProxyURL != "" {
 		registry.SetCodexLogin(workspaceCodexLogin(cfg.ProxyURL, accountService.CodexWorkspaceLogin))
@@ -100,7 +107,7 @@ func Start(cfg Config) (*Daemon, error) {
 		options.Accounts = accountService
 	}
 	backend := live.New(options)
-	d, err := serve(cfg, token, backend, registry)
+	d, err := serve(cfg, token, backend, setup)
 	if err != nil {
 		return nil, errors.Join(err, registry.Close())
 	}
@@ -135,9 +142,9 @@ func openWorkspaceRegistry(path string) (*sandbox.Registry, error) {
 	return registry, nil
 }
 
-func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry) (*Daemon, error) {
+func serve(cfg Config, token string, backend *live.Backend, setup *setupService) (*Daemon, error) {
 	tunnels := tunnel.NewHub(cfg.TunnelEgress)
-	s, err := newServer(cfg, token, backend, registry, tunnels)
+	s, err := newServer(cfg, token, backend, tunnels, setup)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +154,7 @@ func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Re
 		return nil, fmt.Errorf("listen on %s: %w", cfg.Listen, err)
 	}
 	scheme := "http"
-	d := &Daemon{token: token, backend: backend, registry: registry, tunnels: tunnels, done: make(chan error, 1)}
+	d := &Daemon{token: token, backend: backend, registry: setup.registry, tunnels: tunnels, setup: setup, done: make(chan error, 1)}
 	d.srv = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	if cfg.TLSCert != "" {
 		scheme = "https"
@@ -170,7 +177,8 @@ func serve(cfg Config, token string, backend *live.Backend, registry *sandbox.Re
 	return d, nil
 }
 
-func newServer(cfg Config, token string, backend *live.Backend, registry *sandbox.Registry, tunnels *tunnel.Hub) (*server.Server, error) {
+func newServer(cfg Config, token string, backend *live.Backend, tunnels *tunnel.Hub, setup *setupService) (*server.Server, error) {
+	registry := setup.registry
 	s, err := server.New(server.Config{
 		Token: token, Hosts: cfg.Hosts, AnyHost: cfg.AnyHost, Version: cfg.Version,
 		Cluster: v1.ClusterInfo{Context: cluster.ContextLabel(), Namespace: cluster.Namespace},
@@ -179,7 +187,8 @@ func newServer(cfg Config, token string, backend *live.Backend, registry *sandbo
 		Workspaces: registry, WorkspaceOrigin: cfg.WorkspaceOrigin, WorkspaceGateway: registry,
 		SandboxAccounts: cluster.SandboxAccounts{RemoteUsage: registry.ProviderUsage},
 		TunnelRegistry:  registry, WorkspaceTunnels: tunnels,
-		RemoteBootstrap: remoteBootstrap(cfg, registry, tunnels),
+		RemoteBootstrap: remoteBootstrap(setup.bootstrap, registry, tunnels),
+		Setup:           setup, ValidateSandboxAccount: validateSandboxAccount,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the server: %w", err)
@@ -256,6 +265,7 @@ func (d *Daemon) Close(ctx context.Context) error {
 		err = errors.Join(fmt.Errorf("shut down: %w", err), d.srv.Close())
 	}
 	d.backend.Close(ctx)
+	d.setup.Jobs.close(ctx)
 	return errors.Join(err, d.registry.Close())
 }
 

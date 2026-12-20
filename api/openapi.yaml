@@ -475,6 +475,61 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RunTranscript"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/setup:
+    get:
+      summary: Read first-boot setup state.
+      operationId: getSetup
+      responses:
+        '200':
+          description: Setup state for this installation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SetupState'}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      summary: Save the public tunnel origin and mark guided setup complete.
+      operationId: saveSetup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetupSettings'}
+      responses:
+        '200':
+          description: Updated setup state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SetupState'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/setup/probe:
+    get:
+      summary: Identify the Nightshift instance reached by a public address.
+      operationId: probeSetup
+      security: []
+      responses:
+        '200':
+          description: Public probe identifier, not an authentication credential.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [probeId]
+                properties:
+                  probeId: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/setup/snapshots:
+    get:
+      summary: Read runtime snapshot build progress by InstaBox account.
+      operationId: getSetupSnapshots
+      responses:
+        '200': {$ref: '#/components/responses/SetupSnapshots'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      summary: Queue optional runtime snapshots for connected InstaBox accounts.
+      operationId: buildSetupSnapshots
+      responses:
+        '200': {$ref: '#/components/responses/SetupSnapshots'}
+        default: {$ref: '#/components/responses/Problem'}
   /v1/sandbox-provider-accounts:
     get:
       tags: [accounts]
@@ -493,6 +548,11 @@ paths:
       tags: [accounts]
       summary: Store a sandbox provider account.
       operationId: addSandboxAccount
+      parameters:
+        - in: query
+          name: validate
+          description: Verify the credential with read-only provider usage before storing it.
+          schema: {type: boolean, default: false}
       requestBody:
         required: true
         content:
@@ -1176,6 +1236,13 @@ components:
       style: form
       explode: false
   responses:
+    SetupSnapshots:
+      description: The latest build state for each connected InstaBox account.
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {$ref: '#/components/schemas/SetupSnapshot'}
     Problem:
       description: An error. `code` is stable; `detail` is for people.
       content:
@@ -1544,6 +1611,28 @@ components:
       required: [token]
       properties:
         token: {type: string, writeOnly: true}
+    SetupSettings:
+      type: object
+      required: [complete, publicOrigin]
+      properties:
+        complete: {type: boolean}
+        publicOrigin: {type: string, description: HTTPS tunnel origin or empty for deployment default.}
+    SetupState:
+      allOf:
+        - {$ref: '#/components/schemas/SetupSettings'}
+        - type: object
+          required: [probeId, bundleConfigured, snapshotBuildEnabled]
+          properties:
+            probeId: {type: string}
+            bundleConfigured: {type: boolean}
+            snapshotBuildEnabled: {type: boolean}
+    SetupSnapshot:
+      type: object
+      required: [accountId, state]
+      properties:
+        accountId: {type: string}
+        state: {enum: [unavailable, not_started, queued, building, ready, failed]}
+        detail: {type: string}
     SandboxAccountRequest:
       type: object
       required: [provider, name, credential]

@@ -25,7 +25,7 @@ type Registry struct {
 	legacy        func(context.Context) ([]LegacyWorkspace, error)
 	resolve       func(context.Context, string) (Provider, error)
 	accounts      func(context.Context) ([]v1.SandboxAccount, error)
-	remoteEnabled bool
+	remoteEnabled func() bool
 	codexLogin    CodexLogin
 }
 
@@ -34,9 +34,15 @@ func (r *Registry) SetProviderResolver(resolve func(context.Context, string) (Pr
 }
 
 func (r *Registry) SetSchedulingAccounts(list func(context.Context) ([]v1.SandboxAccount, error), remoteEnabled bool) {
+	r.SetDynamicSchedulingAccounts(list, func() bool { return remoteEnabled })
+}
+
+func (r *Registry) SetDynamicSchedulingAccounts(list func(context.Context) ([]v1.SandboxAccount, error), remoteEnabled func() bool) {
 	r.accounts = list
 	r.remoteEnabled = remoteEnabled
 }
+
+func (r *Registry) remoteConfigured() bool { return r.remoteEnabled != nil && r.remoteEnabled() }
 
 func (r *Registry) providerFor(ctx context.Context, account string) (Provider, error) {
 	if account == r.account {

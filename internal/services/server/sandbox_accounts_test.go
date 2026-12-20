@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,30 @@ import (
 	"github.com/tmih06/nightshift/api/client"
 	v1 "github.com/tmih06/nightshift/api/v1"
 )
+
+func TestSetupChecksProviderCredentialBeforeWriting(t *testing.T) {
+	accounts := &testSandboxAccounts{}
+	s, err := New(Config{Token: token, SandboxAccounts: accounts,
+		ValidateSandboxAccount: func(_ context.Context, req v1.SandboxAccountRequest) error {
+			if req.Credential != "fake-accepted" {
+				return errors.New("provider rejected usage request")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := sandboxAccountsPath + "?validate=true"
+	bad := sendSetup(t, s, http.MethodPost, path, `{"provider":"instabox","name":"test","credential":"fake-rejected"}`)
+	if bad.Code != http.StatusBadRequest || accounts.body.Credential != "" {
+		t.Errorf("unverified credential status = %d, reached storage: %t", bad.Code, accounts.body.Credential != "")
+	}
+	good := sendSetup(t, s, http.MethodPost, path, `{"provider":"instabox","name":"test","credential":"fake-accepted"}`)
+	if good.Code != http.StatusCreated || accounts.body.Credential != "fake-accepted" {
+		t.Errorf("verified credential status = %d, reached storage: %t", good.Code, accounts.body.Credential == "fake-accepted")
+	}
+}
 
 type testSandboxAccounts struct {
 	meta v1.SandboxAccount

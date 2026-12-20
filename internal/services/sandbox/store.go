@@ -31,7 +31,9 @@ func openStore(path string) (store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS workspace_registry (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS workspace_migrations (name TEXT PRIMARY KEY);`)
+		CREATE TABLE IF NOT EXISTS workspace_migrations (name TEXT PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS workspace_setup (singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+			complete BOOLEAN NOT NULL, public_origin TEXT NOT NULL);`)
 	if err != nil {
 		return store{}, errors.Join(fmt.Errorf("initialize workspace database: %w", err), db.Close())
 	}

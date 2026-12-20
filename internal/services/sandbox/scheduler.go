@@ -69,7 +69,7 @@ func (r *Registry) scheduleExplicit(ctx context.Context, spec v1.WorkspaceReques
 	if err != nil || r.accounts == nil {
 		return p, "Explicit account", err
 	}
-	if !r.remoteEnabled {
+	if !r.remoteConfigured() {
 		return nil, "", fmt.Errorf("%w: remote workspace runtime is not configured", v1.ErrSandboxCapacity)
 	}
 	accounts, err := r.accounts(ctx)
@@ -91,7 +91,7 @@ func (r *Registry) scheduleExplicit(ctx context.Context, spec v1.WorkspaceReques
 }
 
 func (r *Registry) freeRemote(ctx context.Context, spec v1.WorkspaceRequest) (provider Provider, id string, skipped []string, exhausted bool) {
-	if r.accounts == nil || !r.remoteEnabled {
+	if r.accounts == nil || !r.remoteConfigured() {
 		return nil, "", nil, false
 	}
 	accounts, err := r.accounts(ctx)

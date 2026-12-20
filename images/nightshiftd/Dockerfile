@@ -35,11 +35,12 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates gh openssh-client \
+    && apt-get install -y --no-install-recommends ca-certificates curl gh jq openssh-client openssl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 65532 --user-group --create-home nonroot
 COPY --from=kubectl /usr/local/bin/kubectl /usr/local/bin/kubectl
 COPY --from=build /out/nightshiftd /usr/local/bin/nightshiftd
+COPY scripts/dev/instabox-runtime-snapshot.sh /usr/local/libexec/nightshift/instabox-runtime-snapshot
 USER 65532:65532
 ENV HOME=/home/nonroot
 EXPOSE 7777

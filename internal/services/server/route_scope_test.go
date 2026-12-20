@@ -26,7 +26,7 @@ func checkRouteScope(t *testing.T, h http.Handler, method, template string, toks
 	t.Helper()
 	path := strings.NewReplacer("{id}", "sample", "{name}", "sample", "{worker}", "sample",
 		"{namespace}", "sample", "{parent}", "sample", "{address}", "sample", "{provider}", "sample").Replace(template)
-	separateAuth := path == "/v1/healthz" || (method == http.MethodGet && template == workspacePath+"/{id}/tunnel")
+	separateAuth := path == "/v1/healthz" || path == "/v1/setup/probe" || (method == http.MethodGet && template == workspacePath+"/{id}/tunnel")
 	link := strings.HasPrefix(path, "/v1/link/")
 	worker := path == "/v1/runs" || path == "/v1/mcp" || strings.HasPrefix(path, "/v1/runs/")
 	full := routeStatus(t, h, method, path, toks.full)

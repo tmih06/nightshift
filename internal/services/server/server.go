@@ -45,23 +45,25 @@ type Config struct {
 	// default 15s.
 	StreamKeepAlive time.Duration
 
-	Fleet            Fleet
-	Claims           Claims
-	Checkouts        Checkouts
-	Volumes          Volumes
-	Terminals        Terminals
-	Accounts         Accounts
-	SandboxAccounts  SandboxAccounts
-	Runs             Runs
-	Roles            Roles
-	Sessions         Sessions
-	Workspaces       Workspaces
-	WorkspaceOrigin  string
-	WorkspaceGateway WorkspaceGateway
-	WorkspaceTunnels WorkspaceTunnels
-	TunnelRegistry   TunnelRegistry
-	RemoteBootstrap  func(context.Context, string) (bool, error)
-	WorkerLinks      WorkerLinks
+	Fleet                  Fleet
+	Claims                 Claims
+	Checkouts              Checkouts
+	Volumes                Volumes
+	Terminals              Terminals
+	Accounts               Accounts
+	SandboxAccounts        SandboxAccounts
+	ValidateSandboxAccount func(context.Context, v1.SandboxAccountRequest) error
+	Setup                  Setup
+	Runs                   Runs
+	Roles                  Roles
+	Sessions               Sessions
+	Workspaces             Workspaces
+	WorkspaceOrigin        string
+	WorkspaceGateway       WorkspaceGateway
+	WorkspaceTunnels       WorkspaceTunnels
+	TunnelRegistry         TunnelRegistry
+	RemoteBootstrap        func(context.Context, string) (bool, error)
+	WorkerLinks            WorkerLinks
 }
 
 // Server serves the API.
@@ -149,7 +151,7 @@ func (s *Server) Routes() []string {
 
 func (s *Server) routes() []route {
 	var rs []route
-	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes(), s.sandboxAccountRoutes(), s.workspaceTunnelRoutes()} {
+	for _, group := range [][]route{s.metaRoutes(), s.fleetRoutes(), s.claimRoutes(), s.checkoutRoutes(), s.runRoutes(), s.roleRoutes(), s.sessionRoutes(), s.workspaceRoutes(), s.linkRoutes(), s.terminalRoutes(), s.accountRoutes(), s.sandboxAccountRoutes(), s.workspaceTunnelRoutes(), s.setupRoutes()} {
 		rs = append(rs, group...)
 	}
 	return rs

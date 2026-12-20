@@ -1,5 +1,32 @@
 # T3 Code session on kind
 
+## Guided first-boot setup
+
+After you enter the Nightshift API bearer for the first time, the web app
+opens guided setup. You can skip it or reopen it under **Settings → General →
+Nightshift setup**. Completion and the public address belong to the Nightshift
+installation and survive a daemon restart.
+
+Connect sandbox accounts individually, including multiple accounts from the
+same provider. Setup checks a token with a read-only usage call before saving
+it. The AI accounts step uses Nightshift's existing provider sign-ins.
+
+For remote workspaces, publish Nightshift through an HTTPS ingress or tunnel
+and enter its origin (no path). The browser checks that the URL reaches the
+same Nightshift instance before saving it. Verify that your ingress also
+forwards workspace tunnel upgrades; the setup probe checks HTTPS reachability,
+not WebSockets. Continue without an address to use local Kubernetes only.
+
+The runtime bundle still needs a separate HTTPS artifact host and the
+`NIGHTSHIFT_REMOTE_BUNDLE_URL` and `NIGHTSHIFT_REMOTE_BUNDLE_SHA256` daemon
+settings. With those settings in place, the snapshots step queues a build for
+each connected InstaBox account. It uses the existing root-only builder, which
+only starts a temporary machine on an idle free-tier account with a snapshot
+slot. Jobs continue when setup closes, but in-progress job status is not
+persisted across daemon restarts. The next run reuses a matching ready snapshot.
+
+## Workspace sessions
+
 Nightshiftd's `/v1/workspace-sessions` API creates, lists, renames, stops,
 and reopens workspace sandboxes. Each session has its own PVC; stopping a
 session removes its pod but keeps its workspace and registry entry.

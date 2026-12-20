@@ -48,6 +48,14 @@ func (s *Server) addSandboxAccount(w http.ResponseWriter, r *http.Request) error
 	if err := decode(r, &input); err != nil {
 		return invalid("the body is not a sandbox provider account request")
 	}
+	if r.URL.Query().Get("validate") == "true" {
+		if s.cfg.ValidateSandboxAccount == nil {
+			return unavailable("provider credential validation is not enabled")
+		}
+		if err := s.cfg.ValidateSandboxAccount(r.Context(), input); err != nil {
+			return invalid("the provider credential could not be verified; check the token and its usage permissions")
+		}
+	}
 	account, err := accounts.AddSandboxAccount(r.Context(), input)
 	if err != nil {
 		return sandboxAccountError(err)

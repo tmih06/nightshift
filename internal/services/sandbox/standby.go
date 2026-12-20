@@ -71,7 +71,7 @@ func eligibleStandby(expected, observed Lease) bool {
 }
 
 func (r *Registry) remoteStandbyEligible(ctx context.Context, p Provider, lease Lease, spec v1.WorkspaceRequest) bool {
-	if !r.remoteEnabled || r.accounts == nil {
+	if !r.remoteConfigured() || r.accounts == nil {
 		return false
 	}
 	accounts, err := r.accounts(ctx)

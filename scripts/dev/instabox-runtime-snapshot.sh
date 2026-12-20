@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-url=${1:?usage: instabox-runtime-snapshot.sh HTTPS_BUNDLE_URL SHA256}
-digest=${2:?provide the runtime bundle SHA-256}
+url=${1:-${NIGHTSHIFT_REMOTE_BUNDLE_URL:?usage: instabox-runtime-snapshot.sh HTTPS_BUNDLE_URL SHA256}}
+digest=${2:-${NIGHTSHIFT_REMOTE_BUNDLE_SHA256:?provide the runtime bundle SHA-256}}
 : "${INSTABOX_API_KEY:?provide the InstaBox workspace key}"
 [[ $url == https://* && $digest =~ ^[a-f0-9]{64}$ ]]
 
@@ -45,6 +45,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
 
 snapshots() {
   api GET snapshots |
