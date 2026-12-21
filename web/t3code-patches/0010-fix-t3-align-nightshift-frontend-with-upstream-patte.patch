@@ -1,7 +1,7 @@
-From d67cd6a704b65e34a3ca2697c40c9e48be67b95b Mon Sep 17 00:00:00 2001
+From 59216478d1ce0bb475e4eefcb3ab525a705907b9 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 12:07:01 +0000
-Subject: [PATCH 10/17] fix(t3): align nightshift frontend with upstream
+Subject: [PATCH 10/18] fix(t3): align nightshift frontend with upstream
  patterns
 
 ---

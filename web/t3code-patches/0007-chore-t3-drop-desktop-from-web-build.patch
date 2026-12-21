@@ -1,7 +1,7 @@
-From f9705c31469f4e60271ead4e42aa66b140a42ecc Mon Sep 17 00:00:00 2001
+From 5840ce7ffd454032b72b8b472afd87b18f597ca5 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 11:16:11 +0000
-Subject: [PATCH 07/17] chore(t3): drop desktop from web build
+Subject: [PATCH 07/18] chore(t3): drop desktop from web build
 
 ---
  apps/web/vite.config.ts | 3 ---
