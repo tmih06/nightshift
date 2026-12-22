@@ -119,7 +119,7 @@ case "$1 $2" in
     fi ;;
   "exec -i")
     [ "$3 $4 $5 $6 $7 $8 $9" = "$box -- node /opt/t3code/apps/server/dist/bin.mjs thread start --json" ]
-    [ "${10} ${11} ${12} ${13} ${14} ${15}" = '--provider opencode --model opencode/muse-ember-1.1-free /home/node/workspace/project -' ]
+    [ "${10} ${11} ${12} ${13} ${14} ${15}" = '--provider opencode --model opencode/beam-free /home/node/workspace/project -' ]
     cat > prompt
     echo '{"threadId":"native-thread"}' ;;
   *) echo "unexpected kubectl operation: $*" >&2; exit 1 ;;
@@ -138,7 +138,7 @@ func workspaceFixture(t *testing.T, pool string) string {
 func workspaceInput() v1.WorkspaceRequest {
 	return v1.WorkspaceRequest{
 		Name: "  Review the project  ", Repo: "octocat/Hello-World", Ref: "master",
-		Size: "Small", Agent: "opencode", Model: "opencode/muse-ember-1.1-free",
+		Size: "Small", Agent: "opencode", Model: "opencode/beam-free",
 	}
 }
 

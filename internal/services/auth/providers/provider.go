@@ -147,7 +147,7 @@ func All(hc *http.Client) []Provider {
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
-	return []Provider{newClaude(hc), newCodex(hc), newAntigravity(hc), newDevin(hc)}
+	return []Provider{newClaude(hc), newCodex(hc), newOpenCode(), newAntigravity(hc), newDevin(hc)}
 }
 
 // ByID finds the agent named id in list.

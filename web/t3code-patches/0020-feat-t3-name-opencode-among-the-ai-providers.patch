@@ -1,0 +1,37 @@
+From 6708306a01eae12a9a381d8c2b6a5db322f42d02 Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Tue, 22 Dec 2026 01:40:07 +0000
+Subject: [PATCH 20/20] feat(t3): name opencode among the ai providers
+
+---
+ apps/web/src/nightshift/AccountIdentity.tsx | 1 +
+ apps/web/src/nightshift/SessionComposer.tsx | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/apps/web/src/nightshift/AccountIdentity.tsx b/apps/web/src/nightshift/AccountIdentity.tsx
+index 3abfe7ca7f..35b1e0373d 100644
+--- a/apps/web/src/nightshift/AccountIdentity.tsx
++++ b/apps/web/src/nightshift/AccountIdentity.tsx
+@@ -48,6 +48,7 @@ export function aiAccountLabel(account: AiPoolAccount) {
+ const AI_PROVIDER_NAMES: Record<string, string> = {
+   codex: "Codex",
+   claude: "Claude",
++  opencode: "OpenCode",
+   antigravity: "Antigravity",
+   devin: "Devin",
+ };
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index 90c7346790..b56c211a0d 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -249,6 +249,7 @@ const DRIVER_BY_AGENT: Record<string, string> = {
+ const PROVIDER_BY_AGENT: Record<string, string> = {
+   codex: "codex",
+   "claude-code": "claude",
++  opencode: "opencode",
+   agy: "antigravity",
+ };
+ 
+-- 
+2.53.0
+

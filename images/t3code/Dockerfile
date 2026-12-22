@@ -23,15 +23,15 @@ RUN cd apps/web && bun --bun run build \
 FROM scratch AS browser
 COPY --from=build /opt/t3code/apps/server/dist/client /web
 
+# The workspace container is the lean T3 runtime: base tools, Node, and the
+# T3 server. No agent CLIs are baked in; T3 installs a provider CLI when the
+# user sets that provider up, exactly as T3 Code does on a local machine.
 FROM nightshift-base:local
 USER root
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/*
-RUN --mount=type=bind,from=agents,target=/opt/nightshift-agent \
-    bash /opt/nightshift-agent/agent.sh install opencode 1.18.23 \
-    && bash /opt/nightshift-agent/agent.sh install codex 0.179.0
 COPY --from=build /opt/t3code/node_modules /opt/t3code/node_modules
 COPY --from=build /opt/t3code/apps/server/node_modules /opt/t3code/apps/server/node_modules
 COPY --from=build /opt/t3code/apps/server/dist /opt/t3code/apps/server/dist

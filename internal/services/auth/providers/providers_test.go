@@ -65,14 +65,17 @@ func redirect(p Pending, code string) string {
 	return p.RedirectURI + "?code=" + code + "&state=" + p.State
 }
 
-// browserMethod is p's browser sign-in, which every agent has first.
-func browserMethod(t *testing.T, p Provider) Method {
+// browserMethod is p's browser sign-in, when it offers one (API-key
+// providers such as OpenCode sign in by paste only).
+func browserMethod(t *testing.T, p Provider) (Method, bool) {
 	t.Helper()
 	ms := p.Info().Methods
-	if len(ms) == 0 || ms[0].Kind != KindBrowser {
-		t.Fatalf("%s: the first sign-in method is not the browser: %+v", p.Info().ID, ms)
+	for _, m := range ms {
+		if m.Kind == KindBrowser {
+			return m, true
+		}
 	}
-	return ms[0]
+	return Method{}, false
 }
 
 // Every way in is named and explained, and none is listed twice.
@@ -88,8 +91,8 @@ func TestEverySignInMethodSaysWhatToDo(t *testing.T) {
 				t.Errorf("%s: method %s has kind %q", p.Info().ID, m.ID, m.Kind)
 			}
 		}
-		if len(p.Info().Methods) < 2 {
-			t.Errorf("%s offers only %d way to sign in", p.Info().ID, len(p.Info().Methods))
+		if len(p.Info().Methods) == 0 {
+			t.Errorf("%s offers no way to sign in", p.Info().ID)
 		}
 		if _, err := p.Begin(t.Context(), "no-such-method"); err == nil {
 			t.Errorf("%s began an unknown method", p.Info().ID)
@@ -99,7 +102,11 @@ func TestEverySignInMethodSaysWhatToDo(t *testing.T) {
 
 func TestEveryAgentStartsASignInWithPKCE(t *testing.T) {
 	for _, p := range All(nil) {
-		pend, err := p.Begin(t.Context(), browserMethod(t, p).ID)
+		m, ok := browserMethod(t, p)
+		if !ok {
+			continue
+		}
+		pend, err := p.Begin(t.Context(), m.ID)
 		if err != nil {
 			t.Fatalf("%s: %v", p.Info().ID, err)
 		}
@@ -123,8 +130,10 @@ func TestAPasteFromAnotherSignInIsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.Finish(t.Context(), pend, pend.RedirectURI+"?code=abc&state=someone-else"); err == nil {
-			t.Errorf("%s accepted another sign-in's state", p.Info().ID)
+		if pend.URL != "" {
+			if _, err := p.Finish(t.Context(), pend, pend.RedirectURI+"?code=abc&state=someone-else"); err == nil {
+				t.Errorf("%s accepted another sign-in's state", p.Info().ID)
+			}
 		}
 		if _, err := p.Finish(t.Context(), pend, ""); err == nil {
 			t.Errorf("%s accepted an empty paste", p.Info().ID)

@@ -1,15 +1,15 @@
-From 61c24b915271f777710de1ae3da87f840fe34a9f Mon Sep 17 00:00:00 2001
+From 3103a9bb4d69db3766555609bfa723f9e6b6f397 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Tue, 22 Dec 2026 00:40:10 +0000
-Subject: [PATCH 19/19] feat(t3): catalogue models in the composer, snapshot
+Subject: [PATCH 19/20] feat(t3): catalogue models in the composer, snapshot
  selection in settings
 
 ---
  apps/web/src/nightshift/SandboxInventory.tsx  |  55 ++++++++
- .../SessionComposer.browser.test.tsx          | 120 +++++-------------
- apps/web/src/nightshift/SessionComposer.tsx   | 109 +++++++++++-----
+ .../SessionComposer.browser.test.tsx          | 122 ++++++------------
+ apps/web/src/nightshift/SessionComposer.tsx   | 110 +++++++++++-----
  apps/web/src/nightshift/Workspaces.tsx        |   1 +
- 4 files changed, 168 insertions(+), 117 deletions(-)
+ 4 files changed, 171 insertions(+), 117 deletions(-)
 
 diff --git a/apps/web/src/nightshift/SandboxInventory.tsx b/apps/web/src/nightshift/SandboxInventory.tsx
 index 98b753690f..ed67b125df 100644
@@ -99,10 +99,10 @@ index 98b753690f..ed67b125df 100644
            <div className="grid gap-2">
              {state.suggestions.map((suggestion) => {
 diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
-index 63d9582586..b19fa90062 100644
+index 63d9582586..7b122c2e7d 100644
 --- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
-@@ -4,25 +4,41 @@ import { page, userEvent } from "vite-plus/test/browser";
+@@ -4,25 +4,42 @@ import { page, userEvent } from "vite-plus/test/browser";
  import { render } from "../../test/render";
  import { SessionComposer } from "./SessionComposer";
  
@@ -112,6 +112,7 @@ index 63d9582586..b19fa90062 100644
 +    { name: "codex", label: "Codex", models: [{ id: "gpt-live-1", label: "Live GPT" }] },
 +    { name: "opencode", label: "OpenCode", models: [{ id: "oc-1", label: "OC One" }] },
 +    { name: "devin", label: "Devin", models: [{ id: "devin-x", label: "Devin X" }] },
++    { name: "pi", label: "Pi", models: [{ id: "anthropic/claude-sonnet", label: "Sonnet" }] },
 +  ],
 +  suggestions: [],
 +};
@@ -152,12 +153,13 @@ index 63d9582586..b19fa90062 100644
        busy={false}
        onSend={onSend}
      />
-@@ -34,6 +50,12 @@ it("sends the T3 message with the workspace options selected in the composer", a
+@@ -34,6 +51,13 @@ it("sends the T3 message with the workspace options selected in the composer", a
  
    await screen.getByRole("button", { name: "Sandbox size" }).click();
    await page.getByRole("option", { name: /Medium.*2 CPU.*12Gi RAM/ }).click();
 +  await screen.getByRole("button", { name: "Agent and model" }).click();
 +  await expect.element(page.getByRole("option", { name: /Codex · Live GPT/ })).toBeVisible();
++  await expect.element(page.getByRole("option", { name: /Pi · Sonnet/ })).toBeVisible();
 +  await expect
 +    .element(page.getByRole("option", { name: /Devin · Devin X/ }))
 +    .not.toBeInTheDocument();
@@ -165,7 +167,7 @@ index 63d9582586..b19fa90062 100644
    await screen.getByRole("button", { name: "Repository and ref" }).click();
    const repository = page.getByRole("textbox", { name: "Repository", exact: true });
    await repository.fill("not a repository");
-@@ -51,8 +73,8 @@ it("sends the T3 message with the workspace options selected in the composer", a
+@@ -51,8 +75,8 @@ it("sends the T3 message with the workspace options selected in the composer", a
      repo: "octocat/Hello-World",
      ref: "master",
      size: "Medium",
@@ -176,7 +178,7 @@ index 63d9582586..b19fa90062 100644
    });
    await screen.unmount();
    await using reloaded = await render(composer);
-@@ -60,7 +82,7 @@ it("sends the T3 message with the workspace options selected in the composer", a
+@@ -60,7 +84,7 @@ it("sends the T3 message with the workspace options selected in the composer", a
      .element(reloaded.getByRole("button", { name: "Sandbox size" }))
      .toHaveTextContent("Medium");
    await reloaded.getByRole("button", { name: "Agent and model" }).click();
@@ -185,7 +187,7 @@ index 63d9582586..b19fa90062 100644
    await userEvent.keyboard("{Escape}");
    await expect
      .element(reloaded.getByRole("button", { name: "Repository and ref" }))
-@@ -77,8 +99,10 @@ it("remembers the selected sandbox account across composers", async () => {
+@@ -77,8 +101,10 @@ it("remembers the selected sandbox account across composers", async () => {
    const storageKey = "nightshift.composer.preferences";
    localStorage.removeItem(storageKey);
    using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
@@ -196,7 +198,7 @@ index 63d9582586..b19fa90062 100644
        sizes={[{ name: "Small", cpu: "1", memory: "8Gi" }]}
        sandboxAccounts={[{ id: "local", name: "Local Kubernetes", provider: "kubernetes" }]}
        busy={false}
-@@ -96,77 +120,3 @@ it("remembers the selected sandbox account across composers", async () => {
+@@ -96,77 +122,3 @@ it("remembers the selected sandbox account across composers", async () => {
      .element(reloaded.getByRole("button", { name: "Sandbox provider" }))
      .toHaveTextContent("Kubernetes (local)");
  });
@@ -275,7 +277,7 @@ index 63d9582586..b19fa90062 100644
 -  expect(onSend).not.toHaveBeenCalled();
 -});
 diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
-index e95f96632c..1aba142a43 100644
+index e95f96632c..90c7346790 100644
 --- a/apps/web/src/nightshift/SessionComposer.tsx
 +++ b/apps/web/src/nightshift/SessionComposer.tsx
 @@ -2,7 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts";
@@ -305,7 +307,7 @@ index e95f96632c..1aba142a43 100644
  
  export interface SandboxSize {
    readonly name: string;
-@@ -230,14 +234,36 @@ const defaultPreferences: typeof preferencesSchema.Type = {
+@@ -230,14 +234,37 @@ const defaultPreferences: typeof preferencesSchema.Type = {
    ref: "",
  };
  
@@ -314,13 +316,14 @@ index e95f96632c..1aba142a43 100644
 -function driverKindFor(providerId: string) {
 -  return providerId === "claude" ? "claudeAgent" : providerId;
 +// DRIVER_BY_AGENT maps a catalogue agent to the T3 driver its workspace
-+// threads run on. Agents without a T3 driver (pi, devin) are not offered
-+// here; their runs go through the lead/worker paths instead.
++// threads run on. Devin has no T3 driver; its runs go through the
++// lead/worker paths instead.
 +const DRIVER_BY_AGENT: Record<string, string> = {
 +  codex: "codex",
 +  "claude-code": "claudeAgent",
 +  agy: "antigravity",
 +  opencode: "opencode",
++  pi: "pi",
 +};
 +// PROVIDER_BY_AGENT is the Nightshift account provider whose connected
 +// accounts an agent's sessions can pin to, when it has one.
@@ -346,7 +349,7 @@ index e95f96632c..1aba142a43 100644
    readonly driver: string;
    readonly modelId: string;
    readonly label: string;
-@@ -252,12 +278,14 @@ function isRepository(value: string) {
+@@ -252,12 +279,14 @@ function isRepository(value: string) {
  }
  
  export function SessionComposer({
@@ -361,7 +364,7 @@ index e95f96632c..1aba142a43 100644
    readonly sizes: readonly SandboxSize[];
    readonly sandboxAccounts?: readonly SandboxPoolAccount[];
    readonly aiAccounts?: readonly AiPoolAccount[];
-@@ -276,6 +304,20 @@ export function SessionComposer({
+@@ -276,6 +305,20 @@ export function SessionComposer({
    const [preferences, setPreferences] = useState(() =>
      readLocalStorageValue(preferencesKey, defaultPreferences, preferencesSchema),
    );
@@ -382,7 +385,7 @@ index e95f96632c..1aba142a43 100644
    const { agent: storedAgent, model: storedModel, size, repo, ref } = preferences;
    const [repositoryDraft, setRepositoryDraft] = useState(() => ({
      repo: preferences.repo,
-@@ -288,26 +330,31 @@ export function SessionComposer({
+@@ -288,26 +331,31 @@ export function SessionComposer({
    const usableAccounts = aiAccounts.filter(
      (account) => !["disabled", "sign_in"].includes(account.state),
    );
@@ -430,7 +433,7 @@ index e95f96632c..1aba142a43 100644
        });
      }
    }
-@@ -338,7 +385,7 @@ export function SessionComposer({
+@@ -338,7 +386,7 @@ export function SessionComposer({
      ? gt`Enter a valid Git ref, or leave it blank for the default branch.`
      : null;
    const aiAccountError = !effectiveChoice
@@ -439,7 +442,7 @@ index e95f96632c..1aba142a43 100644
      : aiAccountId && !selectedProviderAccounts.some((a) => a.name === aiAccountId)
        ? gt`Choose an available AI account`
        : null;
-@@ -427,13 +474,11 @@ export function SessionComposer({
+@@ -427,13 +475,11 @@ export function SessionComposer({
                  <Picker
                    label={gt`Agent and model`}
                    searchPlaceholder={gt`Search models...`}
@@ -455,7 +458,7 @@ index e95f96632c..1aba142a43 100644
                        size="compact"
                        className="h-4"
                        iconClassName="size-4 mx-0!"
-@@ -442,13 +487,13 @@ export function SessionComposer({
+@@ -442,13 +488,13 @@ export function SessionComposer({
                    }
                    value={effectiveChoice?.value ?? ""}
                    onChange={(value) => {
@@ -472,7 +475,7 @@ index e95f96632c..1aba142a43 100644
                        savePreferences(next);
                      } else {
                        const { aiAccountId: _account, ...rest } = next;
-@@ -458,7 +503,7 @@ export function SessionComposer({
+@@ -458,7 +504,7 @@ export function SessionComposer({
                    choices={modelChoices.map((choice) => ({
                      value: choice.value,
                      label: choice.label,

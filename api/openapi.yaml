@@ -1788,7 +1788,7 @@ components:
         ref: {type: string, description: Empty means the default branch.}
         size: {type: string, enum: [Small, Medium]}
         agent: {type: string, enum: [opencode, codex]}
-        model: {type: string, enum: [opencode/muse-ember-1.1-free, gpt-6-luna]}
+        model: {type: string}
         sandboxAccountId: {type: string, description: Omit for Auto or choose a connected account. The local account ID is local.}
         aiAccountId: {type: string, description: Codex account name. Omit to pin the published primary Codex account.}
         standby: {type: boolean, description: Reserve an unassigned sandbox on the specified account instead of opening a session.}

@@ -143,11 +143,11 @@ Done in this change:
 
 Deliberately staged (next steps, in order):
 
-1. **T3 workspace templates** (`k8s/t3code-warmpools.yaml`) still use
-   `nightshift-t3:phase1` (T3 server + OpenCode/Codex). Folding the T3
-   server into the snapshot image makes workspaces start from the same
-   machine; until then the snapshot pool serves shell/agent sandboxes
-   (`nsh sbx`, checkouts) and T3 workspaces keep their dedicated image.
+1. **T3 workspace image stays lean.** `nightshift-t3:phase1` is the base
+   tools, Node, and the T3 server only; no agent CLI is baked in. T3 installs
+   a provider CLI when the user sets that provider up, as T3 Code does on a
+   normal machine. The snapshot image built from `snapshot.yml` is the one
+   machine for shell/agent sandboxes (`nsh sbx`, checkouts).
 2. **Harness-by-pool is gone**: one pool means one harness slot in the
    fleet API. Checkout/agent selection moves into the session (which
    CLI to run), as T3 workspace creation already does.

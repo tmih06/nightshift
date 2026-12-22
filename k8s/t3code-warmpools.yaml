@@ -48,14 +48,6 @@ items:
             - |
               mkdir -p "$T3CODE_HOME/userdata" \
                 "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
-              settings="$T3CODE_HOME/userdata/settings.json"
-              if [ ! -f "$settings" ]; then
-                printf '%s%s\n' \
-                  '{"providerInstances":{"opencode":{' \
-                  '"driver":"opencode","enabled":true,"config":{}},' \
-                  '"codex":{"driver":"codex","enabled":true,"config":{}}}}' \
-                  > "$settings"
-              fi
               exec node /opt/t3code/apps/server/dist/bin.mjs serve \
                 --host 0.0.0.0 --port 3773
             envFrom:
@@ -72,11 +64,6 @@ items:
               value: /home/node/workspace/.config
             - name: OPENCODE_DISABLE_AUTOUPDATE
               value: "true"
-            - name: OPENCODE_CONFIG_CONTENT
-              value: >-
-                {"enabled_providers":["opencode"],
-                "model":"opencode/muse-ember-1.1-free",
-                "small_model":"opencode/muse-ember-1.1-free"}
             ports:
             - name: t3
               containerPort: 3773

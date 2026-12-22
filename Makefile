@@ -26,7 +26,7 @@ t3code-patches: ## Check that Nightshift patches apply to pinned T3 Code
 
 t3code-image: ## Build the T3 Code sandbox image locally
 	docker build -t nightshift-base:local images/base
-	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --build-context agents=images/agent -t nightshift-t3:phase1 -'
+	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build -t nightshift-t3:phase1 -'
 
 t3code-web-image: ## Build the T3 Code web bundle image locally
 	bash -o pipefail -c 'bash scripts/dev/t3code-source archive | docker build --target browser -t nightshift-t3-web:local -'

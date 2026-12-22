@@ -152,6 +152,8 @@ data:
       OPENCODE_API_KEY:
         placeholder: "nightshift:secret:OPENCODE_API_KEY"
         file: "/etc/egress-secrets/REAL_OPENCODE_API_KEY"
+        label_file: "/etc/egress-secrets/LABEL_OPENCODE_API_KEY"
+        pool_file: "/etc/egress-secrets/POOL_OPENCODE_API_KEY"
         env: "REAL_OPENCODE_API_KEY"
       GITHUB_TOKEN:
         placeholder: "nightshift:secret:GITHUB_TOKEN"

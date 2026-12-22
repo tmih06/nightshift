@@ -36,10 +36,6 @@ fi
 
 const workspaceStartup = `
 mkdir -p "$T3CODE_HOME/userdata" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
-settings="$T3CODE_HOME/userdata/settings.json"
-if [ ! -f "$settings" ]; then
-  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}},"codex":{"driver":"codex","enabled":true,"config":{}},"claudeAgent":{"driver":"claudeAgent","enabled":true,"config":{}},"antigravity":{"driver":"antigravity","enabled":true,"config":{}}}}' > "$settings"
-fi
 ` + workspaceCheckout + `
 cd /home/node/workspace/project
 exec node /opt/t3code/apps/server/dist/bin.mjs serve --host 0.0.0.0 --port 3773

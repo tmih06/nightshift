@@ -133,9 +133,10 @@ kubectl --context kind-agent-sandbox -n nightshift wait --for=condition=Ready po
 kubectl --context kind-agent-sandbox -n nightshift port-forward pod/t3-phase1 3773:3773
 ~~~
 
-Use T3 Code's one-time pairing flow to open the browser session. The fixture
-enables OpenCode; select `opencode/muse-ember-1.1-free` in T3 Code before
-sending a prompt. Use `/home/node/workspace/project` for the project; the PVC
+Use T3 Code's one-time pairing flow to open the browser session. The lean T3
+image installs provider CLIs on demand from T3 Code's provider setup; pick
+the provider you installed before sending a prompt. Use
+`/home/node/workspace/project` for the project; the PVC
 also stores T3 Code and OpenCode state outside that project directory.
 Deleting the pod, but not the Sandbox or PVC, lets the controller replace it
 with the same data. Stop the port-forward and start it again after replacement.

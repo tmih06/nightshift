@@ -64,7 +64,14 @@ func opencode() Agent {
 		Contains: []string{nameOpencode},
 		Task:     `opencode run --auto%s -- "$p"`,
 		Models: []v1.HarnessModel{
-			model("opencode/muse-ember-1.1-free", "free"),
+			model("opencode/beam-free", "free"), model("opencode/big-pickle", "free"),
+			model("opencode/deepseek-v4.1-flash-free", "free"),
+			model("opencode/flint-40b-free", "free"), model("opencode/glm-5.3-flash-free", "free"),
+			model("opencode/hy4-flash-free", "free"), model("opencode/iceman-free", "free"),
+			model("opencode/inkling-2-small-free", "free"),
+			model("opencode/longcat-2.5-free", "free"), model("opencode/mimo-v2.6-flash-free", "free"),
+			model("opencode/nemotron-3.5-lightning-free", "free"),
+			model("opencode/nemotron-3.5-super-vl-free", "free"),
 		},
 	}
 }
