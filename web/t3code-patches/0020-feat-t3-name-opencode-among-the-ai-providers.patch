@@ -1,7 +1,7 @@
-From 6708306a01eae12a9a381d8c2b6a5db322f42d02 Mon Sep 17 00:00:00 2001
+From 0bc08816b7800308d1994b844e7ca50af7fb2a3f Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Tue, 22 Dec 2026 01:40:07 +0000
-Subject: [PATCH 20/20] feat(t3): name opencode among the ai providers
+Subject: [PATCH 20/21] feat(t3): name opencode among the ai providers
 
 ---
  apps/web/src/nightshift/AccountIdentity.tsx | 1 +

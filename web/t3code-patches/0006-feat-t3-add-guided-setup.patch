@@ -1,7 +1,7 @@
-From c7b2fe0854f1a3f33de9463b7c6a83dc1ac5a2b0 Mon Sep 17 00:00:00 2001
+From 40c76acc6ea3b18e18adb58281f6dbc535f6b8f2 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 11:14:06 +0000
-Subject: [PATCH 06/20] feat(t3): add guided setup
+Subject: [PATCH 06/21] feat(t3): add guided setup
 
 ---
  apps/web/src/i18n/translations/de.json        |  64 ++-

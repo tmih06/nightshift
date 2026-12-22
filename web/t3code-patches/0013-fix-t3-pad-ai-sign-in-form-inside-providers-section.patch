@@ -1,7 +1,7 @@
-From 9ab36b53258b5ba792f9e3642c6d5a5ccb3b0c77 Mon Sep 17 00:00:00 2001
+From 057ce2a5793d0461fe4c547637e2588cc3097653 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 12:54:27 +0000
-Subject: [PATCH 13/20] fix(t3): pad ai sign-in form inside providers section
+Subject: [PATCH 13/21] fix(t3): pad ai sign-in form inside providers section
 
 ---
  apps/web/src/nightshift/WorkspaceSettings.tsx | 14 ++++++++------

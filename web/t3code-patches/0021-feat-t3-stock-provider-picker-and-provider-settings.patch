@@ -1,0 +1,948 @@
+From 4047257d551fd252833c94aff2b218dab36536ec Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Tue, 22 Dec 2026 03:58:14 +0000
+Subject: [PATCH 21/21] feat(t3): stock provider picker and provider settings
+
+---
+ apps/web/src/nightshift/ProvidersPanel.tsx    | 301 ++++++++----------
+ .../SessionComposer.browser.test.tsx          |  14 +-
+ apps/web/src/nightshift/SessionComposer.tsx   | 201 ++++++------
+ apps/web/src/nightshift/SetupAiAccounts.tsx   | 201 +++++++-----
+ 4 files changed, 367 insertions(+), 350 deletions(-)
+
+diff --git a/apps/web/src/nightshift/ProvidersPanel.tsx b/apps/web/src/nightshift/ProvidersPanel.tsx
+index 0f20b18ffb..606748236b 100644
+--- a/apps/web/src/nightshift/ProvidersPanel.tsx
++++ b/apps/web/src/nightshift/ProvidersPanel.tsx
+@@ -1,181 +1,152 @@
+-import { ProviderDriverKind } from "@t3tools/contracts";
+ import { T, useGT } from "gt-react";
+-import { ChevronRightIcon } from "lucide-react";
+ import { useEffect, useState } from "react";
+ 
+-import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
+-import { SettingsPageContainer, SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
++import {
++  SettingsPageContainer,
++  SettingsRow,
++  SettingsSection,
++} from "../components/settings/settingsLayout";
+ import { Button } from "../components/ui/button";
+ import { Label } from "../components/ui/label";
+ import { Switch } from "../components/ui/switch";
+-import { cn } from "../lib/utils";
+ import {
+   AiAccountStatus,
++  AiProviderIcon,
+   aiAccountLabel,
+   aiProviderName,
+   useAiAccountStatus,
+ } from "./AccountIdentity";
+ import { SetupAiAccounts } from "./SetupAiAccounts";
+ import { UsageBar } from "./WorkspaceSettings";
+-import {
+-  nightshiftAPI,
+-  type AiPoolAccount,
+-  type useWorkspacePool,
+-} from "./workspacePool";
++import { nightshiftAPI, type AiPoolAccount, type useWorkspacePool } from "./workspacePool";
+ import { useNightshiftWorkspace } from "./Workspaces";
+ 
+ interface ProviderInfo {
+   readonly id: string;
+   readonly name: string;
+-  readonly methods?: readonly { readonly id: string; readonly label: string; readonly kind: string; readonly hint?: string }[];
++  readonly methods?: readonly {
++    readonly id: string;
++    readonly label: string;
++    readonly kind: string;
++    readonly hint?: string;
++  }[];
+ }
+ 
+-function driverKindFor(providerId: string) {
+-  return ProviderDriverKind.make(providerId === "claude" ? "claudeAgent" : providerId);
+-}
+-
+-function ProviderCard({
++function ProviderSection({
+   provider,
+   accounts,
+   bearer,
+   refresh,
+-  open,
+-  onToggle,
+ }: {
+   readonly provider: ProviderInfo;
+   readonly accounts: readonly AiPoolAccount[];
+   readonly bearer: string;
+   readonly refresh: () => Promise<void>;
+-  readonly open: boolean;
+-  readonly onToggle: () => void;
+ }) {
+   const gt = useGT();
+   const statusFor = useAiAccountStatus();
+   const [busy, setBusy] = useState("");
+-  const [error, setError] = useState(false);
+-  const primary = accounts[0];
+-  const summary = primary ? statusFor(primary).label : gt`No accounts`;
++  const [error, setError] = useState("");
++  const summary =
++    accounts.length === 0
++      ? gt`No accounts connected`
++      : accounts.length === 1
++        ? statusFor(accounts[0]!).label
++        : gt`${{ count: accounts.length }} accounts`;
+ 
+   async function setFailover(account: AiPoolAccount, allowFailover: boolean) {
+     setBusy(account.name);
+-    setError(false);
++    setError("");
+     try {
+       await nightshiftAPI(bearer, `accounts/${encodeURIComponent(account.name)}`, "PATCH", {
+         allowFailover,
+       });
+       await refresh();
+     } catch {
+-      setError(true);
++      setError(account.name);
+     }
+     setBusy("");
+   }
+ 
+   return (
+-    <div className="overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5">
+-      <button
+-        type="button"
+-        onClick={onToggle}
+-        aria-expanded={open}
+-        className="flex min-h-18 w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/25 sm:px-4"
+-      >
+-        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center">
+-          <ProviderInstanceIcon
+-            driverKind={driverKindFor(provider.id)}
+-            displayName={provider.name}
+-            size="compact"
+-            className="h-5 min-w-5"
+-            iconClassName="size-4 text-foreground/80"
+-          />
+-        </span>
+-        <span className="grid min-w-0 flex-1 gap-0.5">
+-          <span className="text-sm font-semibold leading-tight text-foreground">
+-            {provider.name}
+-          </span>
+-          <span className="truncate text-xs text-muted-foreground">{summary}</span>
+-        </span>
+-        {primary ? <AiAccountStatus account={primary} /> : null}
+-        <ChevronRightIcon
+-          aria-hidden
+-          className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-90")}
+-        />
+-      </button>
+-      {open ? (
+-        <div className="space-y-4 border-t border-border/50 px-3 py-3 sm:px-4">
+-          {accounts.length > 0 ? (
+-            <div className="grid gap-3">
+-              {accounts.map((account) => (
+-                <div key={account.name} className="grid gap-1.5">
+-                  <div className="flex min-w-0 items-center justify-between gap-3">
+-                    <span className="min-w-0 truncate text-sm">{aiAccountLabel(account)}</span>
+-                    <span className="flex shrink-0 items-center gap-2">
+-                      <AiAccountStatus account={account} />
+-                      {account.provider === "codex" ? (
+-                        <>
+-                          <Label htmlFor={`nightshift-failover-${account.name}`}>
+-                            <T>Allow failover</T>
+-                          </Label>
+-                          <Switch
+-                            id={`nightshift-failover-${account.name}`}
+-                            checked={account.allowFailover ?? false}
+-                            disabled={!!busy}
+-                            onCheckedChange={(next) => void setFailover(account, next)}
+-                          />
+-                        </>
+-                      ) : null}
+-                    </span>
+-                  </div>
+-                  {account.usage ? (
+-                    <p className="text-xs text-muted-foreground tabular-nums">
+-                      {gt`${{ requests: account.usage.requests }} requests · ${{ limited: account.usage.rateLimited }} rate limited`}
+-                    </p>
+-                  ) : null}
+-                  {account.quota?.windows?.length ? (
+-                    <div className="grid w-full max-w-sm gap-3">
+-                      {account.quota.windows.map((window) => (
+-                        <div key={window.name}>
+-                          <div className="flex items-baseline justify-between gap-4 text-xs">
+-                            <span className="truncate text-muted-foreground">
+-                              {window.label || window.name}
+-                            </span>
+-                            <span className="shrink-0 tabular-nums">
+-                              {gt`${{ used: Math.round(window.usedPercent) }}% used`}
+-                            </span>
+-                          </div>
+-                          <UsageBar
+-                            name={window.label || window.name}
+-                            used={window.usedPercent}
+-                            limit={100}
+-                          />
+-                        </div>
+-                      ))}
++    <SettingsSection
++      title={provider.name}
++      icon={<AiProviderIcon provider={provider.id} />}
++      description={summary}
++    >
++      {accounts.map((account) => {
++        const hasUsage = Boolean(account.usage || account.quota?.windows?.length);
++        return (
++          <SettingsRow
++            key={account.name}
++            title={aiAccountLabel(account)}
++            description={
++              account.email && account.email !== aiAccountLabel(account)
++                ? account.email
++                : undefined
++            }
++            control={
++              <div className="flex items-center gap-3">
++                <AiAccountStatus account={account} />
++                <span className="flex items-center gap-2">
++                  <Label
++                    htmlFor={`nightshift-failover-${account.name}`}
++                    className="text-xs text-muted-foreground"
++                  >
++                    <T>Failover</T>
++                  </Label>
++                  <Switch
++                    id={`nightshift-failover-${account.name}`}
++                    checked={account.allowFailover ?? false}
++                    disabled={!!busy}
++                    onCheckedChange={(next) => void setFailover(account, next)}
++                  />
++                </span>
++              </div>
++            }
++          >
++            {hasUsage || (error && busy === account.name) ? (
++              <div className="grid w-full max-w-sm gap-3 pb-3">
++                {account.quota?.windows?.map((window) => (
++                  <div key={window.name}>
++                    <div className="flex items-baseline justify-between gap-4 text-xs">
++                      <span className="truncate text-muted-foreground">
++                        {window.label || window.name}
++                      </span>
++                      <span className="shrink-0 tabular-nums">
++                        {gt`${{ used: Math.round(window.usedPercent) }}% used`}
++                      </span>
+                     </div>
+-                  ) : null}
+-                  {error && busy === account.name ? (
+-                    <p role="alert" className="text-sm text-destructive-foreground">
+-                      <T>Could not update failover. Try again.</T>
+-                    </p>
+-                  ) : null}
+-                </div>
+-              ))}
+-            </div>
+-          ) : null}
+-          {provider.methods?.length ? (
+-            <div className="grid gap-2">
+-              <h4 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+-                <T>Authentication</T>
+-              </h4>
+-              <SetupAiAccounts
+-                bearer={bearer}
+-                accounts={accounts}
+-                refresh={refresh}
+-                showAccounts={false}
+-                fixedProviderId={provider.id}
+-              />
+-            </div>
+-          ) : null}
+-        </div>
+-      ) : null}
+-    </div>
++                    <UsageBar
++                      name={window.label || window.name}
++                      used={window.usedPercent}
++                      limit={100}
++                    />
++                  </div>
++                ))}
++                {account.usage ? (
++                  <p className="text-xs text-muted-foreground tabular-nums">
++                    {gt`${{ requests: account.usage.requests }} requests · ${{ limited: account.usage.rateLimited }} rate limited`}
++                  </p>
++                ) : null}
++                {error && busy === account.name ? (
++                  <p role="alert" className="text-xs text-destructive-foreground">
++                    <T>Could not update failover. Try again.</T>
++                  </p>
++                ) : null}
++              </div>
++            ) : null}
++          </SettingsRow>
++        );
++      })}
++      <SetupAiAccounts
++        bearer={bearer}
++        accounts={accounts}
++        refresh={refresh}
++        showAccounts={false}
++        fixedProviderId={provider.id}
++      />
++    </SettingsSection>
+   );
+ }
+ 
+@@ -183,7 +154,6 @@ export function NightshiftProvidersPanel() {
+   const state = useNightshiftWorkspace();
+   const gt = useGT();
+   const [providers, setProviders] = useState<readonly ProviderInfo[] | null>(null);
+-  const [openId, setOpenId] = useState<string | null>(null);
+   const bearer = state?.bearer ?? "";
+   const pool: ReturnType<typeof useWorkspacePool> | null = state?.pool ?? null;
+ 
+@@ -192,9 +162,7 @@ export function NightshiftProvidersPanel() {
+     let active = true;
+     void nightshiftAPI<{ readonly providers: readonly ProviderInfo[] }>(bearer, "accounts").then(
+       (data) => {
+-        if (!active) return;
+-        setProviders(data.providers);
+-        setOpenId((current) => current ?? data.providers[0]?.id ?? null);
++        if (active) setProviders(data.providers);
+       },
+       () => {
+         if (active) setProviders([]);
+@@ -228,47 +196,42 @@ export function NightshiftProvidersPanel() {
+     ...extraIds.map((id) => ({ id, name: aiProviderName(id) })),
+   ];
+ 
++  const reload = () => {
++    setProviders(null);
++    void pool.refresh();
++    void nightshiftAPI<{ readonly providers: readonly ProviderInfo[] }>(bearer, "accounts").then(
++      (data) => setProviders(data.providers),
++      () => setProviders([]),
++    );
++  };
++
+   return (
+     <SettingsPageContainer className="@container/providers gap-8">
+       {providers === null ? (
+-        <SettingsRow title={gt`Loading AI accounts…`} />
++        <SettingsSection title={gt`Providers`} hideTitle>
++          <SettingsRow title={gt`Loading AI accounts…`} />
++        </SettingsSection>
+       ) : allProviders.length === 0 ? (
+-        <SettingsRow
+-          title={gt`AI accounts could not be loaded`}
+-          control={
+-            <Button
+-              variant="outline"
+-              size="sm"
+-              onClick={() => {
+-                setProviders(null);
+-                void pool.refresh();
+-                void nightshiftAPI<{ readonly providers: readonly ProviderInfo[] }>(
+-                  bearer,
+-                  "accounts",
+-                ).then(
+-                  (data) => setProviders(data.providers),
+-                  () => setProviders([]),
+-                );
+-              }}
+-            >
+-              <T>Retry</T>
+-            </Button>
+-          }
+-        />
++        <SettingsSection title={gt`Providers`} hideTitle>
++          <SettingsRow
++            title={gt`AI accounts could not be loaded`}
++            control={
++              <Button variant="outline" size="sm" onClick={reload}>
++                <T>Retry</T>
++              </Button>
++            }
++          />
++        </SettingsSection>
+       ) : (
+-        <div className="grid gap-3">
+-          {allProviders.map((provider) => (
+-            <ProviderCard
+-              key={provider.id}
+-              provider={provider}
+-              accounts={pool.aiAccounts.filter((account) => account.provider === provider.id)}
+-              bearer={bearer}
+-              refresh={pool.refresh}
+-              open={openId === provider.id}
+-              onToggle={() => setOpenId(openId === provider.id ? null : provider.id)}
+-            />
+-          ))}
+-        </div>
++        allProviders.map((provider) => (
++          <ProviderSection
++            key={provider.id}
++            provider={provider}
++            accounts={pool.aiAccounts.filter((account) => account.provider === provider.id)}
++            bearer={bearer}
++            refresh={pool.refresh}
++          />
++        ))
+       )}
+     </SettingsPageContainer>
+   );
+diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+index 7b122c2e7d..48f76510fd 100644
+--- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
++++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+@@ -51,12 +51,14 @@ it("sends the T3 message with the workspace options selected in the composer", a
+ 
+   await screen.getByRole("button", { name: "Sandbox size" }).click();
+   await page.getByRole("option", { name: /Medium.*2 CPU.*12Gi RAM/ }).click();
+-  await screen.getByRole("button", { name: "Agent and model" }).click();
+-  await expect.element(page.getByRole("option", { name: /Codex · Live GPT/ })).toBeVisible();
+-  await expect.element(page.getByRole("option", { name: /Pi · Sonnet/ })).toBeVisible();
++  await screen.getByRole("button", { name: "Live GPT" }).click();
++  await expect.element(page.getByRole("option", { name: /Live GPT/ })).toBeVisible();
+   await expect
+-    .element(page.getByRole("option", { name: /Devin · Devin X/ }))
++    .element(page.getByRole("option", { name: /OC One/ }))
+     .not.toBeInTheDocument();
++  await page.getByRole("button", { name: "Pi" }).click();
++  await expect.element(page.getByRole("option", { name: /Sonnet/ })).toBeVisible();
++  await page.getByRole("button", { name: "Codex" }).click();
+   await userEvent.keyboard("{Escape}");
+   await screen.getByRole("button", { name: "Repository and ref" }).click();
+   const repository = page.getByRole("textbox", { name: "Repository", exact: true });
+@@ -83,8 +85,8 @@ it("sends the T3 message with the workspace options selected in the composer", a
+   await expect
+     .element(reloaded.getByRole("button", { name: "Sandbox size" }))
+     .toHaveTextContent("Medium");
+-  await reloaded.getByRole("button", { name: "Agent and model" }).click();
+-  await expect.element(page.getByRole("option", { name: /Codex · Live GPT/ })).toBeVisible();
++  await reloaded.getByRole("button", { name: "Live GPT" }).click();
++  await expect.element(page.getByRole("option", { name: /Live GPT/ })).toBeVisible();
+   await userEvent.keyboard("{Escape}");
+   await expect
+     .element(reloaded.getByRole("button", { name: "Repository and ref" }))
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index b56c211a0d..a2170c18a9 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -1,8 +1,12 @@
+-import { ProviderDriverKind } from "@t3tools/contracts";
++import {
++  ProviderDriverKind,
++  defaultInstanceIdForDriver,
++  type ServerProvider,
++} from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ import { T, useGT, useMessages } from "gt-react";
+ import { CpuIcon, FolderGit2Icon, GitBranchIcon, UserRoundIcon } from "lucide-react";
+-import { type ReactNode, useEffect, useRef, useState } from "react";
++import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+ 
+ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
+ import {
+@@ -14,7 +18,7 @@ import { ComposerPrimaryActions } from "../components/chat/ComposerPrimaryAction
+ import { ComposerSurface, composerMainSurfaceClassName } from "../components/chat/ComposerSurface";
+ import { ModelPickerRowLabel } from "../components/chat/ModelListRow";
+ import { ModelPickerListPane } from "../components/chat/ModelPickerContent";
+-import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
++import { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
+ import {
+   Combobox,
+   ComboboxEmpty,
+@@ -28,6 +32,7 @@ import { composerRequiresModifier } from "../composer-logic";
+ import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
+ import { useClientSettings } from "../hooks/useSettings";
+ import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
++import { deriveProviderInstanceEntries } from "../providerInstances";
+ import {
+   AccountStatusDot,
+   SandboxProviderIcon,
+@@ -166,19 +171,6 @@ function Picker({
+   );
+ }
+ 
+-function providerIcon(driverKind: string, displayName: string) {
+-  return (
+-    <ProviderInstanceIcon
+-      driverKind={ProviderDriverKind.make(driverKind)}
+-      displayName={displayName}
+-      size="compact"
+-      className="h-4"
+-      iconClassName="size-4"
+-      indicatorBackground="var(--popover)"
+-    />
+-  );
+-}
+-
+ function AccountPicker({
+   value,
+   onChange,
+@@ -244,13 +236,13 @@ const DRIVER_BY_AGENT: Record<string, string> = {
+   opencode: "opencode",
+   pi: "pi",
+ };
+-// PROVIDER_BY_AGENT is the Nightshift account provider whose connected
+-// accounts an agent's sessions can pin to, when it has one.
+-const PROVIDER_BY_AGENT: Record<string, string> = {
++// PROVIDER_BY_DRIVER maps a T3 driver kind to the Nightshift account
++// provider whose connected accounts its sessions can pin to.
++const PROVIDER_BY_DRIVER: Record<string, string> = {
+   codex: "codex",
+-  "claude-code": "claude",
++  claudeAgent: "claude",
++  antigravity: "antigravity",
+   opencode: "opencode",
+-  agy: "antigravity",
+ };
+ 
+ interface SnapshotCatalogue {
+@@ -262,16 +254,6 @@ interface SnapshotCatalogue {
+   }[];
+ }
+ 
+-interface LiveModelChoice {
+-  readonly provider: string;
+-  readonly agentName: string;
+-  readonly display: string;
+-  readonly driver: string;
+-  readonly modelId: string;
+-  readonly label: string;
+-  readonly value: string;
+-}
+-
+ function isRepository(value: string) {
+   return (
+     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) &&
+@@ -332,43 +314,59 @@ export function SessionComposer({
+   const usableAccounts = aiAccounts.filter(
+     (account) => !["disabled", "sign_in"].includes(account.state),
+   );
+-  // The picker offers every model of every agent in the snapshot
+-  // selection, like the stock T3 picker offers its probed instances.
+-  // Connecting an account swaps which login the sandbox uses; it does
+-  // not gate which models list.
+-  const savedSelection = catalogue.agents ?? [];
+-  const modelChoices: LiveModelChoice[] = [];
+-  for (const entry of catalogue.availableAgents ?? []) {
+-    const driver = DRIVER_BY_AGENT[entry.name];
+-    if (!driver) continue;
+-    if (savedSelection.length && !savedSelection.includes(entry.name)) continue;
+-    const provider = PROVIDER_BY_AGENT[entry.name] ?? "";
+-    const display = entry.label;
+-    const offered = entry.models?.length
+-      ? entry.models
+-      : [{ id: "", label: gt`Default model` }];
+-    for (const offeredModel of offered) {
+-      const modelName = offeredModel.label ?? offeredModel.id;
+-      modelChoices.push({
+-        provider,
+-        agentName: entry.name,
+-        display,
+-        driver,
+-        modelId: offeredModel.id,
+-        label: gt`${{ display }} · ${{ modelName }}`,
+-        value: `${driver}\n${offeredModel.id}`,
++  // The model picker is the stock T3 ProviderModelPicker, fed one provider
++  // instance per snapshot agent and the models its CLI offers.
++  const providerSnapshots: ServerProvider[] = useMemo(() => {
++    const snapshots: ServerProvider[] = [];
++    const selection = catalogue.agents ?? [];
++    for (const agent of catalogue.availableAgents ?? []) {
++      const driver = DRIVER_BY_AGENT[agent.name];
++      if (!driver || (selection.length && !selection.includes(agent.name))) continue;
++      const driverKind = ProviderDriverKind.make(driver);
++      const models = (
++        agent.models?.length ? agent.models : [{ id: "default", label: gt`Default model` }]
++      ).map((offered) => ({
++        slug: offered.id,
++        name: offered.label ?? offered.id,
++        isCustom: false,
++        capabilities: null,
++      }));
++      snapshots.push({
++        instanceId: defaultInstanceIdForDriver(driverKind),
++        driver: driverKind,
++        displayName: agent.label,
++        enabled: true,
++        installed: true,
++        version: null,
++        status: "ready",
++        auth: { status: "authenticated" },
++        checkedAt: "2026-01-01T00:00:00.000Z",
++        models,
++        slashCommands: [],
++        skills: [],
+       });
+     }
+-  }
+-  const effectiveChoice =
+-    modelChoices.find(
+-      (choice) => choice.driver === storedAgent && choice.modelId === storedModel,
+-    ) ?? modelChoices[0];
+-  const selectedAgent = effectiveChoice?.driver ?? "";
+-  const model = effectiveChoice?.modelId ?? "";
+-  const selectedProvider = effectiveChoice?.provider ?? "";
++    return snapshots;
++  }, [catalogue, gt]);
++  const instanceEntries = useMemo(
++    () => deriveProviderInstanceEntries(providerSnapshots),
++    [providerSnapshots],
++  );
++  const modelOptionsByInstance = useMemo(
++    () => new Map(instanceEntries.map((entry) => [entry.instanceId, entry.models] as const)),
++    [instanceEntries],
++  );
++  const selectedEntry =
++    instanceEntries.find((entry) => String(entry.driverKind) === storedAgent) ?? instanceEntries[0];
++  const selectedAgent = selectedEntry ? String(selectedEntry.driverKind) : "";
++  const selectedSlug =
++    selectedEntry?.models.find((option) => option.slug === storedModel)?.slug ??
++    selectedEntry?.models[0]?.slug ??
++    "";
++  const model = selectedSlug;
++  const selectedProvider = PROVIDER_BY_DRIVER[selectedAgent] ?? "";
+   const selectedProviderAccounts = usableAccounts.filter(
+-    (account) => account.provider === selectedProvider,
++    (account) => selectedProvider !== "" && account.provider === selectedProvider,
+   );
+   const prompt = message.prompt.trim();
+   const repository = repo.trim();
+@@ -386,7 +384,7 @@ export function SessionComposer({
+   const refError = !validRef(gitRef)
+     ? gt`Enter a valid Git ref, or leave it blank for the default branch.`
+     : null;
+-  const aiAccountError = !effectiveChoice
++  const aiAccountError = !selectedEntry
+     ? gt`No models in the selected snapshot`
+     : aiAccountId && !selectedProviderAccounts.some((a) => a.name === aiAccountId)
+       ? gt`Choose an available AI account`
+@@ -473,41 +471,42 @@ export function SessionComposer({
+             >
+               <div className="relative flex min-w-0 flex-1 items-center justify-end gap-2">
+                 <div className="relative flex min-w-0 flex-1 items-center justify-end gap-0.5">
+-                <Picker
+-                  label={gt`Agent and model`}
+-                  searchPlaceholder={gt`Search models...`}
+-                  emptyLabel={gt`No models in the selected snapshot`}
+-                  icon={
+-                    <ProviderInstanceIcon
+-                      driverKind={ProviderDriverKind.make(selectedAgent || "codex")}
+-                      displayName={effectiveChoice?.display ?? gt`Agent and model`}
+-                      size="compact"
+-                      className="h-4"
+-                      iconClassName="size-4 mx-0!"
+-                      indicatorBackground="var(--contrast-input)"
+-                    />
+-                  }
+-                  value={effectiveChoice?.value ?? ""}
+-                  onChange={(value) => {
+-                    const [driver = "", modelId = ""] = value.split("\n");
+-                    const next = {
+-                      ...preferences,
+-                      agent: driver,
+-                      model: modelId,
+-                    };
+-                    if (driver === selectedAgent) {
+-                      savePreferences(next);
+-                    } else {
+-                      const { aiAccountId: _account, ...rest } = next;
+-                      savePreferences(rest);
+-                    }
+-                  }}
+-                  choices={modelChoices.map((choice) => ({
+-                    value: choice.value,
+-                    label: choice.label,
+-                    icon: providerIcon(choice.driver, choice.display),
+-                  }))}
+-                />
++                {selectedEntry ? (
++                  <ProviderModelPicker
++                    environmentId={null}
++                    activeInstanceId={selectedEntry.instanceId}
++                    model={model}
++                    lockedProvider={null}
++                    instanceEntries={instanceEntries}
++                    modelOptionsByInstance={modelOptionsByInstance}
++                    isComposerOwned
++                    popupAlign="start"
++                    onInstanceModelChange={(instanceId, nextModel) => {
++                      const entry = instanceEntries.find(
++                        (candidate) => candidate.instanceId === instanceId,
++                      );
++                      const nextAgent = entry ? String(entry.driverKind) : "";
++                      const next = { ...preferences, agent: nextAgent, model: nextModel };
++                      if (PROVIDER_BY_DRIVER[nextAgent] === selectedProvider) {
++                        savePreferences(next);
++                      } else {
++                        const { aiAccountId: _account, ...rest } = next;
++                        savePreferences(rest);
++                      }
++                    }}
++                  />
++                ) : (
++                  <ComposerControl
++                    size="sm"
++                    disabled
++                    aria-label={gt`Agent and model`}
++                    className="min-w-0 shrink justify-between whitespace-nowrap"
++                  >
++                    <span className="min-w-0 flex-1 truncate" data-chat-provider-model-picker-label>
++                      <T>No models in the selected snapshot</T>
++                    </span>
++                  </ComposerControl>
++                )}
+                 {selectedProviderAccounts.length > 0 && (
+                   <AccountPicker
+                     accounts={selectedProviderAccounts}
+diff --git a/apps/web/src/nightshift/SetupAiAccounts.tsx b/apps/web/src/nightshift/SetupAiAccounts.tsx
+index 1294ae4b76..8261dd902e 100644
+--- a/apps/web/src/nightshift/SetupAiAccounts.tsx
++++ b/apps/web/src/nightshift/SetupAiAccounts.tsx
+@@ -78,15 +78,16 @@ export function SetupAiAccounts({
+     };
+   }, [bearer]);
+ 
+-  async function start() {
+-    if (!provider || !method) return;
++  async function start(methodOverride?: string) {
++    const chosen = provider?.methods?.find((row) => row.id === (methodOverride ?? methodId)) ?? method;
++    if (!provider || !chosen) return;
+     setBusy(true);
+     setMessage(null);
+     try {
+       setLogin(
+         await nightshiftAPI<Login>(bearer, loginPath, "POST", {
+           provider: provider.id,
+-          method: method.id,
++          method: chosen.id,
+         }),
+       );
+     } catch {
+@@ -131,69 +132,121 @@ export function SetupAiAccounts({
+     ).catch(() => undefined);
+   }
+ 
++  const messageRow = message ? (
++    <p
++      role={message.tone === "error" ? "alert" : "status"}
++      className={
++        message.tone === "error"
++          ? "px-3 pb-2 text-xs text-destructive-foreground sm:px-4"
++          : "px-3 pb-2 text-xs text-muted-foreground sm:px-4"
++      }
++    >
++      {message.text}
++    </p>
++  ) : null;
++
++  const loginForm = login ? (
++    <form onSubmit={complete} className="grid gap-3 px-3 pb-3 sm:px-4">
++      {login.method.hint ? (
++        <p className="text-xs leading-normal text-muted-foreground">{login.method.hint}</p>
++      ) : null}
++      {login.url ? (
++        <div>
++          <Button
++            variant="outline"
++            size="sm"
++            render={<a href={login.url} target="_blank" rel="noreferrer" />}
++          >
++            <T>Open sign-in page</T>
++          </Button>
++        </div>
++      ) : null}
++      {login.userCode ? (
++        <code className="w-fit rounded-md border bg-background px-2.5 py-1 font-mono text-lg font-medium tracking-widest select-all">
++          {login.userCode}
++        </code>
++      ) : null}
++      {login.method.kind !== "device" ? (
++        <div className="grid gap-2">
++          <Label htmlFor="setup-login-input">
++            <T>Sign-in response</T>
++          </Label>
++          <Input
++            id="setup-login-input"
++            name="input"
++            type="password"
++            required
++            autoComplete="off"
++          />
++        </div>
++      ) : null}
++      <div className="flex gap-2">
++        <Button type="submit" size="sm" disabled={busy}>
++          <T>Finish sign-in</T>
++        </Button>
++        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void cancel()}>
++          <T>Cancel</T>
++        </Button>
++      </div>
++    </form>
++  ) : null;
++
++  if (fixedProviderId) {
++    if (login) {
++      return (
++        <>
++          {loginForm}
++          {messageRow}
++        </>
++      );
++    }
++    if (!provider) {
++      return (
++        <SettingsRow
++          title={providers.length === 0 ? gt`No sign-in methods` : gt`Loading sign-in methods…`}
++        />
++      );
++    }
++    return (
++      <>
++        {(provider.methods ?? []).map((row) => (
++          <SettingsRow
++            key={row.id}
++            title={row.label}
++            description={row.hint}
++            control={
++              <Button size="sm" variant="outline" disabled={busy} onClick={() => void start(row.id)}>
++                <T>Sign in</T>
++              </Button>
++            }
++          />
++        ))}
++        {messageRow}
++      </>
++    );
++  }
++
+   return (
+     <div className="grid gap-4">
+       {showAccounts ? (
+         <SettingsSection title={<T>AI accounts</T>} hideTitle variant="plain">
+           {accounts.map((account) => (
+-          <SettingsRow
+-            key={account.name}
+-            title={
+-              <span className="inline-flex min-w-0 items-center gap-2">
+-                <AiProviderIcon provider={account.provider} />
+-                <span className="truncate">{aiAccountLabel(account)}</span>
+-              </span>
+-            }
+-            description={aiProviderName(account.provider)}
+-            status={<AiAccountStatus account={account} />}
++            <SettingsRow
++              key={account.name}
++              title={
++                <span className="inline-flex min-w-0 items-center gap-2">
++                  <AiProviderIcon provider={account.provider} />
++                  <span className="truncate">{aiAccountLabel(account)}</span>
++                </span>
++              }
++              description={aiProviderName(account.provider)}
++              status={<AiAccountStatus account={account} />}
+             />
+           ))}
+         </SettingsSection>
+       ) : null}
+       {login ? (
+-        <form onSubmit={complete} className="grid gap-3">
+-          {login.method.hint && (
+-            <p className="text-sm text-muted-foreground">{login.method.hint}</p>
+-          )}
+-          {login.url && (
+-            <div>
+-              <Button
+-                variant="outline"
+-                size="sm"
+-                render={<a href={login.url} target="_blank" rel="noreferrer" />}
+-              >
+-                <T>Open sign-in page</T>
+-              </Button>
+-            </div>
+-          )}
+-          {login.userCode && (
+-            <code className="w-fit rounded-md border bg-background px-2.5 py-1 font-mono text-lg font-medium tracking-widest select-all">
+-              {login.userCode}
+-            </code>
+-          )}
+-          {login.method.kind !== "device" && (
+-            <div className="grid gap-2">
+-              <Label htmlFor="setup-login-input">
+-                <T>Sign-in response</T>
+-              </Label>
+-              <Input
+-                id="setup-login-input"
+-                name="input"
+-                type="password"
+-                required
+-                autoComplete="off"
+-              />
+-            </div>
+-          )}
+-          <div className="flex gap-2">
+-            <Button type="submit" disabled={busy}>
+-              <T>Finish sign-in</T>
+-            </Button>
+-            <Button variant="ghost" disabled={busy} onClick={() => void cancel()}>
+-              <T>Cancel</T>
+-            </Button>
+-          </div>
+-        </form>
++        loginForm
+       ) : provider ? (
+         <div className="grid gap-3">
+           {fixedProviderId ? null : (
+@@ -202,24 +255,24 @@ export function SetupAiAccounts({
+                 <T>AI provider</T>
+               </Label>
+               <Select
+-            value={provider.id}
+-            onValueChange={(value) => {
+-              if (value) {
+-                setProviderId(value);
+-                setMethodId("");
+-              }
+-            }}
+-          >
+-            <SelectTrigger aria-label={gt`AI provider`}>
+-              <SelectValue>{provider.name}</SelectValue>
+-            </SelectTrigger>
+-            <SelectPopup>
+-              {providers.map((row) => (
+-                <SelectItem key={row.id} value={row.id}>
+-                  {row.name}
+-                </SelectItem>
+-              ))}
+-            </SelectPopup>
++                value={provider.id}
++                onValueChange={(value) => {
++                  if (value) {
++                    setProviderId(value);
++                    setMethodId("");
++                  }
++                }}
++              >
++                <SelectTrigger aria-label={gt`AI provider`}>
++                  <SelectValue>{provider.name}</SelectValue>
++                </SelectTrigger>
++                <SelectPopup>
++                  {providers.map((row) => (
++                    <SelectItem key={row.id} value={row.id}>
++                      {row.name}
++                    </SelectItem>
++                  ))}
++                </SelectPopup>
+               </Select>
+             </>
+           )}
+-- 
+2.53.0
+

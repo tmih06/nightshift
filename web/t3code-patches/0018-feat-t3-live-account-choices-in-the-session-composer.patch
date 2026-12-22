@@ -1,7 +1,7 @@
-From a0144cb00538edb825a9bf6ac2e23ee483e46fc1 Mon Sep 17 00:00:00 2001
+From 13abd5ff8b38e5bd9b7aef45c4584caac5f34ff4 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Mon, 21 Dec 2026 05:49:46 +0000
-Subject: [PATCH 18/20] feat(t3): live account choices in the session composer
+Subject: [PATCH 18/21] feat(t3): live account choices in the session composer
 
 ---
  .../SessionComposer.browser.test.tsx          |  54 ++++++--

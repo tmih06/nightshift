@@ -1,7 +1,7 @@
-From 81734bf2202660c50096e13fa601945ba2cfe474 Mon Sep 17 00:00:00 2001
+From 9335c32ee36327ac8c925d76d6183fdea9fb645d Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 13:12:41 +0000
-Subject: [PATCH 14/20] fix(t3): restore stock providers page, move sandbox
+Subject: [PATCH 14/21] fix(t3): restore stock providers page, move sandbox
  providers to environments
 
 ---
