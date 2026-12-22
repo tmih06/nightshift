@@ -1,0 +1,498 @@
+From 61c24b915271f777710de1ae3da87f840fe34a9f Mon Sep 17 00:00:00 2001
+From: tmih06 <tmih06@example.com>
+Date: Tue, 22 Dec 2026 00:40:10 +0000
+Subject: [PATCH 19/19] feat(t3): catalogue models in the composer, snapshot
+ selection in settings
+
+---
+ apps/web/src/nightshift/SandboxInventory.tsx  |  55 ++++++++
+ .../SessionComposer.browser.test.tsx          | 120 +++++-------------
+ apps/web/src/nightshift/SessionComposer.tsx   | 109 +++++++++++-----
+ apps/web/src/nightshift/Workspaces.tsx        |   1 +
+ 4 files changed, 168 insertions(+), 117 deletions(-)
+
+diff --git a/apps/web/src/nightshift/SandboxInventory.tsx b/apps/web/src/nightshift/SandboxInventory.tsx
+index 98b753690f..ed67b125df 100644
+--- a/apps/web/src/nightshift/SandboxInventory.tsx
++++ b/apps/web/src/nightshift/SandboxInventory.tsx
+@@ -225,6 +225,8 @@ interface SnapshotStateRecord {
+   readonly hash?: string;
+   readonly builtAt?: string;
+   readonly suggestions: readonly SnapshotSuggestionRecord[];
++  readonly agents?: readonly string[];
++  readonly availableAgents?: readonly { readonly name: string; readonly label: string }[];
+ }
+ 
+ const suggestionBadge: Record<string, { label: string; variant: StatusVariant }> = {
+@@ -237,6 +239,7 @@ const suggestionBadge: Record<string, { label: string; variant: StatusVariant }>
+ export function NightshiftSnapshotSection({ bearer }: { bearer: string }) {
+   const gt = useGT();
+   const [state, setState] = useState<SnapshotStateRecord | null>(null);
++  const [draftSelection, setDraftSelection] = useState<readonly string[] | null>(null);
+   const [tool, setTool] = useState("");
+   const [reason, setReason] = useState("");
+ 
+@@ -268,6 +271,29 @@ export function NightshiftSnapshotSection({ bearer }: { bearer: string }) {
+     }).then(reload, reload);
+   };
+ 
++  const availableAgents = state?.availableAgents ?? [];
++  const savedSelection = state?.agents ?? [];
++  const effectiveSelection =
++    draftSelection ??
++    (savedSelection.length ? savedSelection : availableAgents.map((agent) => agent.name));
++  const toggleAgent = (name: string) =>
++    setDraftSelection(
++      effectiveSelection.includes(name)
++        ? effectiveSelection.filter((selected) => selected !== name)
++        : [...effectiveSelection, name],
++    );
++  const saveSelection = () => {
++    void nightshiftAPI(bearer, "snapshot/selection", "POST", {
++      agents: effectiveSelection,
++    }).then(
++      () => {
++        setDraftSelection(null);
++        reload();
++      },
++      () => undefined,
++    );
++  };
++
+   const suggest = (event: FormEvent<HTMLFormElement>) => {
+     event.preventDefault();
+     const value = tool.trim();
+@@ -296,6 +322,35 @@ export function NightshiftSnapshotSection({ bearer }: { bearer: string }) {
+               : gt`Not built yet`
+           }
+         />
++        {availableAgents.length > 0 ? (
++          <div className="grid gap-2">
++            <p className="text-sm text-muted-foreground">
++              <T>Agents in the next snapshot build. Empty means every agent.</T>
++            </p>
++            {availableAgents.map((agent) => (
++              <label key={agent.name} className="flex items-center gap-2 text-sm">
++                <input
++                  type="checkbox"
++                  className="size-4 accent-primary"
++                  checked={effectiveSelection.includes(agent.name)}
++                  onChange={() => toggleAgent(agent.name)}
++                />
++                {agent.label}
++              </label>
++            ))}
++            <div className="flex flex-wrap items-center gap-2">
++              <Button size="sm" onClick={saveSelection} disabled={draftSelection === null}>
++                <T>Save snapshot selection</T>
++              </Button>
++              <span className="text-xs text-muted-foreground">
++                <T>
++                  Applies to the next local build (make snapshot); the nightly build uses
++                  snapshot.yml as committed.
++                </T>
++              </span>
++            </div>
++          </div>
++        ) : null}
+         {state && state.suggestions.length > 0 ? (
+           <div className="grid gap-2">
+             {state.suggestions.map((suggestion) => {
+diff --git a/apps/web/src/nightshift/SessionComposer.browser.test.tsx b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+index 63d9582586..b19fa90062 100644
+--- a/apps/web/src/nightshift/SessionComposer.browser.test.tsx
++++ b/apps/web/src/nightshift/SessionComposer.browser.test.tsx
+@@ -4,25 +4,41 @@ import { page, userEvent } from "vite-plus/test/browser";
+ import { render } from "../../test/render";
+ import { SessionComposer } from "./SessionComposer";
+ 
++const catalogue = {
++  agents: [] as string[],
++  availableAgents: [
++    { name: "codex", label: "Codex", models: [{ id: "gpt-live-1", label: "Live GPT" }] },
++    { name: "opencode", label: "OpenCode", models: [{ id: "oc-1", label: "OC One" }] },
++    { name: "devin", label: "Devin", models: [{ id: "devin-x", label: "Devin X" }] },
++  ],
++  suggestions: [],
++};
++
++function stubSnapshotCatalogue() {
++  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
++    if (String(input).includes("/v1/snapshot")) {
++      return new Response(JSON.stringify(catalogue), {
++        headers: { "Content-Type": "application/json" },
++      });
++    }
++    return new Response("not found", { status: 404 });
++  });
++  return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
++}
++
+ it("sends the T3 message with the workspace options selected in the composer", async () => {
+   const onSend = vi.fn();
+   const storageKey = "nightshift.composer.preferences";
+   localStorage.removeItem(storageKey);
+   using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
++  using _fetch = stubSnapshotCatalogue();
+   const composer = (
+     <SessionComposer
++      bearer="test-token"
+       sizes={[
+         { name: "Small", cpu: "1", memory: "8Gi" },
+         { name: "Medium", cpu: "2", memory: "12Gi" },
+       ]}
+-      aiAccounts={[
+-        {
+-          provider: "devin",
+-          name: "devin-work",
+-          state: "ok",
+-          models: [{ id: "devin-live", name: "Live Devin" }],
+-        },
+-      ]}
+       busy={false}
+       onSend={onSend}
+     />
+@@ -34,6 +50,12 @@ it("sends the T3 message with the workspace options selected in the composer", a
+ 
+   await screen.getByRole("button", { name: "Sandbox size" }).click();
+   await page.getByRole("option", { name: /Medium.*2 CPU.*12Gi RAM/ }).click();
++  await screen.getByRole("button", { name: "Agent and model" }).click();
++  await expect.element(page.getByRole("option", { name: /Codex · Live GPT/ })).toBeVisible();
++  await expect
++    .element(page.getByRole("option", { name: /Devin · Devin X/ }))
++    .not.toBeInTheDocument();
++  await userEvent.keyboard("{Escape}");
+   await screen.getByRole("button", { name: "Repository and ref" }).click();
+   const repository = page.getByRole("textbox", { name: "Repository", exact: true });
+   await repository.fill("not a repository");
+@@ -51,8 +73,8 @@ it("sends the T3 message with the workspace options selected in the composer", a
+     repo: "octocat/Hello-World",
+     ref: "master",
+     size: "Medium",
+-    agent: "devin",
+-    model: "devin-live",
++    agent: "codex",
++    model: "gpt-live-1",
+   });
+   await screen.unmount();
+   await using reloaded = await render(composer);
+@@ -60,7 +82,7 @@ it("sends the T3 message with the workspace options selected in the composer", a
+     .element(reloaded.getByRole("button", { name: "Sandbox size" }))
+     .toHaveTextContent("Medium");
+   await reloaded.getByRole("button", { name: "Agent and model" }).click();
+-  await expect.element(page.getByRole("option", { name: /Devin · Live Devin/ })).toBeVisible();
++  await expect.element(page.getByRole("option", { name: /Codex · Live GPT/ })).toBeVisible();
+   await userEvent.keyboard("{Escape}");
+   await expect
+     .element(reloaded.getByRole("button", { name: "Repository and ref" }))
+@@ -77,8 +99,10 @@ it("remembers the selected sandbox account across composers", async () => {
+   const storageKey = "nightshift.composer.preferences";
+   localStorage.removeItem(storageKey);
+   using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
++  using _fetch = stubSnapshotCatalogue();
+   const composer = (
+     <SessionComposer
++      bearer="test-token"
+       sizes={[{ name: "Small", cpu: "1", memory: "8Gi" }]}
+       sandboxAccounts={[{ id: "local", name: "Local Kubernetes", provider: "kubernetes" }]}
+       busy={false}
+@@ -96,77 +120,3 @@ it("remembers the selected sandbox account across composers", async () => {
+     .element(reloaded.getByRole("button", { name: "Sandbox provider" }))
+     .toHaveTextContent("Kubernetes (local)");
+ });
+-
+-it("persists a named Codex account and submits it with the workspace", async () => {
+-  const storageKey = "nightshift.composer.preferences";
+-  localStorage.removeItem(storageKey);
+-  using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
+-  const onSend = vi.fn();
+-  const composer = (
+-    <SessionComposer
+-      sizes={[{ name: "Small", cpu: "1", memory: "8Gi" }]}
+-      aiAccounts={[
+-        {
+-          provider: "codex",
+-          name: "codex-work",
+-          email: "work@example.com",
+-          state: "ok",
+-          models: [{ id: "gpt-live-1", name: "Live GPT" }],
+-        },
+-        { provider: "claude", name: "claude-work", state: "ok" },
+-      ]}
+-      busy={false}
+-      onSend={onSend}
+-    />
+-  );
+-  await using screen = await render(composer);
+-  await screen.getByRole("button", { name: "Agent and model" }).click();
+-  await userEvent.keyboard("{Enter}");
+-  const picker = screen.getByRole("button", { name: "AI account" });
+-  await expect.element(picker).toHaveTextContent("Auto");
+-  await picker.click();
+-  await expect.element(page.getByRole("option", { name: /claude-work/ })).not.toBeInTheDocument();
+-  await page.getByPlaceholder("Search accounts...").fill("example");
+-  await page.getByRole("option", { name: /work@example\.com/ }).click();
+-  await screen.unmount();
+-  await using reloaded = await render(composer);
+-  await expect
+-    .element(reloaded.getByRole("button", { name: "AI account" }))
+-    .toHaveTextContent("work@example.com");
+-  await reloaded.getByRole("button", { name: "Repository and ref" }).click();
+-  await page.getByRole("textbox", { name: "Repository", exact: true }).fill("octocat/Hello-World");
+-  await userEvent.keyboard("{Enter}");
+-  await reloaded.getByRole("textbox", { name: "Message" }).fill("Inspect the repository");
+-  await reloaded.getByRole("button", { name: "Submit message" }).click();
+-  expect(onSend).toHaveBeenCalledExactlyOnceWith(
+-    expect.objectContaining({
+-      agent: "codex",
+-      model: "gpt-live-1",
+-      aiAccountId: "codex-work",
+-    }),
+-  );
+-});
+-
+-it("blocks sending until an AI account is connected", async () => {
+-  const storageKey = "nightshift.composer.preferences";
+-  localStorage.removeItem(storageKey);
+-  using _cleanup = { [Symbol.dispose]: () => localStorage.removeItem(storageKey) };
+-  const onSend = vi.fn();
+-  const composer = (
+-    <SessionComposer
+-      sizes={[{ name: "Small", cpu: "1", memory: "8Gi" }]}
+-      busy={false}
+-      onSend={onSend}
+-    />
+-  );
+-  await using screen = await render(composer);
+-  await screen.getByRole("button", { name: "Repository and ref" }).click();
+-  const repository = page.getByRole("textbox", { name: "Repository", exact: true });
+-  await repository.fill("octocat/Hello-World");
+-  await userEvent.keyboard("{Enter}");
+-  await screen.getByRole("textbox", { name: "Message" }).fill("Inspect the repository");
+-  await expect
+-    .element(screen.getByRole("button", { name: /Connect an AI account/ }))
+-    .toBeDisabled();
+-  expect(onSend).not.toHaveBeenCalled();
+-});
+diff --git a/apps/web/src/nightshift/SessionComposer.tsx b/apps/web/src/nightshift/SessionComposer.tsx
+index e95f96632c..1aba142a43 100644
+--- a/apps/web/src/nightshift/SessionComposer.tsx
++++ b/apps/web/src/nightshift/SessionComposer.tsx
+@@ -2,7 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ import { T, useGT, useMessages } from "gt-react";
+ import { CpuIcon, FolderGit2Icon, GitBranchIcon, UserRoundIcon } from "lucide-react";
+-import { type ReactNode, useRef, useState } from "react";
++import { type ReactNode, useEffect, useRef, useState } from "react";
+ 
+ import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../components/composerContextPresentation";
+ import {
+@@ -32,11 +32,15 @@ import {
+   AccountStatusDot,
+   SandboxProviderIcon,
+   aiAccountLabel,
+-  aiProviderName,
+   useAiAccountStatus,
+   useSandboxProviderName,
+ } from "./AccountIdentity";
+-import { type AiPoolAccount, type SandboxPoolAccount, useQuotaHint } from "./workspacePool";
++import {
++  type AiPoolAccount,
++  type SandboxPoolAccount,
++  nightshiftAPI,
++  useQuotaHint,
++} from "./workspacePool";
+ 
+ export interface SandboxSize {
+   readonly name: string;
+@@ -230,14 +234,36 @@ const defaultPreferences: typeof preferencesSchema.Type = {
+   ref: "",
+ };
+ 
+-// driverKindFor is the T3 driver a Nightshift AI provider's sessions run
+-// on; claude's driver carries the longer name, the rest pass through.
+-function driverKindFor(providerId: string) {
+-  return providerId === "claude" ? "claudeAgent" : providerId;
++// DRIVER_BY_AGENT maps a catalogue agent to the T3 driver its workspace
++// threads run on. Agents without a T3 driver (pi, devin) are not offered
++// here; their runs go through the lead/worker paths instead.
++const DRIVER_BY_AGENT: Record<string, string> = {
++  codex: "codex",
++  "claude-code": "claudeAgent",
++  agy: "antigravity",
++  opencode: "opencode",
++};
++// PROVIDER_BY_AGENT is the Nightshift account provider whose connected
++// accounts an agent's sessions can pin to, when it has one.
++const PROVIDER_BY_AGENT: Record<string, string> = {
++  codex: "codex",
++  "claude-code": "claude",
++  agy: "antigravity",
++};
++
++interface SnapshotCatalogue {
++  readonly agents?: readonly string[];
++  readonly availableAgents?: readonly {
++    readonly name: string;
++    readonly label: string;
++    readonly models?: readonly { readonly id: string; readonly label?: string }[];
++  }[];
+ }
+ 
+ interface LiveModelChoice {
+   readonly provider: string;
++  readonly agentName: string;
++  readonly display: string;
+   readonly driver: string;
+   readonly modelId: string;
+   readonly label: string;
+@@ -252,12 +278,14 @@ function isRepository(value: string) {
+ }
+ 
+ export function SessionComposer({
++  bearer,
+   sizes,
+   sandboxAccounts = [],
+   aiAccounts = [],
+   busy,
+   onSend,
+ }: {
++  readonly bearer: string;
+   readonly sizes: readonly SandboxSize[];
+   readonly sandboxAccounts?: readonly SandboxPoolAccount[];
+   readonly aiAccounts?: readonly AiPoolAccount[];
+@@ -276,6 +304,20 @@ export function SessionComposer({
+   const [preferences, setPreferences] = useState(() =>
+     readLocalStorageValue(preferencesKey, defaultPreferences, preferencesSchema),
+   );
++  const [catalogue, setCatalogue] = useState<SnapshotCatalogue>({});
++  useEffect(() => {
++    if (!bearer) return;
++    let active = true;
++    void nightshiftAPI<SnapshotCatalogue>(bearer, "snapshot").then(
++      (out) => {
++        if (active) setCatalogue(out);
++      },
++      () => undefined,
++    );
++    return () => {
++      active = false;
++    };
++  }, [bearer]);
+   const { agent: storedAgent, model: storedModel, size, repo, ref } = preferences;
+   const [repositoryDraft, setRepositoryDraft] = useState(() => ({
+     repo: preferences.repo,
+@@ -288,26 +330,31 @@ export function SessionComposer({
+   const usableAccounts = aiAccounts.filter(
+     (account) => !["disabled", "sign_in"].includes(account.state),
+   );
+-  // The picker offers only what is connected: each usable provider's
+-  // accounts and the models their CLIs offer, or the provider's own
+-  // default model when the account names none.
++  // The picker offers every model of every agent in the snapshot
++  // selection, like the stock T3 picker offers its probed instances.
++  // Connecting an account swaps which login the sandbox uses; it does
++  // not gate which models list.
++  const savedSelection = catalogue.agents ?? [];
+   const modelChoices: LiveModelChoice[] = [];
+-  for (const account of usableAccounts) {
+-    const driver = driverKindFor(account.provider);
+-    const display = aiProviderName(account.provider);
+-    const offered = account.models?.length
+-      ? account.models
+-      : [{ id: "", name: gt`Default model` }];
+-    for (const accountModel of offered) {
+-      const value = `${account.provider}\n${accountModel.id}`;
+-      const modelName = accountModel.name ?? accountModel.id;
+-      if (modelChoices.some((choice) => choice.value === value)) continue;
++  for (const entry of catalogue.availableAgents ?? []) {
++    const driver = DRIVER_BY_AGENT[entry.name];
++    if (!driver) continue;
++    if (savedSelection.length && !savedSelection.includes(entry.name)) continue;
++    const provider = PROVIDER_BY_AGENT[entry.name] ?? "";
++    const display = entry.label;
++    const offered = entry.models?.length
++      ? entry.models
++      : [{ id: "", label: gt`Default model` }];
++    for (const offeredModel of offered) {
++      const modelName = offeredModel.label ?? offeredModel.id;
+       modelChoices.push({
+-        provider: account.provider,
++        provider,
++        agentName: entry.name,
++        display,
+         driver,
+-        modelId: accountModel.id,
++        modelId: offeredModel.id,
+         label: gt`${{ display }} · ${{ modelName }}`,
+-        value,
++        value: `${driver}\n${offeredModel.id}`,
+       });
+     }
+   }
+@@ -338,7 +385,7 @@ export function SessionComposer({
+     ? gt`Enter a valid Git ref, or leave it blank for the default branch.`
+     : null;
+   const aiAccountError = !effectiveChoice
+-    ? gt`Connect an AI account in Settings → Providers`
++    ? gt`No models in the selected snapshot`
+     : aiAccountId && !selectedProviderAccounts.some((a) => a.name === aiAccountId)
+       ? gt`Choose an available AI account`
+       : null;
+@@ -427,13 +474,11 @@ export function SessionComposer({
+                 <Picker
+                   label={gt`Agent and model`}
+                   searchPlaceholder={gt`Search models...`}
+-                  emptyLabel={gt`No AI account connected`}
++                  emptyLabel={gt`No models in the selected snapshot`}
+                   icon={
+                     <ProviderInstanceIcon
+                       driverKind={ProviderDriverKind.make(selectedAgent || "codex")}
+-                      displayName={
+-                        selectedProvider ? aiProviderName(selectedProvider) : gt`Agent and model`
+-                      }
++                      displayName={effectiveChoice?.display ?? gt`Agent and model`}
+                       size="compact"
+                       className="h-4"
+                       iconClassName="size-4 mx-0!"
+@@ -442,13 +487,13 @@ export function SessionComposer({
+                   }
+                   value={effectiveChoice?.value ?? ""}
+                   onChange={(value) => {
+-                    const [provider = "", modelId = ""] = value.split("\n");
++                    const [driver = "", modelId = ""] = value.split("\n");
+                     const next = {
+                       ...preferences,
+-                      agent: driverKindFor(provider),
++                      agent: driver,
+                       model: modelId,
+                     };
+-                    if (provider === selectedProvider) {
++                    if (driver === selectedAgent) {
+                       savePreferences(next);
+                     } else {
+                       const { aiAccountId: _account, ...rest } = next;
+@@ -458,7 +503,7 @@ export function SessionComposer({
+                   choices={modelChoices.map((choice) => ({
+                     value: choice.value,
+                     label: choice.label,
+-                    icon: providerIcon(choice.driver, aiProviderName(choice.provider)),
++                    icon: providerIcon(choice.driver, choice.display),
+                   }))}
+                 />
+                 {selectedProviderAccounts.length > 0 && (
+diff --git a/apps/web/src/nightshift/Workspaces.tsx b/apps/web/src/nightshift/Workspaces.tsx
+index 1d45a5e63a..1495e5846e 100644
+--- a/apps/web/src/nightshift/Workspaces.tsx
++++ b/apps/web/src/nightshift/Workspaces.tsx
+@@ -887,6 +887,7 @@ export function NightshiftHome() {
+             </h1>
+             <div className="mt-8 w-full max-w-(--chat-content-max-width)">
+               <SessionComposer
++                bearer={state.bearer}
+                 sizes={state.registry.sizes}
+                 sandboxAccounts={state.pool.accounts}
+                 aiAccounts={state.pool.aiAccounts}
+-- 
+2.53.0
+

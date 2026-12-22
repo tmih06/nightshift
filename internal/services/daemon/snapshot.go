@@ -80,9 +80,37 @@ func (s *snapshotStore) saveLocked() error {
 func (s *snapshotStore) Snapshot(context.Context) (v1.SnapshotState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.stateLocked(), nil
+}
+
+// stateLocked copies the state so callers cannot mutate the store.
+func (s *snapshotStore) stateLocked() v1.SnapshotState {
 	out := s.state
 	out.Suggestions = append([]v1.SnapshotSuggestion{}, s.state.Suggestions...)
-	return out, nil
+	out.Agents = append([]string{}, s.state.Agents...)
+	return out
+}
+
+// SetSelection records which agents the next snapshot build carries, in
+// the order given without duplicates. An empty selection means every
+// available agent.
+func (s *snapshotStore) SetSelection(_ context.Context, agents []string) (v1.SnapshotState, error) {
+	seen := map[string]bool{}
+	selection := make([]string, 0, len(agents))
+	for _, name := range agents {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		selection = append(selection, name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Agents = selection
+	if err := s.saveLocked(); err != nil {
+		return v1.SnapshotState{}, err
+	}
+	return s.stateLocked(), nil
 }
 
 func (s *snapshotStore) Suggest(_ context.Context, in v1.SuggestionRequest, by string) (v1.SnapshotSuggestion, error) {
@@ -157,7 +185,5 @@ func (s *snapshotStore) RegisterBuild(_ context.Context, in v1.BuildRegistration
 	if err := s.saveLocked(); err != nil {
 		return v1.SnapshotState{}, err
 	}
-	out := s.state
-	out.Suggestions = append([]v1.SnapshotSuggestion{}, s.state.Suggestions...)
-	return out, nil
+	return s.stateLocked(), nil
 }

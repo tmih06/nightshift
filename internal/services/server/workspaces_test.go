@@ -125,7 +125,7 @@ func TestWorkspaceSessionClientLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	spec := v1.WorkspaceRequest{Name: "New", Repo: "org/repo", Ref: "main", Size: "Medium", Agent: "opencode", Model: "opencode/muse-ember-1.1-free"}
+	spec := v1.WorkspaceRequest{Name: "New", Repo: "org/repo", Ref: "main", Size: "Medium"}
 	created, err := c.CreateWorkspace(ctx, spec)
 	if err != nil || created.Spec != spec || created.ID == "" {
 		t.Fatalf("create: %+v, %v", created, err)

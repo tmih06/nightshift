@@ -78,6 +78,24 @@ func WorkerForPool(pool string) (Worker, bool) {
 
 // AgentPool is the warm pool of the agent called name, and whether there is
 // such an agent.
+// CatalogueAgents is every agent the snapshot can carry, in catalogue
+// order, as the snapshot API lists them.
+func CatalogueAgents() []v1.SnapshotAgent {
+	all := agent.All()
+	out := make([]v1.SnapshotAgent, 0, len(all))
+	for i := range all {
+		entry := v1.SnapshotAgent{Name: all[i].Name, Label: all[i].Label}
+		for _, m := range all[i].Models {
+			if m.ID == "" {
+				continue
+			}
+			entry.Models = append(entry.Models, v1.SnapshotModel{ID: m.ID, Label: m.Label})
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func AgentPool(name string) (string, bool) {
 	a, ok := agent.ByName(name)
 	if !ok {

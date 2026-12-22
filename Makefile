@@ -11,6 +11,8 @@ PREFIX ?= $(HOME)/.local/bin
 KIND_CLUSTER ?= $(patsubst kind-%,%,$(CONTEXT))
 KUBECTL = kubectl --context $(CONTEXT)
 WITH_API = NIGHTSHIFT_CONTEXT=$(CONTEXT) PORT=$(PORT) scripts/dev/with-api
+# The daemon's saved snapshot selection, when an API is configured.
+SNAPSHOT_SELECTION := $(if $(NIGHTSHIFT_API),-from-api,)
 
 GO_VERSION := $(shell sed -n 's/^go //p' go.mod)
 TOOLS_BIN := $(CURDIR)/.tools/bin
@@ -34,7 +36,7 @@ t3code-web-image: ## Build the T3 Code web bundle image locally
 up: t3code-web-image ## Install or update the whole stack (applies every manifest)
 ifneq ($(filter kind-%,$(CONTEXT)),)
 	docker build -t nightshift-base:local images/base
-	go run ./cmd/nightshift-snapshot -build -kind-load=$(KIND_CLUSTER)
+	go run ./cmd/nightshift-snapshot -build $(SNAPSHOT_SELECTION) -kind-load=$(KIND_CLUSTER)
 	go run ./cmd/nightshift-snapshot -render -image nightshift-snapshot:local -out .tools/snapshot-pool.yaml
 endif
 	NIGHTSHIFT_CONTEXT=$(CONTEXT) k8s/egress-setup.sh
@@ -65,7 +67,7 @@ redeploy: images t3code-web-image ## Rebuild from this checkout and restart (kin
 
 snapshot: ## Build the snapshot image and load it into kind
 	docker build -t nightshift-base:local images/base
-	go run ./cmd/nightshift-snapshot -build -kind-load=$(KIND_CLUSTER) -register
+	go run ./cmd/nightshift-snapshot -build $(SNAPSHOT_SELECTION) -kind-load=$(KIND_CLUSTER) -register
 
 snapshot-render: ## Render k8s/snapshot-pool.yaml from snapshot.yml
 	go run ./cmd/nightshift-snapshot -render

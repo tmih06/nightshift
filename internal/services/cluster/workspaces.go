@@ -95,20 +95,16 @@ func validateWorkspace(spec v1.WorkspaceRequest) error {
 		return workspaceInvalid("size must be Small or Medium")
 	}
 	if !validWorkspaceAgent(spec) {
-		return workspaceInvalid("choose OpenCode Ember or a Codex Luna account")
+		return workspaceInvalid("agent and model are too long")
 	}
 	return nil
 }
 
+// validWorkspaceAgent bounds the agent/model presets. Empty is the
+// usual case: the workspace's T3 server resolves providers and models
+// itself from what the sandbox offers, so creation prescribes none.
 func validWorkspaceAgent(spec v1.WorkspaceRequest) bool {
-	switch spec.Agent {
-	case "opencode":
-		return spec.Model == "opencode/muse-ember-1.1-free" && spec.AIAccountID == ""
-	case "codex":
-		return spec.Model == "gpt-6-luna" && spec.AIAccountID != ""
-	default:
-		return false
-	}
+	return len(spec.Agent) <= 120 && len(spec.Model) <= 200
 }
 
 func validateWorkspaceName(name string) error {

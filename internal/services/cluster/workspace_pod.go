@@ -38,7 +38,7 @@ const workspaceStartup = `
 mkdir -p "$T3CODE_HOME/userdata" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
 settings="$T3CODE_HOME/userdata/settings.json"
 if [ ! -f "$settings" ]; then
-  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}},"codex":{"driver":"codex","enabled":true,"config":{}}}}' > "$settings"
+  printf '%s\n' '{"providerInstances":{"opencode":{"driver":"opencode","enabled":true,"config":{}},"codex":{"driver":"codex","enabled":true,"config":{}},"claudeAgent":{"driver":"claudeAgent","enabled":true,"config":{}},"antigravity":{"driver":"antigravity","enabled":true,"config":{}}}}' > "$settings"
 fi
 ` + workspaceCheckout + `
 cd /home/node/workspace/project
@@ -59,7 +59,6 @@ func workspaceSandboxManifest(id string, spec v1.WorkspaceRequest) map[string]an
 			{wsName: "XDG_DATA_HOME", wsValue: "/home/node/workspace/.local/share"},
 			{wsName: "XDG_CONFIG_HOME", wsValue: "/home/node/workspace/.config"},
 			{wsName: "OPENCODE_DISABLE_AUTOUPDATE", wsValue: "true"},
-			{wsName: "OPENCODE_CONFIG_CONTENT", wsValue: `{"enabled_providers":["opencode"],"model":"opencode/muse-ember-1.1-free","small_model":"opencode/muse-ember-1.1-free"}`},
 			{wsName: "WORKSPACE_REPO", wsValue: spec.Repo},
 			{wsName: "WORKSPACE_REF", wsValue: spec.Ref},
 		},

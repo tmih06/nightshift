@@ -76,6 +76,7 @@ type options struct {
 	doApply   bool
 	hashOnly  bool
 	register  bool
+	fromAPI   bool
 	tags      stringList
 }
 
@@ -89,6 +90,7 @@ type builder struct {
 	outPath  string
 	snap     snapshot
 	sugg     suggestionsFile
+	combined string
 	hash     string
 }
 
@@ -132,12 +134,69 @@ func (b *builder) load() error {
 			return fmt.Errorf("parse %s: %w", b.suggPath, err)
 		}
 	}
-	hash, err := b.contentHash(string(raw) + string(suggRaw))
+	b.combined = string(raw) + string(suggRaw)
+	hash, err := b.contentHash(b.combined)
 	if err != nil {
 		return err
 	}
 	b.hash = hash
 	return nil
+}
+
+// filterAgents keeps only the named agents, in snapshot.yml order. An
+// empty selection keeps every agent (the daemon's default).
+func filterAgents(snap snapshot, keep []string) snapshot {
+	if len(keep) == 0 {
+		return snap
+	}
+	wanted := map[string]bool{}
+	for _, name := range keep {
+		wanted[name] = true
+	}
+	agents := make([]agentEntry, 0, len(snap.Agents))
+	for _, entry := range snap.Agents {
+		if wanted[entry.Name] {
+			agents = append(agents, entry)
+		}
+	}
+	snap.Agents = agents
+	return snap
+}
+
+func agentNames(snap snapshot) []string {
+	names := make([]string, 0, len(snap.Agents))
+	for _, entry := range snap.Agents {
+		names = append(names, entry.Name)
+	}
+	return names
+}
+
+// applySelection filters the snapshot to the daemon's saved selection
+// and rehashes, so the registered build names what was actually built.
+func (b *builder) applySelection(ctx context.Context) error {
+	if b.o.apiURL == "" || b.o.token == "" {
+		return errors.New("-from-api needs -api/-token or NIGHTSHIFT_API/NIGHTSHIFT_TOKEN")
+	}
+	raw, err := b.apiDo(ctx, http.MethodGet, "/v1/snapshot", nil)
+	if err != nil {
+		return err
+	}
+	var state struct {
+		Agents []string `json:"agents"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return fmt.Errorf("decode snapshot state: %w", err)
+	}
+	b.snap = filterAgents(b.snap, state.Agents)
+	if len(b.snap.Agents) == 0 {
+		return errors.New("the saved snapshot selection matches no agents in snapshot.yml")
+	}
+	hash, err := b.contentHash(b.combined + "\nagents=" + strings.Join(agentNames(b.snap), ","))
+	if err != nil {
+		return err
+	}
+	b.hash = hash
+	return say("snapshot selection: %s", strings.Join(agentNames(b.snap), ", "))
 }
 
 func (b builder) contentHash(extra string) (string, error) {
@@ -691,6 +750,11 @@ func run(ctx context.Context, o options) error {
 		if len(b.o.tags) == 0 {
 			b.o.tags = stringList{"nightshift-snapshot:local"}
 		}
+		if o.fromAPI {
+			if err := b.applySelection(ctx); err != nil {
+				return err
+			}
+		}
 		return b.build(ctx)
 	}
 	return errors.New("nothing to do: pass -build, -render, -apply-suggestions, or -hash-only")
@@ -715,6 +779,7 @@ func dispatch() int {
 	flag.StringVar(&o.apiURL, "api", "", "nightshiftd API base URL (default $NIGHTSHIFT_API)")
 	flag.StringVar(&o.token, "token", "", "API bearer token (default $NIGHTSHIFT_TOKEN)")
 	flag.BoolVar(&o.register, "register", false, "register the build with the daemon API after building")
+	flag.BoolVar(&o.fromAPI, "from-api", false, "build only the agents in the daemon's saved snapshot selection")
 	flag.Var(&o.tags, "tag", "image tag to build (repeatable; default nightshift-snapshot:local)")
 	flag.Parse()
 

@@ -311,7 +311,8 @@ func TestWorkspaceRegistryRejectsInvalidRequests(t *testing.T) {
 		{"relative repository", func(s *v1.WorkspaceRequest) { s.Repo = "../repo" }},
 		{"untrusted ref", func(s *v1.WorkspaceRequest) { s.Ref = "--upload-pack=other" }},
 		{"unknown size", func(s *v1.WorkspaceRequest) { s.Size = "Large" }},
-		{"unapproved model", func(s *v1.WorkspaceRequest) { s.Model = "an-unapproved-model" }},
+		{"agent too long", func(s *v1.WorkspaceRequest) { s.Agent = strings.Repeat("a", 121) }},
+		{"model too long", func(s *v1.WorkspaceRequest) { s.Model = strings.Repeat("m", 201) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := workspaceInput()

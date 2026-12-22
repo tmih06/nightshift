@@ -64,6 +64,9 @@ func schemaTypes() map[string]reflect.Type {
 
 		"SnapshotState":      reflect.TypeFor[v1.SnapshotState](),
 		"SnapshotSuggestion": reflect.TypeFor[v1.SnapshotSuggestion](),
+		"SnapshotAgent":      reflect.TypeFor[v1.SnapshotAgent](),
+		"SnapshotModel":      reflect.TypeFor[v1.SnapshotModel](),
+		"SelectionRequest":   reflect.TypeFor[v1.SelectionRequest](),
 		"SuggestionRequest":  reflect.TypeFor[v1.SuggestionRequest](),
 		"SuggestionDecide":   reflect.TypeFor[v1.SuggestionDecide](),
 		"BuildRegistration":  reflect.TypeFor[v1.BuildRegistration](),

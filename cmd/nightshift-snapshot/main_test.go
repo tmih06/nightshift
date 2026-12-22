@@ -51,3 +51,18 @@ func TestRenderDockerfileInstallsEveryAgent(t *testing.T) {
 		}
 	}
 }
+
+// The daemon's selection filters the snapshot's agents in file order;
+// no selection (or an empty one) builds everything snapshot.yml names.
+func TestFilterAgentsKeepsSnapshotOrder(t *testing.T) {
+	snap := snapshot{Agents: []agentEntry{
+		{Name: "pi", Version: "1"}, {Name: "codex", Version: "2"}, {Name: "devin", Version: "3"},
+	}}
+	got := filterAgents(snap, []string{"devin", "pi"})
+	if len(got.Agents) != 2 || got.Agents[0].Name != "pi" || got.Agents[1].Name != "devin" {
+		t.Errorf("filtered agents = %v, want [pi devin] in snapshot order", agentNames(got))
+	}
+	if all := filterAgents(snap, nil); len(all.Agents) != 3 {
+		t.Errorf("empty selection kept %d agents, want all 3", len(all.Agents))
+	}
+}

@@ -88,3 +88,27 @@ func TestSuggestRejectsAnEmptyTool(t *testing.T) {
 		t.Error("an empty tool was accepted, want an error")
 	}
 }
+
+// The saved selection survives a reopen, duplicates removed.
+func TestSelectionPersists(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	state, err := s.SetSelection(ctx, []string{"devin", "codex", "devin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Agents) != 2 || state.Agents[0] != "devin" || state.Agents[1] != "codex" {
+		t.Errorf("selection = %v, want [devin codex]", state.Agents)
+	}
+	reopened, err := openSnapshotStore(filepath.Join(filepath.Dir(s.path), "workspaces.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := reopened.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Agents) != 2 || again.Agents[0] != "devin" {
+		t.Errorf("reopened selection = %v, want [devin codex]", again.Agents)
+	}
+}

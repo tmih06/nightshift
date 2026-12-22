@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	v1 "github.com/tmih06/nightshift/api/v1"
+	"github.com/tmih06/nightshift/internal/services/checkout"
 )
 
 // Snapshot is the snapshot build registry and suggestion queue the daemon
@@ -16,6 +17,7 @@ type Snapshot interface {
 	Suggest(context.Context, v1.SuggestionRequest, string) (v1.SnapshotSuggestion, error)
 	Decide(context.Context, string, string) (v1.SnapshotSuggestion, error)
 	RegisterBuild(context.Context, v1.BuildRegistration) (v1.SnapshotState, error)
+	SetSelection(context.Context, []string) (v1.SnapshotState, error)
 }
 
 func (s *Server) snapshotRoutes() []route {
@@ -24,6 +26,7 @@ func (s *Server) snapshotRoutes() []route {
 		{method: http.MethodPost, pattern: "/v1/snapshot/suggestions", handle: s.createSuggestion},
 		{method: http.MethodPost, pattern: "/v1/snapshot/suggestions/{id}/decide", handle: s.decideSuggestion},
 		{method: http.MethodPost, pattern: "/v1/snapshot/builds", handle: s.registerSnapshotBuild},
+		{method: http.MethodPost, pattern: "/v1/snapshot/selection", handle: s.setSnapshotSelection},
 	}
 }
 
@@ -36,6 +39,7 @@ func (s *Server) getSnapshot(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return fmt.Errorf("read snapshot: %w", err)
 	}
+	state.AvailableAgents = checkout.CatalogueAgents()
 	writeJSON(w, http.StatusOK, state)
 	return nil
 }
@@ -95,9 +99,32 @@ func (s *Server) registerSnapshotBuild(w http.ResponseWriter, r *http.Request) e
 	return nil
 }
 
+func (s *Server) setSnapshotSelection(w http.ResponseWriter, r *http.Request) error {
+	snap, err := need(s.cfg.Snapshot, "snapshot selection")
+	if err != nil {
+		return err
+	}
+	var in v1.SelectionRequest
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	for _, name := range in.Agents {
+		if _, ok := checkout.AgentPool(name); !ok {
+			return invalid(fmt.Sprintf("%v: %s", v1.ErrInvalidSelection, name))
+		}
+	}
+	state, err := snap.SetSelection(r.Context(), in.Agents)
+	if err != nil {
+		return writeSuggestion(w, http.StatusOK, v1.SnapshotSuggestion{}, err)
+	}
+	state.AvailableAgents = checkout.CatalogueAgents()
+	writeJSON(w, http.StatusOK, state)
+	return nil
+}
+
 func writeSuggestion(w http.ResponseWriter, status int, suggestion v1.SnapshotSuggestion, err error) error {
 	switch {
-	case errors.Is(err, v1.ErrInvalidSuggestion):
+	case errors.Is(err, v1.ErrInvalidSuggestion), errors.Is(err, v1.ErrInvalidSelection):
 		return invalid(err.Error())
 	case errors.Is(err, v1.ErrSuggestionNotFound):
 		return notFound(err.Error())

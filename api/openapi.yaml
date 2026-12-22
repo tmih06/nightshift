@@ -858,6 +858,23 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/SnapshotSuggestion"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/snapshot/selection:
+    post:
+      tags: [sessions]
+      operationId: setSnapshotSelection
+      summary: Choose which agents the next snapshot build carries (empty means all).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SelectionRequest"}
+      responses:
+        "200":
+          description: Snapshot state after saving the selection.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SnapshotState"}
+        default: {$ref: "#/components/responses/Problem"}
   /v1/snapshot/builds:
     post:
       tags: [sessions]
@@ -1820,6 +1837,28 @@ components:
         sizes:
           type: array
           items: {$ref: "#/components/schemas/WorkspaceSize"}
+    SnapshotAgent:
+      type: object
+      required: [name, label]
+      properties:
+        name: {type: string}
+        label: {type: string}
+        models:
+          type: array
+          items: {$ref: "#/components/schemas/SnapshotModel"}
+    SnapshotModel:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        label: {type: string}
+    SelectionRequest:
+      type: object
+      required: [agents]
+      properties:
+        agents:
+          type: array
+          items: {type: string}
     SnapshotSuggestion:
       type: object
       required: [id, tool, status, createdAt]
@@ -1840,6 +1879,12 @@ components:
         suggestions:
           type: array
           items: {$ref: "#/components/schemas/SnapshotSuggestion"}
+        agents:
+          type: array
+          items: {type: string}
+        availableAgents:
+          type: array
+          items: {$ref: "#/components/schemas/SnapshotAgent"}
     SuggestionRequest:
       type: object
       required: [tool]

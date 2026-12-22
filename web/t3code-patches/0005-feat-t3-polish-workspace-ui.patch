@@ -1,7 +1,7 @@
-From da21e7a0914b886a56e0d3ae18dabdfef030d031 Mon Sep 17 00:00:00 2001
+From 1724a6f79bfe167ebbd0a7753433d1cff7a8fe19 Mon Sep 17 00:00:00 2001
 From: tmih06 <tmih06@example.com>
 Date: Sun, 20 Dec 2026 11:14:06 +0000
-Subject: [PATCH 05/18] feat(t3): polish workspace ui
+Subject: [PATCH 05/19] feat(t3): polish workspace ui
 
 ---
  apps/web/src/components/Sidebar.tsx           |  15 +-

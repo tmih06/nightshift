@@ -8,7 +8,6 @@ import (
 )
 
 const codexAgent = "codex"
-const codexWorkspaceModel = "gpt-6-luna"
 
 type CodexLogin func(ctx context.Context, workspace, account string) (name string, login []byte, err error)
 
@@ -16,13 +15,10 @@ func (r *Registry) SetCodexLogin(login CodexLogin) { r.codexLogin = login }
 
 func (r *Registry) resolveCodexAccount(ctx context.Context, id string, spec *v1.WorkspaceRequest) error {
 	if spec.Agent != codexAgent {
-		if spec.AIAccountID != "" {
-			return fmt.Errorf("%w: AI account selection is only supported for Codex", v1.ErrInvalidWorkspace)
-		}
+		// Only Codex workspace logins are installed from a chosen
+		// account; other agents authenticate through their own
+		// placeholder login in the sandbox.
 		return nil
-	}
-	if spec.Model != codexWorkspaceModel {
-		return fmt.Errorf("%w: unsupported Codex model", v1.ErrInvalidWorkspace)
 	}
 	if r.codexLogin == nil {
 		return fmt.Errorf("%w: Codex workspace login is unavailable", v1.ErrSandboxCapacity)

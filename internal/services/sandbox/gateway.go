@@ -107,8 +107,15 @@ func StartThread(ctx context.Context, exec ExecFunc, lease Lease, spec v1.Worksp
 		!strings.Contains(err.Error(), "An active project already exists") {
 		return v1.WorkspaceThread{}, fmt.Errorf("register T3 project: %w", err)
 	}
-	raw, err := exec(ctx, lease, "", []byte(prompt), "node", t3CLI,
-		"thread", "start", "--json", "--provider", spec.Agent, "--model", spec.Model, t3Project, "-")
+	argv := []string{"node", t3CLI, "thread", "start", "--json"}
+	if spec.Agent != "" {
+		argv = append(argv, "--provider", spec.Agent)
+	}
+	if spec.Model != "" {
+		argv = append(argv, "--model", spec.Model)
+	}
+	argv = append(argv, t3Project, "-")
+	raw, err := exec(ctx, lease, "", []byte(prompt), argv...)
 	if err != nil {
 		return v1.WorkspaceThread{}, fmt.Errorf("start T3 thread: %w", err)
 	}
